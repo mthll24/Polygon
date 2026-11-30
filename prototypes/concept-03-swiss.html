@@ -1,0 +1,1358 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="concept-3">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Кабинет</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    [data-theme="concept-3"] {
+      --bg: #FFFFFF;
+      --surface: #FFFFFF;
+      --sunken: #F2F2F2;
+      --text: #000000;
+      --text-secondary: #3A3A3A;
+      --border: #000000;
+      --accent: #C8102E;
+      --radius: 0px;
+      --font-ui: "Space Grotesk", "Segoe UI", sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+      color-scheme: light;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html { background: var(--bg); }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 14px;
+      line-height: 1.35;
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+      text-align: left;
+    }
+
+    p, h1, h2 { margin: 0; }
+
+    button, input { font: inherit; color: inherit; border-radius: var(--radius); }
+
+    button { font-weight: 500; cursor: pointer; }
+
+    button:disabled { cursor: default; }
+
+    button {
+      transition: transform 120ms linear;
+    }
+
+    button:active:not(:disabled) { transform: translateY(1px); }
+
+    :focus-visible {
+      outline: 2px solid var(--text);
+      outline-offset: 2px;
+    }
+
+    ::placeholder { color: var(--text-secondary); opacity: 1; }
+
+    ::selection { background: var(--text); color: var(--bg); }
+
+    [hidden] { display: none !important; }
+
+    .skip {
+      position: absolute;
+      left: 8px;
+      top: 8px;
+      z-index: 30;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 4px 8px;
+      text-decoration: none;
+      clip: rect(0 0 0 0);
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+
+    .skip:focus,
+    .skip:focus-visible {
+      clip: auto;
+      clip-path: none;
+      width: auto;
+      height: auto;
+      overflow: visible;
+    }
+
+    .concept-switch {
+      position: fixed;
+      top: 0;
+      right: 0;
+      z-index: 20;
+      display: flex;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      border-left: 1px solid var(--border);
+    }
+
+    .concept-switch a {
+      width: 36px;
+      height: 28px;
+      display: grid;
+      place-items: center;
+      border-right: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      text-decoration: none;
+      color: var(--text);
+    }
+
+    .concept-switch a:last-child { border-right: 0; }
+
+    .concept-switch a[aria-current="page"] {
+      background: var(--text);
+      color: var(--bg);
+    }
+
+    .frame {
+      max-width: 1200px;
+      margin: 8px auto 24px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .sheet {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      border-left: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .sheet > .cell {
+      border-right: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      border-top: 0;
+      border-left: 0;
+      min-width: 0;
+      padding: 8px;
+      background: var(--surface);
+      border-radius: var(--radius);
+    }
+
+    .span-1 { grid-column: span 1; }
+    .span-2 { grid-column: span 2; }
+    .span-3 { grid-column: span 3; }
+    .span-4 { grid-column: span 4; }
+    .span-5 { grid-column: span 5; }
+    .span-6 { grid-column: span 6; }
+    .span-7 { grid-column: span 7; }
+    .span-8 { grid-column: span 8; }
+    .span-12 { grid-column: span 12; }
+
+    .coords .cell {
+      padding: 2px 4px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-secondary);
+    }
+
+    h1 {
+      font-size: 22px;
+      font-weight: 500;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+    }
+
+    .who { margin-top: 6px; }
+
+    .who-name { font-weight: 500; }
+
+    .dim { color: var(--text-secondary); }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+    }
+
+    .tabs button {
+      background: var(--surface);
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .tabs button[aria-selected="true"] {
+      background: var(--text);
+      color: var(--bg);
+    }
+
+    .coord {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      line-height: 1.2;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .lbl { font-size: 14px; }
+
+    .fig {
+      font-family: var(--font-mono);
+      font-size: 28px;
+      font-weight: 500;
+      line-height: 1;
+      margin: 6px 0 4px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sub {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    .lim {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      margin: 0 0 3px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .disk { grid-column: 1 / span 5; grid-row: 1 / span 2; }
+    .q-apps { grid-column: 6 / span 2; grid-row: 1; }
+    .q-run { grid-column: 8 / span 2; grid-row: 1; }
+    .q-cpu { grid-column: 10 / span 3; grid-row: 1; }
+    .q-mem { grid-column: 6 / span 3; grid-row: 2; }
+    .q-img { grid-column: 9 / span 2; grid-row: 2; }
+    .q-lim { grid-column: 11 / span 2; grid-row: 2; }
+
+    .disk-figure { will-change: transform; }
+
+    .disk-read {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .big {
+      font-family: var(--font-ui);
+      font-weight: 500;
+      font-size: clamp(56px, 10vw, 76px);
+      line-height: 0.85;
+      letter-spacing: -0.04em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .big-unit {
+      font-family: var(--font-mono);
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+
+    .ruler {
+      display: grid;
+      grid-template-columns: repeat(10, minmax(0, 1fr));
+      gap: 2px;
+      margin-top: 10px;
+      background: var(--bg);
+    }
+
+    .seg {
+      position: relative;
+      height: 72px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+
+    .seg.full { background: var(--text); }
+
+    .ink {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      background: var(--text);
+    }
+
+    .mark {
+      position: absolute;
+      top: -4px;
+      width: 8px;
+      height: 8px;
+      margin-left: -4px;
+      background: var(--accent);
+    }
+
+    .ticks {
+      display: grid;
+      grid-template-columns: repeat(10, minmax(0, 1fr));
+      gap: 2px;
+      margin-top: 2px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .disk-caption {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 6px;
+      font-size: 12px;
+    }
+
+    label {
+      display: block;
+      font-size: 12px;
+      margin-bottom: 4px;
+    }
+
+    input {
+      display: block;
+      width: 100%;
+      min-height: 32px;
+      padding: 4px 6px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      color: var(--text);
+    }
+
+    .mono-input {
+      font-family: var(--font-mono);
+      font-size: 13px;
+    }
+
+    input[aria-invalid="true"] { background: var(--sunken); }
+
+    .hint {
+      color: var(--text-secondary);
+      font-size: 13px;
+      max-width: 52ch;
+    }
+
+    .cell.end {
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+    }
+
+    button.primary {
+      background: var(--text);
+      color: var(--bg);
+      border: 1px solid var(--border);
+      min-height: 32px;
+      padding: 6px 10px;
+      text-align: left;
+    }
+
+    .cell.end button.primary { width: 100%; }
+
+    .notice-line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      overflow-wrap: anywhere;
+    }
+
+    .marker {
+      width: 8px;
+      height: 8px;
+      border: 1px solid var(--border);
+      background: var(--text);
+      display: inline-block;
+      flex: none;
+      border-radius: var(--radius);
+    }
+
+    .marker.failed {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .marker.stopped {
+      background: var(--text-secondary);
+      border-color: var(--text-secondary);
+    }
+
+    .marker.pending {
+      background: transparent;
+      border-color: var(--border);
+    }
+
+    .marker.running {
+      background: var(--text);
+      border-color: var(--text);
+    }
+
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 500;
+    }
+
+    .status.stopped { color: var(--text-secondary); }
+
+    .slug {
+      font-family: var(--font-mono);
+      font-weight: 500;
+      font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .digest, .tech {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-secondary);
+      overflow-wrap: anywhere;
+      font-variant-numeric: tabular-nums;
+    }
+
+    a.url {
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      overflow-wrap: anywhere;
+      text-underline-offset: 2px;
+    }
+
+    .param { font-size: 13px; margin: 0; }
+
+    .k {
+      display: none;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-secondary);
+      margin-bottom: 2px;
+    }
+
+    .head-row .cell {
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .cell.acts {
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .cell.acts button {
+      flex: 1 1 auto;
+      border: 0;
+      border-bottom: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      color: var(--text);
+      text-align: left;
+      padding: 6px 8px;
+      min-height: 32px;
+    }
+
+    .cell.acts button:last-child { border-bottom: 0; }
+
+    .cell.acts button.primary:not(:disabled) {
+      background: var(--text);
+      color: var(--bg);
+    }
+
+    .cell.acts button.ghost:not(:disabled) { background: transparent; }
+
+    .cell.acts button:disabled {
+      background: var(--sunken);
+      color: var(--text-secondary);
+    }
+
+    .fail-note { max-width: 70ch; }
+
+    .j-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 16px;
+      align-items: baseline;
+    }
+
+    .j-note { flex-basis: 100%; max-width: 70ch; }
+
+    .statement p { max-width: 68ch; }
+
+    .statement p + p { margin-top: 4px; }
+
+    .swatches {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px 16px;
+    }
+
+    .swatch-item { width: 104px; }
+
+    .swatch {
+      width: 48px;
+      height: 48px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      margin-bottom: 4px;
+    }
+
+    .swatch-item .hex {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      display: block;
+    }
+
+    .marker-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      margin-top: 12px;
+    }
+
+    .t-title {
+      font-family: var(--font-ui);
+      font-size: 22px;
+      font-weight: 500;
+      letter-spacing: -0.03em;
+    }
+
+    .t-ui { font-family: var(--font-ui); font-size: 14px; margin-top: 8px; }
+
+    .t-big {
+      font-family: var(--font-ui);
+      font-size: 48px;
+      font-weight: 500;
+      letter-spacing: -0.04em;
+      line-height: 0.9;
+      margin-top: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .t-mono {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      margin-top: 8px;
+      overflow-wrap: anywhere;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .cap { margin-top: 2px; font-size: 12px; color: var(--text-secondary); }
+
+    h2 { font-size: 16px; font-weight: 500; }
+
+    @media (hover: hover) and (pointer: fine) {
+      .concept-switch a:not([aria-current="page"]):hover { background: var(--sunken); }
+      .tabs button[aria-selected="false"]:hover { background: var(--sunken); }
+      .cell.acts button.secondary:not(:disabled):hover,
+      .cell.acts button.ghost:not(:disabled):hover { background: var(--sunken); }
+      .cell.acts button.primary:not(:disabled):hover { background: var(--text-secondary); }
+      button.primary:not(:disabled):hover { background: var(--text-secondary); }
+      a.url:hover { background: var(--sunken); }
+    }
+
+    @media (max-width: 760px) {
+      .sheet { grid-template-columns: 1fr; }
+      .coords { display: none; }
+      .disk,
+      .q-apps, .q-run, .q-cpu, .q-mem, .q-img, .q-lim,
+      .span-1, .span-2, .span-3, .span-4, .span-5, .span-6,
+      .span-7, .span-8, .span-12 {
+        grid-column: 1 / -1;
+        grid-row: auto;
+      }
+      .head-row { display: none; }
+      .k { display: block; }
+      .fig { font-size: 22px; }
+      .seg { height: 48px; }
+      .cell.acts { flex-direction: row; flex-wrap: wrap; }
+      .cell.acts .k { flex: 1 0 100%; padding: 6px 8px 0; }
+      .cell.acts button {
+        flex: 1 1 auto;
+        border-bottom: 0;
+        border-right: 1px solid var(--border);
+      }
+      .cell.acts button:last-child { border-right: 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      button { transition: none; }
+      button:active:not(:disabled) { transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#panel-apps">К приложениям</a>
+  <nav class="concept-switch" aria-label="Концепты">
+    <a href="concept-01-precision.html">01</a>
+    <a href="concept-02-editorial.html">02</a>
+    <a href="concept-03-swiss.html" aria-current="page">03</a>
+  </nav>
+  <main class="frame">
+    <div class="sheet coords" aria-hidden="true">
+      <div class="cell">01</div>
+      <div class="cell">02</div>
+      <div class="cell">03</div>
+      <div class="cell">04</div>
+      <div class="cell">05</div>
+      <div class="cell">06</div>
+      <div class="cell">07</div>
+      <div class="cell">08</div>
+      <div class="cell">09</div>
+      <div class="cell">10</div>
+      <div class="cell">11</div>
+      <div class="cell">12</div>
+    </div>
+
+    <header class="sheet mast">
+      <div class="cell span-12">
+        <h1>Кабинет</h1>
+        <p class="who"><span class="who-name">Никита</span> <span class="mono" translate="no">nikita</span></p>
+        <p class="dim">Не администратор. Квота только для чтения.</p>
+      </div>
+    </header>
+
+    <div class="sheet tabs" role="tablist" aria-label="Разделы">
+      <button type="button" class="cell span-5" role="tab" id="tab-apps" aria-controls="panel-apps" aria-selected="true" tabindex="0">Приложения</button>
+      <button type="button" class="cell span-4" role="tab" id="tab-images" aria-controls="panel-images" aria-selected="false" tabindex="-1">Образы</button>
+      <button type="button" class="cell span-3" role="tab" id="tab-quota" aria-controls="panel-quota" aria-selected="false" tabindex="-1">Квота</button>
+    </div>
+
+    <div id="notice" class="sheet" hidden>
+      <div class="cell span-12 notice-line" id="notice-line" role="status" aria-atomic="true"></div>
+    </div>
+
+    <div id="panel-apps" role="tabpanel" aria-labelledby="tab-apps">
+      <div class="sheet">
+        <div class="cell span-4">
+          <label for="q">Поиск</label>
+          <input id="q" type="search" placeholder="Имя страницы" autocomplete="off" aria-controls="app-list">
+        </div>
+        <div class="cell span-8">
+          <p class="hint">Поиск оставляет строки с этим именем. Новая строка в состоянии ожидает, контейнер не запускается.</p>
+        </div>
+      </div>
+      <form id="create-form" class="sheet" novalidate>
+        <div class="cell span-4">
+          <label for="slug">Имя страницы</label>
+          <input id="slug" class="mono-input" name="slug" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="63">
+        </div>
+        <div class="cell span-2">
+          <label for="port">Порт</label>
+          <input id="port" class="mono-input" name="port" type="text" inputmode="numeric" autocomplete="off" placeholder="8080">
+        </div>
+        <div class="cell span-4">
+          <label for="path">Путь данных</label>
+          <input id="path" class="mono-input" name="path" type="text" autocomplete="off" spellcheck="false" value="/data">
+        </div>
+        <div class="cell span-2 end">
+          <button class="primary" type="submit">Создать</button>
+        </div>
+      </form>
+      <div id="board"></div>
+      <div id="app-head"></div>
+      <div id="app-list" aria-label="Список приложений"></div>
+      <div id="empty-apps" class="sheet" hidden>
+        <div class="cell span-12"><p id="empty-apps-text">Приложений нет</p></div>
+      </div>
+    </div>
+
+    <div id="panel-images" role="tabpanel" aria-labelledby="tab-images" hidden>
+      <div class="sheet">
+        <div class="cell span-3">
+          <p class="lbl">Образы</p>
+          <p class="fig"><span data-bind="images">4 / 10</span></p>
+          <p class="sub">занято / предел</p>
+        </div>
+        <div class="cell span-3">
+          <p class="lbl">Предел образа</p>
+          <p class="fig">2 ГиБ</p>
+        </div>
+        <div class="cell span-6">
+          <p class="hint">Принимается linux/amd64.</p>
+        </div>
+      </div>
+      <div id="image-list" aria-label="Список образов"></div>
+      <div id="empty-images" class="sheet" hidden>
+        <div class="cell span-12"><p>Образов нет</p></div>
+      </div>
+    </div>
+
+    <div id="panel-quota" role="tabpanel" aria-labelledby="tab-quota" hidden>
+      <div id="quota-board"></div>
+      <div class="sheet">
+        <div class="cell span-12 statement">
+          <p>Профиль задаёт администратор. Квота только для чтения.</p>
+          <p>Сжать диск ниже занятых <span class="mono">6.40 ГиБ</span> нельзя. Код <span class="mono" translate="no">quota_shrink_rejected</span>.</p>
+        </div>
+      </div>
+    </div>
+
+    <section class="specimen" aria-label="Образец">
+      <div class="sheet">
+        <div class="cell span-12"><h2>Образец</h2></div>
+      </div>
+      <div class="sheet">
+        <div class="cell span-7">
+          <div class="swatches">
+            <div class="swatch-item">
+              <div class="swatch" style="background: var(--bg)"></div>
+              <span class="hex">#FFFFFF</span>
+              <span class="dim">фон, поверхность</span>
+            </div>
+            <div class="swatch-item">
+              <div class="swatch" style="background: var(--sunken)"></div>
+              <span class="hex">#F2F2F2</span>
+              <span class="dim">утопленный</span>
+            </div>
+            <div class="swatch-item">
+              <div class="swatch" style="background: var(--text)"></div>
+              <span class="hex">#000000</span>
+              <span class="dim">текст, правило</span>
+            </div>
+            <div class="swatch-item">
+              <div class="swatch" style="background: var(--text-secondary)"></div>
+              <span class="hex">#3A3A3A</span>
+              <span class="dim">вторичный</span>
+            </div>
+            <div class="swatch-item">
+              <div class="swatch" style="background: var(--accent)"></div>
+              <span class="hex">#C8102E</span>
+              <span class="dim">маркер</span>
+            </div>
+          </div>
+          <div class="marker-row">
+            <span class="status"><span class="marker running" aria-hidden="true"></span>работает</span>
+            <span class="status"><span class="marker failed" aria-hidden="true"></span>сбой</span>
+            <span class="status stopped"><span class="marker stopped" aria-hidden="true"></span>остановлено</span>
+            <span class="status"><span class="marker pending" aria-hidden="true"></span>ожидает</span>
+          </div>
+        </div>
+        <div class="cell span-5">
+          <p class="t-title">Кабинет</p>
+          <p class="cap">Space Grotesk, заголовок</p>
+          <p class="t-ui">Текст интерфейса</p>
+          <p class="cap">Space Grotesk, интерфейс</p>
+          <p class="t-big">6.40</p>
+          <p class="cap">Space Grotesk, цифра</p>
+          <p class="t-mono" translate="no">8080</p>
+          <p class="t-mono" translate="no">sha256:9c1ab2e44d0f…a4e4b2</p>
+          <p class="cap">IBM Plex Mono, цифры и коды</p>
+          <p class="cap">Радиус панелей 0.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+  <noscript>Кабинет требует JavaScript.</noscript>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js"></script>
+  <script>
+    "use strict";
+
+    var SLUG_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+    var RESERVED = ["api", "admin", "www", "apps", "cabinet", "registry", "platform", "mail", "ftp", "localhost"];
+    var APP_CAP = 5;
+    var RUN_CAP = 3;
+    var CPU_CAP = 2000;
+    var MEM_CAP = 2048;
+    var IMAGE_CAP = 10;
+    var DISK_USED = 6.4;
+    var DISK_CAP = 10;
+
+    var apps = [
+      {
+        slug: "ledger",
+        desired: "running",
+        runtime: "running",
+        port: 8080,
+        dataPath: "/data",
+        cpu: 500,
+        memoryMiB: 1024,
+        imageLabel: "1.84 ГиБ",
+        digest: "sha256:9c1ab2e44d0f…a4e4b2",
+        since: "2026-11-28",
+        imageName: "ledger",
+        exitCode: null,
+        restarts: "",
+        failNote: ""
+      },
+      {
+        slug: "notes",
+        desired: "running",
+        runtime: "running",
+        port: 3000,
+        dataPath: "/var/lib/notes",
+        cpu: 400,
+        memoryMiB: 512,
+        imageLabel: "412 МиБ",
+        digest: "sha256:41de08c19b77…c088c0",
+        since: "",
+        imageName: "notes",
+        exitCode: null,
+        restarts: "",
+        failNote: ""
+      },
+      {
+        slug: "catalog",
+        desired: "stopped",
+        runtime: "exited",
+        port: 8080,
+        dataPath: "/data",
+        cpu: 500,
+        memoryMiB: 512,
+        imageLabel: "960 МиБ",
+        digest: "sha256:b77c31aa09e2…aa12f0",
+        since: "",
+        imageName: "catalog",
+        exitCode: null,
+        restarts: "",
+        failNote: ""
+      },
+      {
+        slug: "ingest",
+        desired: "running",
+        runtime: "failed",
+        port: 8090,
+        dataPath: "/data",
+        cpu: 400,
+        memoryMiB: 512,
+        imageLabel: "1.12 ГиБ",
+        digest: "sha256:0af377d1c4b8…77d190",
+        since: "",
+        imageName: "",
+        exitCode: 137,
+        restarts: "5/5",
+        failNote: "Контейнер завершился с кодом 137. Память контейнера исчерпана."
+      }
+    ];
+
+    var images = [
+      { name: "ledger", status: "ready", arch: "linux/amd64", error: "", size: "1.84 ГиБ", digest: "sha256:9c1ab2e44d0f…a4e4b2" },
+      { name: "notes", status: "ready", arch: "linux/amd64", error: "", size: "412 МиБ", digest: "sha256:41de08c19b77…c088c0" },
+      { name: "catalog", status: "ready", arch: "linux/amd64", error: "", size: "960 МиБ", digest: "sha256:b77c31aa09e2…aa12f0" },
+      { name: "worker-arm", status: "rejected", arch: "linux/arm64", error: "architecture_unsupported", size: "640 МиБ", digest: "" }
+    ];
+
+    var events = [
+      { kind: "app", action: "app.started", target: "ledger", extra: "2026-11-28", note: "" },
+      { kind: "app", action: "app.failed", target: "ingest", extra: "exit 137", note: "Контейнер завершился с кодом 137. Память контейнера исчерпана." },
+      { kind: "image", action: "image.rejected", target: "worker-arm", extra: "architecture_unsupported", note: "linux/arm64" }
+    ];
+
+    var openJournal = "";
+
+    function esc(value) {
+      return String(value)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function usage() {
+      var running = 0;
+      var cpu = 0;
+      var mem = 0;
+      var i;
+      for (i = 0; i < apps.length; i += 1) {
+        if (apps[i].runtime === "running") {
+          running += 1;
+          cpu += apps[i].cpu;
+          mem += apps[i].memoryMiB;
+        }
+      }
+      return { apps: apps.length, running: running, cpu: cpu, mem: mem, images: images.length };
+    }
+
+    function bind(name, text) {
+      var nodes = document.querySelectorAll("[data-bind=\"" + name + "\"]");
+      var i;
+      for (i = 0; i < nodes.length; i += 1) nodes[i].textContent = text;
+    }
+
+    function paintFigures() {
+      var u = usage();
+      bind("apps", u.apps + " / " + APP_CAP);
+      bind("running", u.running + " / " + RUN_CAP);
+      bind("cpu", u.cpu + " / " + CPU_CAP);
+      bind("mem", (u.mem / 1024).toFixed(2) + " / 2");
+      bind("images", u.images + " / " + IMAGE_CAP);
+    }
+
+    function formatMem(mib) {
+      if (mib % 1024 === 0) return String(mib / 1024) + " ГиБ";
+      return String(mib) + " МиБ";
+    }
+
+    function appUrl(slug) {
+      return "https://" + slug + ".apps.corp.example";
+    }
+
+    function imageUsed(name) {
+      var i;
+      for (i = 0; i < apps.length; i += 1) {
+        if (apps[i].imageName === name) return true;
+      }
+      return false;
+    }
+
+    function statusOf(app) {
+      if (app.runtime === "running") return { cls: "running", word: "работает" };
+      if (app.runtime === "failed") return { cls: "failed", word: "сбой" };
+      if (app.runtime === "pending") return { cls: "pending", word: "ожидает" };
+      return { cls: "stopped", word: "остановлено" };
+    }
+
+    function notify(code, text, tone) {
+      var bar = document.getElementById("notice");
+      var line = document.getElementById("notice-line");
+      if (!text) {
+        bar.hidden = true;
+        line.innerHTML = "";
+        return;
+      }
+      var marker = tone === "info" ? "running" : "failed";
+      var codeHtml = code ? "<span class=\"mono\" translate=\"no\">" + esc(code) + "</span>" : "";
+      var textCls = tone === "info" && text.indexOf("https://") === 0 ? "mono" : "";
+      line.innerHTML = "<span class=\"marker " + marker + "\" aria-hidden=\"true\"></span>" + codeHtml + "<span class=\"" + textCls + "\">" + esc(text) + "</span>";
+      bar.hidden = false;
+    }
+
+    function setInvalid(id, on) {
+      var el = document.getElementById(id);
+      if (on) el.setAttribute("aria-invalid", "true");
+      else el.removeAttribute("aria-invalid");
+    }
+
+    function rulerHtml() {
+      var filled = DISK_USED / DISK_CAP * 10;
+      var segs = "";
+      var ticks = "";
+      var i;
+      var pct;
+      for (i = 1; i <= 10; i += 1) {
+        if (filled >= i) {
+          segs += "<div class=\"seg full\"></div>";
+        } else if (filled > i - 1) {
+          pct = Math.round((filled - (i - 1)) * 100);
+          segs += "<div class=\"seg\"><span class=\"ink\" style=\"width:" + pct + "%\"></span><span class=\"mark\" style=\"left:" + pct + "%\" aria-hidden=\"true\"></span></div>";
+        } else {
+          segs += "<div class=\"seg\"></div>";
+        }
+        ticks += "<span>" + i + "</span>";
+      }
+      var used = DISK_USED.toFixed(2);
+      return ""
+        + "<div class=\"disk-read\"><div class=\"big\">" + used + "</div><div class=\"big-unit\">/ " + DISK_CAP + " ГиБ</div></div>"
+        + "<div class=\"ruler\" role=\"img\" aria-label=\"Диск, 10 равных долей, занято " + used + " ГиБ из предела " + DISK_CAP + " ГиБ\">" + segs + "</div>"
+        + "<div class=\"ticks\" aria-hidden=\"true\">" + ticks + "</div>"
+        + "<p class=\"disk-caption\"><span>занято " + used + " ГиБ</span><span>предел " + DISK_CAP + " ГиБ</span></p>";
+    }
+
+    function mountBoard(target, animate) {
+      target.className = "sheet board";
+      target.setAttribute("aria-label", "Квота");
+      var figClass = animate ? "disk-figure" : "disk-static";
+      target.innerHTML = ""
+        + "<div class=\"cell disk\"><span class=\"coord\" aria-hidden=\"true\">01-05</span><div class=\"" + figClass + "\">" + rulerHtml() + "</div></div>"
+        + "<div class=\"cell q-apps\"><span class=\"coord\" aria-hidden=\"true\">06-07</span><p class=\"lbl\">Приложения</p><p class=\"fig\"><span data-bind=\"apps\">4 / 5</span></p><p class=\"sub\">занято / предел</p></div>"
+        + "<div class=\"cell q-run\"><span class=\"coord\" aria-hidden=\"true\">08-09</span><p class=\"lbl\">Запущенные</p><p class=\"fig\"><span data-bind=\"running\">2 / 3</span></p><p class=\"sub\">занято / предел</p></div>"
+        + "<div class=\"cell q-cpu\"><span class=\"coord\" aria-hidden=\"true\">10-12</span><p class=\"lbl\">Процессор</p><p class=\"fig\"><span data-bind=\"cpu\">900 / 2000</span></p><p class=\"sub\">миллиядра, занято / предел</p></div>"
+        + "<div class=\"cell q-mem\"><span class=\"coord\" aria-hidden=\"true\">06-08</span><p class=\"lbl\">Память</p><p class=\"fig\"><span data-bind=\"mem\">1.50 / 2</span></p><p class=\"sub\">ГиБ, занято / предел. В сумме только запущенные.</p></div>"
+        + "<div class=\"cell q-img\"><span class=\"coord\" aria-hidden=\"true\">09-10</span><p class=\"lbl\">Образы</p><p class=\"fig\"><span data-bind=\"images\">4 / 10</span></p><p class=\"sub\">занято / предел</p></div>"
+        + "<div class=\"cell q-lim\"><span class=\"coord\" aria-hidden=\"true\">11-12</span><p class=\"lbl\">Пределы</p><p class=\"lim\">1000 миллиядер / приложение</p><p class=\"lim\">1 ГиБ / приложение</p><p class=\"lim\">2 ГиБ / образ</p></div>";
+    }
+
+    function journalInner(kind, name) {
+      var rows = [];
+      var i;
+      for (i = 0; i < events.length; i += 1) {
+        if (events[i].kind === kind && events[i].target === name) rows.push(events[i]);
+      }
+      if (!rows.length) return "<p>Записей нет.</p>";
+      var html = "";
+      for (i = 0; i < rows.length; i += 1) {
+        html += "<div class=\"j-row\">"
+          + "<span class=\"mono\" translate=\"no\">" + esc(rows[i].action) + "</span>"
+          + "<span class=\"mono\" translate=\"no\">" + esc(rows[i].target) + "</span>"
+          + "<span class=\"mono\" translate=\"no\">" + esc(rows[i].extra) + "</span>"
+          + (rows[i].note ? "<span class=\"j-note\">" + esc(rows[i].note) + "</span>" : "")
+          + "</div>";
+      }
+      return html;
+    }
+
+    function renderApps(focus) {
+      var head = document.getElementById("app-head");
+      var list = document.getElementById("app-list");
+      head.innerHTML = "<div class=\"sheet head-row\">"
+        + "<div class=\"cell span-2\">Состояние</div>"
+        + "<div class=\"cell span-2\">Имя</div>"
+        + "<div class=\"cell span-4\">Адрес</div>"
+        + "<div class=\"cell span-2\">Параметры</div>"
+        + "<div class=\"cell span-2\">Действия</div>"
+        + "</div>";
+      var html = "";
+      var i;
+      for (i = 0; i < apps.length; i += 1) html += appRow(apps[i]);
+      list.innerHTML = html;
+      applyFilter();
+      if (focus) {
+        var btn = list.querySelector("[data-slug=\"" + CSS.escape(focus.slug) + "\"] [data-act=\"" + focus.act + "\"]");
+        if (btn) btn.focus();
+      }
+    }
+
+    function appRow(app) {
+      var st = statusOf(app);
+      var key = "app:" + app.slug;
+      var open = openJournal === key;
+      var canStart = app.runtime !== "running";
+      var canStop = app.runtime === "running" || app.runtime === "failed";
+      var params = "<p class=\"param mono\" translate=\"no\">" + esc(app.port) + "</p>"
+        + "<p class=\"param mono\" translate=\"no\">" + esc(app.dataPath) + "</p>";
+      if (app.runtime === "running") {
+        params += "<p class=\"param mono\">" + esc(app.cpu) + " миллиядер</p>"
+          + "<p class=\"param mono\">" + esc(formatMem(app.memoryMiB)) + "</p>";
+      }
+      params += "<p class=\"param mono\">образ " + esc(app.imageLabel) + "</p>";
+      var address = "<a class=\"url\" translate=\"no\" href=\"" + esc(appUrl(app.slug)) + "\">" + esc(appUrl(app.slug)) + "</a>";
+      if (app.since) address += "<p class=\"dim\">с " + esc(app.since) + "</p>";
+      if (app.runtime === "exited" || app.runtime === "pending") address += "<p>Страница остановки показывает «приложение остановлено».</p>";
+      if (app.exitCode) address += "<p class=\"mono\" translate=\"no\">exit " + esc(app.exitCode) + "</p>";
+      if (app.restarts) address += "<p class=\"mono\" translate=\"no\">" + esc(app.restarts) + " за 300 с</p>";
+      var note = app.failNote
+        ? "<div class=\"cell span-12 fail-note\">" + esc(app.failNote) + "</div>"
+        : "";
+      var tech = app.desired === app.runtime ? app.runtime : app.desired + " / " + app.runtime;
+      return "<div class=\"sheet app-row\" data-slug=\"" + esc(app.slug) + "\">"
+        + "<div class=\"cell span-2\"><span class=\"k\">Состояние</span><div class=\"status " + st.cls + "\"><span class=\"marker " + st.cls + "\" aria-hidden=\"true\"></span>" + st.word + "</div><p class=\"tech\" translate=\"no\">" + esc(tech) + "</p></div>"
+        + "<div class=\"cell span-2\"><span class=\"k\">Имя</span><div class=\"slug\" translate=\"no\">" + esc(app.slug) + "</div><p class=\"digest\" translate=\"no\">" + esc(app.digest) + "</p></div>"
+        + "<div class=\"cell span-4\"><span class=\"k\">Адрес</span>" + address + "</div>"
+        + "<div class=\"cell span-2\"><span class=\"k\">Параметры</span>" + params + "</div>"
+        + "<div class=\"cell span-2 acts\"><span class=\"k\">Действия</span>"
+        + "<button type=\"button\" class=\"primary\" data-act=\"start\"" + (canStart ? "" : " disabled") + ">Запустить</button>"
+        + "<button type=\"button\" class=\"secondary\" data-act=\"stop\"" + (canStop ? "" : " disabled") + ">Остановить</button>"
+        + "<button type=\"button\" class=\"ghost\" data-act=\"journal\" aria-expanded=\"" + (open ? "true" : "false") + "\">Журнал</button>"
+        + "</div>"
+        + note
+        + "<div class=\"cell span-12 journal\"" + (open ? "" : " hidden") + ">" + journalInner("app", app.slug) + "</div>"
+        + "</div>";
+    }
+
+    function applyFilter() {
+      var q = document.getElementById("q").value.trim().toLowerCase();
+      var rows = document.querySelectorAll("#app-list .app-row");
+      var shown = 0;
+      var i;
+      for (i = 0; i < rows.length; i += 1) {
+        var ok = !q || rows[i].getAttribute("data-slug").indexOf(q) !== -1;
+        rows[i].hidden = !ok;
+        if (ok) shown += 1;
+      }
+      var empty = document.getElementById("empty-apps");
+      var text = document.getElementById("empty-apps-text");
+      if (rows.length === 0) {
+        text.textContent = "Приложений нет";
+        empty.hidden = false;
+      } else if (shown === 0) {
+        text.textContent = "Нет приложений с таким именем.";
+        empty.hidden = false;
+      } else {
+        empty.hidden = true;
+      }
+    }
+
+    function renderImages(focus) {
+      var list = document.getElementById("image-list");
+      var html = "<div class=\"sheet head-row\">"
+        + "<div class=\"cell span-3\">Имя</div>"
+        + "<div class=\"cell span-2\">Состояние</div>"
+        + "<div class=\"cell span-3\">Сведения</div>"
+        + "<div class=\"cell span-2\">Размер</div>"
+        + "<div class=\"cell span-2\">Действия</div>"
+        + "</div>";
+      var i;
+      for (i = 0; i < images.length; i += 1) html += imageRow(images[i]);
+      list.innerHTML = html;
+      document.getElementById("empty-images").hidden = images.length !== 0;
+      if (focus) {
+        var btn = list.querySelector("[data-name=\"" + CSS.escape(focus.name) + "\"] [data-act=\"" + focus.act + "\"]");
+        if (btn) btn.focus();
+      }
+    }
+
+    function imageRow(img) {
+      var rejected = img.status === "rejected";
+      var used = imageUsed(img.name);
+      var key = "image:" + img.name;
+      var open = openJournal === key;
+      var word = rejected ? "отклонён" : "готов";
+      var marker = rejected ? "failed" : "running";
+      var detail = "<p class=\"mono\" translate=\"no\">" + esc(img.arch) + "</p>";
+      if (rejected) detail += "<p class=\"mono\" translate=\"no\">" + esc(img.error) + "</p>";
+      detail += "<p>" + (used ? "используется" : "можно удалить") + "</p>";
+      var digest = img.digest ? "<p class=\"digest\" translate=\"no\">" + esc(img.digest) + "</p>" : "";
+      return "<div class=\"sheet img-row\" data-name=\"" + esc(img.name) + "\">"
+        + "<div class=\"cell span-3\"><span class=\"k\">Имя</span><div class=\"slug\" translate=\"no\">" + esc(img.name) + "</div>" + digest + "</div>"
+        + "<div class=\"cell span-2\"><span class=\"k\">Состояние</span><div class=\"status\"><span class=\"marker " + marker + "\" aria-hidden=\"true\"></span>" + word + "</div><p class=\"tech\" translate=\"no\">" + esc(img.status) + "</p></div>"
+        + "<div class=\"cell span-3\"><span class=\"k\">Сведения</span>" + detail + "</div>"
+        + "<div class=\"cell span-2\"><span class=\"k\">Размер</span><p class=\"mono\">" + esc(img.size) + "</p></div>"
+        + "<div class=\"cell span-2 acts\">"
+        + "<button type=\"button\" class=\"secondary\" data-act=\"remove\">Удалить</button>"
+        + "<button type=\"button\" class=\"ghost\" data-act=\"journal\" aria-expanded=\"" + (open ? "true" : "false") + "\">Журнал</button>"
+        + "</div>"
+        + "<div class=\"cell span-12 journal\"" + (open ? "" : " hidden") + ">" + journalInner("image", img.name) + "</div>"
+        + "</div>";
+    }
+
+    function findApp(slug) {
+      var i;
+      for (i = 0; i < apps.length; i += 1) if (apps[i].slug === slug) return apps[i];
+      return null;
+    }
+
+    function startApp(slug) {
+      var app = findApp(slug);
+      if (!app || app.runtime === "running") return;
+      var u = usage();
+      if (u.running >= RUN_CAP) {
+        notify("quota_exceeded", "Уже запущено 3 из 3.", "bad");
+        return;
+      }
+      if (u.cpu + app.cpu > CPU_CAP || u.mem + app.memoryMiB > MEM_CAP) {
+        notify("quota_exceeded", "Превышена квота", "bad");
+        return;
+      }
+      app.desired = "running";
+      app.runtime = "running";
+      app.exitCode = null;
+      app.restarts = "";
+      app.failNote = "";
+      if (!app.since) app.since = "2026-12-01";
+      notify("", "", "info");
+      paintFigures();
+      renderApps({ slug: slug, act: "stop" });
+    }
+
+    function stopApp(slug) {
+      var app = findApp(slug);
+      if (!app) return;
+      if (app.runtime !== "running" && app.runtime !== "failed") return;
+      app.desired = "stopped";
+      app.runtime = "exited";
+      notify("", "", "info");
+      paintFigures();
+      renderApps({ slug: slug, act: "start" });
+    }
+
+    function pathOk(path) {
+      if (path.charAt(0) !== "/") return false;
+      if (path === "/") return false;
+      if (path.indexOf("..") !== -1) return false;
+      var blocked = ["/proc", "/sys", "/dev", "/run", "/var/run"];
+      var i;
+      for (i = 0; i < blocked.length; i += 1) {
+        if (path === blocked[i] || path.indexOf(blocked[i] + "/") === 0) return false;
+      }
+      return true;
+    }
+
+    function createApp(event) {
+      event.preventDefault();
+      setInvalid("slug", false);
+      setInvalid("port", false);
+      setInvalid("path", false);
+      var slug = document.getElementById("slug").value.trim().toLowerCase();
+      var portRaw = document.getElementById("port").value.trim();
+      var path = document.getElementById("path").value.trim();
+      if (!SLUG_RE.test(slug) || RESERVED.indexOf(slug) !== -1) {
+        notify("slug_invalid", "Имя страницы недопустимо.", "bad");
+        setInvalid("slug", true);
+        document.getElementById("slug").focus();
+        return;
+      }
+      if (findApp(slug)) {
+        notify("slug_taken", "Имя страницы уже занято.", "bad");
+        setInvalid("slug", true);
+        document.getElementById("slug").focus();
+        return;
+      }
+      if (!/^\d+$/.test(portRaw)) {
+        notify("", "Порт от 1 до 65535.", "bad");
+        setInvalid("port", true);
+        document.getElementById("port").focus();
+        return;
+      }
+      var port = Number(portRaw);
+      if (port < 1 || port > 65535) {
+        notify("", "Порт от 1 до 65535.", "bad");
+        setInvalid("port", true);
+        document.getElementById("port").focus();
+        return;
+      }
+      if (!pathOk(path)) {
+        notify("path_invalid", "Путь данных недопустим.", "bad");
+        setInvalid("path", true);
+        document.getElementById("path").focus();
+        return;
+      }
+      if (apps.length >= APP_CAP) {
+        notify("quota_exceeded", "Уже создано 5 из 5.", "bad");
+        return;
+      }
+      apps.push({
+        slug: slug,
+        desired: "stopped",
+        runtime: "pending",
+        port: port,
+        dataPath: path,
+        cpu: 500,
+        memoryMiB: 512,
+        imageLabel: "нет",
+        digest: "нет",
+        since: "",
+        imageName: "",
+        exitCode: null,
+        restarts: "",
+        failNote: ""
+      });
+      document.getElementById("slug").value = "";
+      notify("", appUrl(slug), "info");
+      paintFigures();
+      renderApps();
+      document.getElementById("slug").focus();
+    }
+
+    function deleteImage(name) {
+      if (imageUsed(name)) {
+        notify("image_in_use", "Образ используется приложением.", "bad");
+        return;
+      }
+      var next = [];
+      var i;
+      for (i = 0; i < images.length; i += 1) {
+        if (images[i].name !== name) next.push(images[i]);
+      }
+      images = next;
+      if (openJournal === "image:" + name) openJournal = "";
+      notify("", "Образ удалён.", "info");
+      paintFigures();
+      renderImages();
+    }
+
+    function onAppClick(event) {
+      var btn = event.target.closest("button[data-act]");
+      if (!btn || btn.disabled) return;
+      var row = btn.closest("[data-slug]");
+      if (!row) return;
+      var slug = row.getAttribute("data-slug");
+      var act = btn.getAttribute("data-act");
+      if (act === "start") startApp(slug);
+      else if (act === "stop") stopApp(slug);
+      else if (act === "journal") {
+        var key = "app:" + slug;
+        openJournal = openJournal === key ? "" : key;
+        renderApps({ slug: slug, act: "journal" });
+      }
+    }
+
+    function onImageClick(event) {
+      var btn = event.target.closest("button[data-act]");
+      if (!btn) return;
+      var row = btn.closest("[data-name]");
+      if (!row) return;
+      var name = row.getAttribute("data-name");
+      var act = btn.getAttribute("data-act");
+      if (act === "remove") deleteImage(name);
+      else if (act === "journal") {
+        var key = "image:" + name;
+        openJournal = openJournal === key ? "" : key;
+        renderImages({ name: name, act: "journal" });
+      }
+    }
+
+    function selectTab(id) {
+      var tabs = document.querySelectorAll("[role=\"tab\"]");
+      var i;
+      for (i = 0; i < tabs.length; i += 1) {
+        var on = tabs[i].id === id;
+        tabs[i].setAttribute("aria-selected", on ? "true" : "false");
+        tabs[i].tabIndex = on ? 0 : -1;
+        document.getElementById(tabs[i].getAttribute("aria-controls")).hidden = !on;
+      }
+    }
+
+    function playIntro() {
+      if (!window.gsap) return;
+      var mm = gsap.matchMedia();
+      mm.add(
+        {
+          reduceMotion: "(prefers-reduced-motion: reduce)",
+          motionOk: "(prefers-reduced-motion: no-preference)"
+        },
+        function (context) {
+          var reduce = !!(context.conditions && context.conditions.reduceMotion);
+          var tl = gsap.timeline({ defaults: { ease: "power1.out" } });
+          tl.from(".disk-figure", {
+            y: reduce ? 0 : 4,
+            autoAlpha: reduce ? 1 : 0,
+            duration: reduce ? 0 : 0.16
+          }, 0);
+        }
+      );
+      window.addEventListener("pagehide", function () {
+        mm.revert();
+      });
+    }
+
+    mountBoard(document.getElementById("board"), true);
+    mountBoard(document.getElementById("quota-board"), false);
+    renderApps();
+    renderImages();
+    paintFigures();
+
+    document.getElementById("app-list").addEventListener("click", onAppClick);
+    document.getElementById("image-list").addEventListener("click", onImageClick);
+    document.getElementById("create-form").addEventListener("submit", createApp);
+    document.getElementById("q").addEventListener("input", applyFilter);
+
+    var tabButtons = document.querySelectorAll("[role=\"tab\"]");
+    var t;
+    for (t = 0; t < tabButtons.length; t += 1) {
+      tabButtons[t].addEventListener("click", function (event) {
+        selectTab(event.currentTarget.id);
+      });
+    }
+    document.querySelector("[role=\"tablist\"]").addEventListener("keydown", function (event) {
+      var keys = { ArrowRight: 1, ArrowLeft: 1, Home: 1, End: 1 };
+      if (!keys[event.key]) return;
+      var tabs = document.querySelectorAll("[role=\"tab\"]");
+      var current = 0;
+      var i;
+      for (i = 0; i < tabs.length; i += 1) {
+        if (tabs[i].getAttribute("aria-selected") === "true") current = i;
+      }
+      var next = current;
+      if (event.key === "ArrowRight") next = (current + 1) % tabs.length;
+      if (event.key === "ArrowLeft") next = (current - 1 + tabs.length) % tabs.length;
+      if (event.key === "Home") next = 0;
+      if (event.key === "End") next = tabs.length - 1;
+      event.preventDefault();
+      selectTab(tabs[next].id);
+      tabs[next].focus();
+    });
+
+    playIntro();
+  </script>
+</body>
+</html>

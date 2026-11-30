@@ -1,0 +1,1559 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="concept-1">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Кабинет</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>
+    document.documentElement.classList.add("boot");
+    window.setTimeout(function () {
+      document.documentElement.classList.remove("boot");
+    }, 2000);
+  </script>
+  <noscript><style>html.boot #page-title, html.boot #metrics, html.boot .badge { opacity: 1 !important; }</style></noscript>
+  <style>
+    [data-theme="concept-1"] {
+      color-scheme: light;
+      --bg: #F4F5F7;
+      --surface: #FFFFFF;
+      --sunken: #ECEDEF;
+      --text: #18181B;
+      --text-secondary: #5C5F66;
+      --border: rgba(24, 24, 27, 0.10);
+      --accent: #1F4BFF;
+      --on-accent: #FFFFFF;
+      --running: #0F7A4A;
+      --stopped: #5C5F66;
+      --failed: #C2412D;
+      --pending: #9A6B12;
+      --radius-control: 6px;
+      --radius-panel: 8px;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --t: 120ms;
+      --font-ui: "Plus Jakarta Sans", "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html { background: var(--bg); }
+
+    body {
+      margin: 0;
+      padding: 52px 12px 28px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 13px;
+      line-height: 1.45;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.006em;
+    }
+
+    [hidden] { display: none !important; }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    button, input {
+      font-family: inherit;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: inherit;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.92em;
+    }
+
+    .sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .shell { max-width: 1120px; }
+
+    .concept-switch {
+      position: fixed;
+      z-index: 30;
+      top: 0;
+      right: 0;
+      left: 0;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0;
+      padding: 0 10px;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .concept-switch a {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 36px;
+      min-height: 28px;
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      border-left-width: 0;
+      background: var(--surface);
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      text-decoration: none;
+    }
+
+    .concept-switch a:first-child {
+      border-left-width: 1px;
+      border-radius: var(--radius-control) 0 0 var(--radius-control);
+    }
+
+    .concept-switch a:last-child {
+      border-radius: 0 var(--radius-control) var(--radius-control) 0;
+    }
+
+    .concept-switch a[aria-current="page"] {
+      color: var(--text);
+      background: var(--sunken);
+    }
+
+    .concept-switch a:focus-visible {
+      outline-offset: -2px;
+      z-index: 1;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      line-height: 1.2;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .identity {
+      margin: 8px 0 0;
+      max-width: 68ch;
+    }
+
+    .who { font-weight: 600; }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1px;
+      margin: 12px 0 0;
+      background: var(--border);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-panel);
+      overflow: hidden;
+    }
+
+    .metric {
+      margin: 0;
+      min-width: 0;
+      padding: 8px 10px 9px;
+      background: var(--surface);
+    }
+
+    .metric-label {
+      display: block;
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    .metric-value {
+      display: block;
+      margin-top: 2px;
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 500;
+      line-height: 1.3;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+
+    .metric-unit {
+      display: block;
+      margin-top: 1px;
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 4px;
+      margin-top: 14px;
+    }
+
+    .tabs button {
+      margin: 0;
+      padding: 6px 10px;
+      border: 1px solid transparent;
+      border-radius: var(--radius-control);
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.3;
+      cursor: pointer;
+      transition: transform var(--t) var(--ease-out), border-color var(--t) var(--ease-out);
+    }
+
+    .tabs button[aria-selected="true"] {
+      background: var(--surface);
+      border-color: var(--border);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .notice {
+      display: flex;
+      gap: 8px;
+      align-items: baseline;
+      margin: 10px 0 0;
+      padding: 7px 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-control);
+      scroll-margin-top: 56px;
+    }
+
+    .notice code, .form-error code { color: var(--failed); }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 10px 0;
+    }
+
+    .search, .field {
+      display: grid;
+      gap: 4px;
+      min-width: 0;
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    .search input, .field input {
+      width: 100%;
+      min-height: 32px;
+      padding: 5px 8px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-control);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      transition: border-color var(--t) var(--ease-out);
+    }
+
+    .search input { width: min(240px, 100%); }
+
+    ::placeholder { color: var(--text-secondary); opacity: 1; }
+
+    input:-webkit-autofill {
+      -webkit-text-fill-color: var(--text);
+      box-shadow: 0 0 0 1000px var(--surface) inset;
+    }
+
+    .sheet {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-panel);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    caption.sr { caption-side: top; }
+
+    th {
+      padding: 6px 8px;
+      background: var(--sunken);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      text-align: left;
+    }
+
+    td {
+      padding: 7px 8px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .slug, .mono, .digest, .addr, .num, .host, .log, .metric-value {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .slug, .mono, .digest, .num {
+      font-family: var(--font-mono);
+    }
+
+    .slug { font-size: 13px; font-weight: 500; }
+
+    .digest, .mono, .num, .addr { font-size: 12px; }
+
+    .digest { word-break: break-all; }
+
+    .addr {
+      color: var(--text);
+      text-decoration: underline;
+      text-decoration-color: var(--border);
+      text-underline-offset: 2px;
+      word-break: break-all;
+    }
+
+    .muted { color: var(--text-secondary); }
+
+    .state {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+    }
+
+    .meta { color: var(--text-secondary); font-size: 12px; }
+
+    .since { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 1px 6px 1px 5px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-control);
+      background: var(--surface);
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.45;
+    }
+
+    .lamp {
+      width: 6px;
+      height: 6px;
+      background: currentColor;
+      border-radius: 1px;
+    }
+
+    .badge.running, .badge.ready { color: var(--running); }
+    .badge.stopped { color: var(--stopped); }
+    .badge.failed { color: var(--failed); }
+    .badge.pending { color: var(--pending); }
+
+    .row-actions, .panel-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .row-actions .btn {
+      padding: 3px 7px;
+      font-size: 12px;
+    }
+
+    .btn {
+      min-height: 30px;
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-control);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.3;
+      white-space: nowrap;
+      cursor: pointer;
+      touch-action: manipulation;
+      transition: transform var(--t) var(--ease-out), border-color var(--t) var(--ease-out);
+    }
+
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--on-accent);
+    }
+
+    .btn.ghost {
+      background: transparent;
+      border-color: var(--border);
+    }
+
+    .btn:active { transform: scale(0.98); }
+
+    .empty {
+      margin: 0;
+      color: var(--text-secondary);
+    }
+
+    .policy {
+      max-width: 68ch;
+      margin: 12px 0;
+    }
+
+    .quota {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 1px;
+      margin: 0;
+      background: var(--border);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-panel);
+      overflow: hidden;
+    }
+
+    .quota div { margin: 0; background: var(--surface); padding: 8px 10px; }
+
+    .quota dt {
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .quota dd {
+      margin: 2px 0 0;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .specimen {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 18px;
+      margin-top: 22px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .swatches, .scale {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 10px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .swatches li { display: flex; align-items: center; gap: 5px; }
+
+    .chip {
+      width: 12px;
+      height: 12px;
+      border: 1px solid var(--border);
+      border-radius: 2px;
+    }
+
+    .swatches code { color: var(--text-secondary); font-size: 12px; }
+
+    .scale { gap: 14px; align-items: baseline; }
+
+    .ts-title {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .ts-ui { font-size: 13px; }
+
+    .ts-mono {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    body.lock { overflow: hidden; }
+
+    .scrim {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 56px 12px 16px;
+      background: rgba(24, 24, 27, 0.28);
+    }
+
+    .panel {
+      width: min(480px, 100%);
+      max-height: calc(100vh - 72px);
+      overflow: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-panel);
+      padding: 14px;
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity var(--t) var(--ease-out), transform var(--t) var(--ease-out);
+      will-change: transform, opacity;
+    }
+
+    .scrim.is-open .panel {
+      opacity: 1;
+      transform: none;
+    }
+
+    #create-panel {
+      width: min(460px, 100%);
+      padding: 0;
+    }
+
+    .panel h2 {
+      margin: 0 0 12px;
+      font-size: 16px;
+      line-height: 1.3;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+
+    .panel-pad { padding: 14px 14px 0; }
+
+    #create-form .panel-pad:last-child { padding: 12px 14px 14px; }
+
+    .split {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    .host {
+      margin: 10px 0 0;
+      padding: 8px 14px 8px 6px;
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 15px;
+      line-height: 1.4;
+      word-break: break-all;
+    }
+
+    .host-slug { color: var(--accent); }
+
+    .host-slug.is-empty {
+      display: inline-block;
+      width: 0.75em;
+      height: 0.85em;
+      border-bottom: 1px solid var(--accent);
+      vertical-align: text-bottom;
+    }
+
+    .form-error {
+      display: flex;
+      gap: 8px;
+      align-items: baseline;
+      margin: 10px 0 0;
+    }
+
+    .panel-actions { margin-top: 12px; }
+
+    .log {
+      margin: 0;
+      padding: 8px 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-control);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.7;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .journal-actions { margin-top: 12px; }
+
+    @media (min-width: 720px) {
+      .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .quota { grid-template-columns: 1fr 1fr; }
+      .split { grid-template-columns: 96px minmax(0, 1fr); }
+    }
+
+    @media (min-width: 1180px) {
+      body { padding: 18px 148px 36px 28px; }
+
+      .concept-switch {
+        top: 16px;
+        right: 16px;
+        left: auto;
+        width: auto;
+        height: auto;
+        padding: 0;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-control);
+        overflow: hidden;
+      }
+
+      .concept-switch a,
+      .concept-switch a:first-child,
+      .concept-switch a:last-child {
+        min-height: 30px;
+        border-radius: 0;
+        border-top: 0;
+        border-bottom: 0;
+        border-left-width: 0;
+      }
+
+      .concept-switch a:last-child { border-right-width: 0; }
+
+      .metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+
+      .sheet { overflow: hidden; }
+
+      #app-table { table-layout: fixed; }
+
+      #app-table col.c-slug { width: 9%; }
+      #app-table col.c-state { width: 14%; }
+      #app-table col.c-addr { width: 24%; }
+      #app-table col.c-port { width: 7%; }
+      #app-table col.c-data { width: 12%; }
+      #app-table col.c-digest { width: 18%; }
+      #app-table col.c-act { width: 16%; }
+
+      #app-table th:first-child { border-top-left-radius: 7px; }
+      #app-table th:last-child { border-top-right-radius: 7px; }
+
+      #app-table td { border-bottom: 1px solid var(--border); }
+
+      #app-table tr:last-child td { border-bottom: 0; }
+
+      #app-table tr.note td {
+        background: var(--sunken);
+        color: var(--text);
+        font-size: 12px;
+      }
+
+      #image-table td { border-bottom: 1px solid var(--border); }
+      #image-table tr:last-child td { border-bottom: 0; }
+    }
+
+    @media (max-width: 1179px) {
+      .sheet {
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+      }
+
+      #app-table thead, #image-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      #app-table, #app-table tbody, #app-table tr,
+      #image-table, #image-table tbody, #image-table tr {
+        display: block;
+      }
+
+      #app-table tr.app, #image-table tbody tr {
+        margin-top: 8px;
+        padding: 4px 0;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-panel);
+      }
+
+      #app-table tr.note {
+        margin-top: 0;
+        padding: 8px 10px;
+        background: var(--sunken);
+        border: 1px solid var(--border);
+        border-top: 0;
+        border-radius: 0 0 var(--radius-panel) var(--radius-panel);
+      }
+
+      #app-table tr.app:has(+ tr.note) {
+        border-bottom: 0;
+        border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+      }
+
+      #app-table td[data-label], #image-table td[data-label] {
+        display: grid;
+        grid-template-columns: 92px minmax(0, 1fr);
+        gap: 8px;
+        align-items: start;
+        padding: 5px 10px;
+      }
+
+      #app-table td[data-label]::before, #image-table td[data-label]::before {
+        content: attr(data-label);
+        color: var(--text-secondary);
+        font-size: 12px;
+      }
+
+      #app-table td.actions, #image-table td.actions {
+        grid-template-columns: 1fr;
+      }
+
+      #app-table tr.note td {
+        display: block;
+        padding: 0;
+        color: var(--text);
+        font-size: 12px;
+      }
+
+      #app-table tr.empty-row td {
+        display: block;
+        padding: 8px 2px;
+      }
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .concept-switch a:hover,
+      .tabs button:hover,
+      .btn:hover,
+      .search input:hover,
+      .field input:hover {
+        border-color: var(--accent);
+      }
+
+      .addr:hover {
+        color: var(--accent);
+        text-decoration-color: var(--accent);
+      }
+    }
+
+    @media (min-width: 1180px) and (hover: hover) and (pointer: fine) {
+      #app-table tr.app:hover td,
+      #image-table tbody tr:hover td {
+        border-bottom-color: var(--accent);
+      }
+    }
+
+    @media (max-width: 1179px) and (hover: hover) and (pointer: fine) {
+      #app-table tr.app:hover,
+      #image-table tbody tr:hover {
+        border-color: var(--accent);
+      }
+    }
+
+    html.boot #page-title,
+    html.boot #metrics,
+    html.boot .badge { opacity: 0; }
+
+    @media (prefers-reduced-motion: reduce) {
+      html.boot #page-title,
+      html.boot #metrics,
+      html.boot .badge { opacity: 1; }
+
+      .btn,
+      .tabs button,
+      .search input,
+      .field input,
+      .panel {
+        transition: none;
+        transform: none;
+      }
+
+      .btn:active { transform: none; }
+
+      .scrim .panel,
+      .scrim.is-open .panel {
+        opacity: 1;
+        transform: none;
+        transition: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <nav class="concept-switch" aria-label="Концепты">
+    <a href="concept-01-precision.html" aria-current="page">01</a>
+    <a href="concept-02-editorial.html">02</a>
+    <a href="concept-03-swiss.html">03</a>
+  </nav>
+
+  <main class="shell" id="app">
+    <header class="head">
+      <h1 id="page-title">Кабинет</h1>
+      <p class="identity"><span class="who">Никита</span>, логин <code>nikita</code>. Эту квоту нельзя изменить.</p>
+    </header>
+
+    <section class="metrics" id="metrics" aria-label="Сводка квоты">
+      <p class="metric">
+        <span class="metric-label">Приложения</span>
+        <span class="metric-value" data-bind="apps">4 из 5</span>
+      </p>
+      <p class="metric">
+        <span class="metric-label">Запущено</span>
+        <span class="metric-value" data-bind="running">2 из 3</span>
+      </p>
+      <p class="metric">
+        <span class="metric-label">Процессор</span>
+        <span class="metric-value">900 из 2000</span>
+        <span class="metric-unit">миллиядер</span>
+      </p>
+      <p class="metric">
+        <span class="metric-label">Память</span>
+        <span class="metric-value">1.5 GiB из 2 GiB</span>
+      </p>
+      <p class="metric">
+        <span class="metric-label">Диск</span>
+        <span class="metric-value">6.40 GiB из 10 GiB</span>
+      </p>
+      <p class="metric">
+        <span class="metric-label">Образы</span>
+        <span class="metric-value" data-bind="images">4 из 10</span>
+      </p>
+    </section>
+
+    <div class="tabs" role="tablist" aria-label="Разделы">
+      <button type="button" role="tab" id="tab-apps" aria-controls="panel-apps" aria-selected="true" tabindex="0">Приложения</button>
+      <button type="button" role="tab" id="tab-images" aria-controls="panel-images" aria-selected="false" tabindex="-1">Образы</button>
+      <button type="button" role="tab" id="tab-quota" aria-controls="panel-quota" aria-selected="false" tabindex="-1">Квота</button>
+    </div>
+
+    <div id="notice" class="notice" role="alert" hidden></div>
+
+    <section role="tabpanel" id="panel-apps" aria-labelledby="tab-apps">
+      <div class="toolbar">
+        <label class="search">
+          <span>Поиск</span>
+          <input id="search" type="search" placeholder="имя" autocomplete="off" spellcheck="false">
+        </label>
+        <button type="button" class="btn primary" id="open-create">Создать</button>
+      </div>
+      <p id="filter-live" class="sr" aria-live="polite"></p>
+      <div class="sheet">
+        <table id="app-table">
+          <caption class="sr">Приложения</caption>
+          <colgroup>
+            <col class="c-slug">
+            <col class="c-state">
+            <col class="c-addr">
+            <col class="c-port">
+            <col class="c-data">
+            <col class="c-digest">
+            <col class="c-act">
+          </colgroup>
+          <thead>
+            <tr>
+              <th scope="col">Имя</th>
+              <th scope="col">Состояние</th>
+              <th scope="col">Адрес</th>
+              <th scope="col">Порт</th>
+              <th scope="col">Данные</th>
+              <th scope="col">Дайджест</th>
+              <th scope="col">Действия</th>
+            </tr>
+          </thead>
+          <tbody id="app-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section role="tabpanel" id="panel-images" aria-labelledby="tab-images" hidden>
+      <div class="sheet" style="margin-top: 10px">
+        <table id="image-table">
+          <caption class="sr">Образы</caption>
+          <thead>
+            <tr>
+              <th scope="col">Имя</th>
+              <th scope="col">Состояние</th>
+              <th scope="col">Архитектура</th>
+              <th scope="col">Размер</th>
+              <th scope="col">Использование</th>
+              <th scope="col">Действие</th>
+            </tr>
+          </thead>
+          <tbody id="image-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section role="tabpanel" id="panel-quota" aria-labelledby="tab-quota" hidden>
+      <p class="policy">Профиль задаёт администратор. Уменьшить диск ниже занятого места нельзя: платформа ответит кодом <code>quota_shrink_rejected</code>.</p>
+      <dl class="quota">
+        <div>
+          <dt>Приложения</dt>
+          <dd data-bind="apps">4 из 5</dd>
+        </div>
+        <div>
+          <dt>Запущено</dt>
+          <dd data-bind="running">2 из 3</dd>
+        </div>
+        <div>
+          <dt>Процессор</dt>
+          <dd>900 из 2000 миллиядер. На приложение не больше 1000.</dd>
+        </div>
+        <div>
+          <dt>Память</dt>
+          <dd>1.5 GiB из 2 GiB. На приложение не больше 1 GiB.</dd>
+        </div>
+        <div>
+          <dt>Диск</dt>
+          <dd>6.40 GiB из 10 GiB.</dd>
+        </div>
+        <div>
+          <dt>Образы</dt>
+          <dd data-bind="images-long">4 из 10. Один образ не больше 2 GiB.</dd>
+        </div>
+      </dl>
+    </section>
+
+    <footer class="specimen" aria-label="Образец темы">
+      <ul class="swatches">
+        <li><span class="chip" style="background:var(--bg)"></span><code>#F4F5F7</code></li>
+        <li><span class="chip" style="background:var(--surface)"></span><code>#FFFFFF</code></li>
+        <li><span class="chip" style="background:var(--sunken)"></span><code>#ECEDEF</code></li>
+        <li><span class="chip" style="background:var(--text)"></span><code>#18181B</code></li>
+        <li><span class="chip" style="background:var(--text-secondary)"></span><code>#5C5F66</code></li>
+        <li><span class="chip" style="background:var(--accent)"></span><code>#1F4BFF</code></li>
+        <li><span class="chip" style="background:var(--running)"></span><code>#0F7A4A</code></li>
+        <li><span class="chip" style="background:var(--failed)"></span><code>#C2412D</code></li>
+        <li><span class="chip" style="background:var(--pending)"></span><code>#9A6B12</code></li>
+        <li><span class="chip" style="background:transparent"></span><code>rgba(24,24,27,0.10)</code></li>
+      </ul>
+      <p class="scale">
+        <span class="ts-title">Кабинет</span>
+        <span class="ts-ui">Текст интерфейса</span>
+        <span class="ts-mono">6.40</span>
+      </p>
+    </footer>
+  </main>
+
+  <div class="scrim" id="create-scrim" hidden>
+    <div class="panel" id="create-panel" role="dialog" aria-modal="true" aria-labelledby="create-title">
+      <form id="create-form">
+        <div class="panel-pad">
+          <h2 id="create-title">Новое приложение</h2>
+          <label class="field" for="app-slug">
+            <span>Имя</span>
+            <input id="app-slug" name="slug" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="63" aria-describedby="host-spoken">
+          </label>
+        </div>
+        <p id="host-spoken" class="sr">Введите имя, чтобы увидеть адрес.</p>
+        <p class="host" id="live-host" aria-hidden="true"><span class="host-fixed">https://</span><span id="host-slug" class="host-slug is-empty"></span><span class="host-fixed">.apps.corp.example</span></p>
+        <div class="panel-pad">
+          <div class="split">
+            <label class="field" for="app-port">
+              <span>Порт</span>
+              <input id="app-port" name="port" type="text" inputmode="numeric" value="8080" autocomplete="off" spellcheck="false">
+            </label>
+            <label class="field" for="app-data">
+              <span>Каталог данных</span>
+              <input id="app-data" name="data" type="text" value="/data" autocomplete="off" spellcheck="false">
+            </label>
+          </div>
+          <p id="form-error" class="form-error" role="alert" hidden></p>
+          <div class="panel-actions">
+            <button type="submit" class="btn primary">Создать</button>
+            <button type="button" class="btn ghost" id="create-close">Закрыть</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="scrim" id="journal-scrim" hidden>
+    <div class="panel" id="journal-panel" role="dialog" aria-modal="true" aria-labelledby="journal-title">
+      <h2 id="journal-title">Журнал</h2>
+      <pre class="log">app.started ledger
+app.failed ingest exit 137
+image.rejected worker-arm architecture_unsupported</pre>
+      <div class="journal-actions">
+        <button type="button" class="btn ghost" id="journal-close">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var SLUG_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+      var RESERVED = ["api", "admin", "www", "apps", "cabinet", "registry", "platform", "mail", "ftp", "localhost"];
+      var apps = [
+        { slug: "ledger", desired: "running", runtime: "running", port: 8080, data: "/data", digest: "sha256:9c1ab2e44d0f…a4e4b2", since: "2026-11-28", reason: "", restarts: "" },
+        { slug: "notes", desired: "running", runtime: "running", port: 3000, data: "/var/lib/notes", digest: "sha256:41de08c19b77…c088c0", since: "", reason: "", restarts: "" },
+        { slug: "catalog", desired: "stopped", runtime: "exited", port: 8080, data: "/data", digest: "sha256:b77c31aa09e2…aa12f0", since: "", reason: "", restarts: "" },
+        { slug: "ingest", desired: "running", runtime: "failed", port: 8090, data: "/data", digest: "sha256:0af377d1c4b8…77d190", since: "", reason: "Контейнер завершился с кодом 137. Память контейнера исчерпана.", restarts: "5 из 5 за 300 с" }
+      ];
+      var images = [
+        { id: "ledger", status: "ready", arch: "linux/amd64", size: "1.84 GiB", usedBy: "ledger" },
+        { id: "notes", status: "ready", arch: "linux/amd64", size: "412 MiB", usedBy: "notes" },
+        { id: "catalog", status: "ready", arch: "linux/amd64", size: "960 MiB", usedBy: "catalog" },
+        { id: "worker-arm", status: "rejected", code: "architecture_unsupported", arch: "linux/arm64", size: "640 MiB", usedBy: "" }
+      ];
+      var BADGE = {
+        running: ["running", "работает"],
+        exited: ["stopped", "остановлено"],
+        failed: ["failed", "сбой"],
+        pending: ["pending", "ожидание"],
+        ready: ["ready", "готов"]
+      };
+
+      var searchInput = document.getElementById("search");
+      var slugInput = document.getElementById("app-slug");
+      var portInput = document.getElementById("app-port");
+      var dataInput = document.getElementById("app-data");
+      var hostSlug = document.getElementById("host-slug");
+      var hostSpoken = document.getElementById("host-spoken");
+      var notice = document.getElementById("notice");
+      var formError = document.getElementById("form-error");
+      var filterLive = document.getElementById("filter-live");
+      var createScrim = document.getElementById("create-scrim");
+      var journalScrim = document.getElementById("journal-scrim");
+      var tabButtons = Array.prototype.slice.call(document.querySelectorAll("[role='tab']"));
+      var activeScrim = null;
+      var lastFocus = null;
+      var closing = false;
+
+      function esc(value) {
+        return String(value).replace(/[&<>"']/g, function (ch) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+        });
+      }
+
+      function badge(kind, label) {
+        var pair = BADGE[kind];
+        return '<span class="badge ' + pair[0] + '"><span class="lamp" aria-hidden="true"></span>' + esc(label || pair[1]) + "</span>";
+      }
+
+      function addressOf(slug) {
+        return "https://" + slug + ".apps.corp.example";
+      }
+
+      function desiredLine(app) {
+        if (app.desired === "running" && app.runtime !== "running") return "Запрошено: работает";
+        if (app.desired === "stopped" && app.runtime !== "exited") return "Запрошено: остановлено";
+        return "";
+      }
+
+      function noteFor(app) {
+        if (app.runtime === "failed") {
+          var parts = [];
+          if (app.reason) parts.push(app.reason);
+          if (app.restarts) parts.push("Перезапуски " + app.restarts + ". Автоматический перезапуск остановлен.");
+          return parts.join(" ");
+        }
+        if (app.runtime === "exited") {
+          return "Адрес открывается. Nginx показывает страницу «приложение остановлено».";
+        }
+        return "";
+      }
+
+      function runningCount() {
+        return apps.filter(function (app) { return app.runtime === "running"; }).length;
+      }
+
+      function showNotice(code, message) {
+        notice.replaceChildren();
+        if (code) {
+          var codeEl = document.createElement("code");
+          codeEl.textContent = code;
+          notice.appendChild(codeEl);
+        }
+        var text = document.createElement("span");
+        text.textContent = message;
+        notice.appendChild(text);
+        notice.hidden = false;
+        notice.scrollIntoView({ block: "nearest" });
+      }
+
+      function clearNotice() {
+        notice.hidden = true;
+        notice.replaceChildren();
+      }
+
+      function showFormError(code, message) {
+        formError.replaceChildren();
+        if (code) {
+          var codeEl = document.createElement("code");
+          codeEl.textContent = code;
+          formError.appendChild(codeEl);
+        }
+        var text = document.createElement("span");
+        text.textContent = message;
+        formError.appendChild(text);
+        formError.hidden = false;
+        slugInput.setAttribute("aria-invalid", code === "slug_invalid" || code === "slug_taken" ? "true" : "false");
+      }
+
+      function clearFormError() {
+        formError.hidden = true;
+        formError.replaceChildren();
+        slugInput.setAttribute("aria-invalid", "false");
+      }
+
+      function paintQuota() {
+        var map = {
+          apps: apps.length + " из 5",
+          running: runningCount() + " из 3",
+          images: images.length + " из 10",
+          "images-long": images.length + " из 10. Один образ не больше 2 GiB."
+        };
+        Array.prototype.forEach.call(document.querySelectorAll("[data-bind]"), function (node) {
+          var key = node.getAttribute("data-bind");
+          if (Object.prototype.hasOwnProperty.call(map, key)) node.textContent = map[key];
+        });
+      }
+
+      function paintHost() {
+        var slug = slugInput.value;
+        var empty = slug.length === 0;
+        hostSlug.textContent = slug;
+        hostSlug.classList.toggle("is-empty", empty);
+        hostSpoken.textContent = empty
+          ? "Введите имя, чтобы увидеть адрес."
+          : addressOf(slug);
+      }
+
+      function rowActions(app) {
+        var html = '<div class="row-actions">';
+        if (app.runtime !== "running") {
+          html += '<button type="button" class="btn primary" data-action="start" aria-label="Запустить ' + esc(app.slug) + '">Запустить</button>';
+        }
+        if (app.runtime === "running" || app.runtime === "failed") {
+          html += '<button type="button" class="btn secondary" data-action="stop" aria-label="Остановить ' + esc(app.slug) + '">Остановить</button>';
+        }
+        html += '<button type="button" class="btn ghost" data-action="journal" aria-label="Журнал ' + esc(app.slug) + '">Журнал</button>';
+        html += "</div>";
+        return html;
+      }
+
+      function renderApps() {
+        var query = searchInput.value.trim().toLowerCase();
+        var visible = apps.filter(function (app) {
+          return !query || app.slug.indexOf(query) !== -1;
+        });
+        var html = "";
+        if (!visible.length) {
+          html = '<tr class="empty-row"><td colspan="7"><p class="empty">Такого имени нет.</p></td></tr>';
+        }
+        visible.forEach(function (app) {
+          var url = addressOf(app.slug);
+          var desire = desiredLine(app);
+          var since = app.runtime === "running" && app.since ? '<span class="meta since">с ' + esc(app.since) + "</span>" : "";
+          var desireHtml = desire ? '<span class="meta">' + esc(desire) + "</span>" : "";
+          var digest = app.digest ? '<span class="digest">' + esc(app.digest) + "</span>" : '<span class="muted">нет</span>';
+          var note = noteFor(app);
+          html += '<tr class="app" data-slug="' + esc(app.slug) + '">';
+          html += '<td data-label="Имя"><span class="slug">' + esc(app.slug) + "</span></td>";
+          html += '<td data-label="Состояние"><div class="state">' + badge(app.runtime) + desireHtml + since + "</div></td>";
+          html += '<td data-label="Адрес"><a class="addr" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(url) + "</a></td>";
+          html += '<td data-label="Порт"><span class="num">' + esc(app.port) + "</span></td>";
+          html += '<td data-label="Данные"><span class="mono">' + esc(app.data) + "</span></td>";
+          html += '<td data-label="Дайджест">' + digest + "</td>";
+          html += '<td class="actions" data-label="Действия">' + rowActions(app) + "</td>";
+          html += "</tr>";
+          if (note) html += '<tr class="note"><td colspan="7">' + esc(note) + "</td></tr>";
+        });
+        document.getElementById("app-body").innerHTML = html;
+        if (!query) filterLive.textContent = "";
+        else if (!visible.length) filterLive.textContent = "Такого имени нет.";
+        else filterLive.textContent = "Найдено: " + visible.length + ".";
+      }
+
+      function renderImages() {
+        var html = "";
+        images.forEach(function (image) {
+          var state = image.status === "rejected"
+            ? '<div class="state">' + badge("failed", "отклонён") + '<span class="meta mono">' + esc(image.code) + "</span></div>"
+            : badge("ready");
+          var use = image.usedBy ? '<span class="mono">' + esc(image.usedBy) + "</span>" : '<span class="muted">не используется</span>';
+          html += '<tr data-id="' + esc(image.id) + '">';
+          html += '<td data-label="Имя"><span class="slug">' + esc(image.id) + "</span></td>";
+          html += '<td data-label="Состояние">' + state + "</td>";
+          html += '<td data-label="Архитектура"><span class="mono">' + esc(image.arch) + "</span></td>";
+          html += '<td data-label="Размер"><span class="num">' + esc(image.size) + "</span></td>";
+          html += '<td data-label="Использование">' + use + "</td>";
+          html += '<td class="actions" data-label="Действие"><button type="button" class="btn ghost" data-action="delete" aria-label="Удалить ' + esc(image.id) + '">Удалить</button></td>';
+          html += "</tr>";
+        });
+        document.getElementById("image-body").innerHTML = html;
+      }
+
+      function focusRow(slug) {
+        var row = document.querySelector('#app-body tr[data-slug="' + (window.CSS && CSS.escape ? CSS.escape(slug) : slug) + '"]');
+        if (!row) return;
+        var button = row.querySelector("button");
+        if (button) button.focus();
+      }
+
+      function startApp(slug) {
+        var app = apps.filter(function (item) { return item.slug === slug; })[0];
+        if (!app || app.runtime === "running") return;
+        if (runningCount() >= 3) {
+          showNotice("quota_exceeded", "Уже запущено 3 из 3.");
+          return;
+        }
+        app.desired = "running";
+        app.runtime = "running";
+        app.reason = "";
+        app.restarts = "";
+        if (!app.since) app.since = "2026-12-01";
+        clearNotice();
+        renderApps();
+        paintQuota();
+        focusRow(slug);
+      }
+
+      function stopApp(slug) {
+        var app = apps.filter(function (item) { return item.slug === slug; })[0];
+        if (!app) return;
+        app.desired = "stopped";
+        app.runtime = "exited";
+        app.since = "";
+        app.reason = "";
+        app.restarts = "";
+        clearNotice();
+        renderApps();
+        paintQuota();
+        focusRow(slug);
+      }
+
+      function deleteImage(id) {
+        var image = images.filter(function (item) { return item.id === id; })[0];
+        if (!image) return;
+        if (image.usedBy) {
+          showNotice("image_in_use", "Образ используется приложением " + image.usedBy + ".");
+          return;
+        }
+        images.splice(images.indexOf(image), 1);
+        clearNotice();
+        renderImages();
+        paintQuota();
+        var next = document.querySelector("#image-body button");
+        if (next) next.focus();
+        else document.getElementById("tab-images").focus();
+      }
+
+      function setInert(except, on) {
+        Array.prototype.forEach.call(document.body.children, function (node) {
+          if (node === except) return;
+          if (on) node.setAttribute("inert", "");
+          else node.removeAttribute("inert");
+        });
+      }
+
+      function openDialog(scrim, focusEl) {
+        if (activeScrim && activeScrim !== scrim) closeDialog(activeScrim, { restore: false });
+        lastFocus = document.activeElement;
+        activeScrim = scrim;
+        closing = false;
+        scrim.hidden = false;
+        document.body.classList.add("lock");
+        setInert(scrim, true);
+        if (focusEl) focusEl.focus();
+        window.requestAnimationFrame(function () {
+          if (activeScrim === scrim) scrim.classList.add("is-open");
+        });
+      }
+
+      function closeDialog(scrim, options) {
+        var opts = options || { restore: true };
+        if (closing) return;
+        closing = true;
+        var panel = scrim.querySelector(".panel");
+        var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        var finished = false;
+        function finish() {
+          if (finished) return;
+          finished = true;
+          scrim.hidden = true;
+          scrim.classList.remove("is-open");
+          document.body.classList.remove("lock");
+          setInert(null, false);
+          if (activeScrim === scrim) activeScrim = null;
+          closing = false;
+          if (typeof opts.then === "function") opts.then();
+          else if (opts.restore && lastFocus && typeof lastFocus.focus === "function") lastFocus.focus();
+        }
+        if (reduce) {
+          finish();
+          return;
+        }
+        function onEnd(event) {
+          if (event.target !== panel || event.propertyName !== "opacity") return;
+          panel.removeEventListener("transitionend", onEnd);
+          finish();
+        }
+        panel.addEventListener("transitionend", onEnd);
+        window.setTimeout(finish, 180);
+        scrim.classList.remove("is-open");
+      }
+
+      function onDialogKey(event) {
+        if (!activeScrim) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          closeDialog(activeScrim, { restore: true });
+          return;
+        }
+        if (event.key !== "Tab") return;
+        var dialog = activeScrim.querySelector("[role='dialog']");
+        var items = Array.prototype.filter.call(dialog.querySelectorAll("button, input, a, textarea, select"), function (el) {
+          return !el.disabled && !el.hidden;
+        });
+        if (!items.length) return;
+        var first = items[0];
+        var last = items[items.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+
+      function selectTab(next) {
+        tabButtons.forEach(function (tab) {
+          var on = tab === next;
+          tab.setAttribute("aria-selected", on ? "true" : "false");
+          tab.tabIndex = on ? 0 : -1;
+          document.getElementById(tab.getAttribute("aria-controls")).hidden = !on;
+        });
+      }
+
+      function onCreate(event) {
+        event.preventDefault();
+        var slug = slugInput.value.trim();
+        var portRaw = portInput.value.trim();
+        var dataRaw = dataInput.value.trim();
+        if (!slug) {
+          showFormError("slug_invalid", "Введите имя.");
+          slugInput.focus();
+          return;
+        }
+        if (!SLUG_RE.test(slug)) {
+          showFormError("slug_invalid", "Допустимы строчные латинские буквы, цифры и дефис.");
+          slugInput.focus();
+          return;
+        }
+        if (RESERVED.indexOf(slug) !== -1) {
+          showFormError("slug_invalid", "Это имя зарезервировано.");
+          slugInput.focus();
+          return;
+        }
+        if (apps.some(function (app) { return app.slug === slug; })) {
+          showFormError("slug_taken", "Приложение с таким именем уже есть.");
+          slugInput.focus();
+          return;
+        }
+        if (apps.length >= 5) {
+          showFormError("", "Уже создано 5 из 5.");
+          return;
+        }
+        var portText = portRaw === "" ? "8080" : portRaw;
+        if (!/^\d+$/.test(portText) || Number(portText) < 1 || Number(portText) > 65535) {
+          showFormError("", "Укажите порт от 1 до 65535.");
+          portInput.focus();
+          return;
+        }
+        apps.push({
+          slug: slug,
+          desired: "stopped",
+          runtime: "pending",
+          port: Number(portText),
+          data: dataRaw || "/data",
+          digest: "",
+          since: "",
+          reason: "",
+          restarts: ""
+        });
+        searchInput.value = "";
+        slugInput.value = "";
+        portInput.value = "8080";
+        dataInput.value = "/data";
+        clearFormError();
+        clearNotice();
+        paintHost();
+        renderApps();
+        paintQuota();
+        closeDialog(createScrim, {
+          restore: false,
+          then: function () { focusRow(slug); }
+        });
+      }
+
+      document.getElementById("app-table").addEventListener("click", function (event) {
+        var button = event.target.closest("button");
+        if (!button) return;
+        var row = button.closest("tr.app");
+        if (!row) return;
+        var slug = row.getAttribute("data-slug");
+        var action = button.getAttribute("data-action");
+        if (action === "start") startApp(slug);
+        else if (action === "stop") stopApp(slug);
+        else if (action === "journal") openDialog(journalScrim, document.getElementById("journal-close"));
+      });
+
+      document.getElementById("image-table").addEventListener("click", function (event) {
+        var button = event.target.closest("button");
+        if (!button) return;
+        var row = button.closest("tr");
+        if (!row) return;
+        deleteImage(row.getAttribute("data-id"));
+      });
+
+      searchInput.addEventListener("input", renderApps);
+      slugInput.addEventListener("input", function () {
+        paintHost();
+        clearFormError();
+      });
+      document.getElementById("open-create").addEventListener("click", function () {
+        clearFormError();
+        paintHost();
+        openDialog(createScrim, slugInput);
+      });
+      document.getElementById("create-form").addEventListener("submit", onCreate);
+      document.getElementById("create-close").addEventListener("click", function () {
+        closeDialog(createScrim, { restore: true });
+      });
+      document.getElementById("journal-close").addEventListener("click", function () {
+        closeDialog(journalScrim, { restore: true });
+      });
+      createScrim.addEventListener("click", function (event) {
+        if (event.target === createScrim) closeDialog(createScrim, { restore: true });
+      });
+      journalScrim.addEventListener("click", function (event) {
+        if (event.target === journalScrim) closeDialog(journalScrim, { restore: true });
+      });
+      document.addEventListener("keydown", onDialogKey);
+      tabButtons.forEach(function (tab) {
+        tab.addEventListener("click", function () { selectTab(tab); });
+      });
+      document.querySelector("[role='tablist']").addEventListener("keydown", function (event) {
+        var current = tabButtons.indexOf(document.activeElement);
+        if (current < 0) return;
+        var next = current;
+        if (event.key === "ArrowRight") next = (current + 1) % tabButtons.length;
+        else if (event.key === "ArrowLeft") next = (current - 1 + tabButtons.length) % tabButtons.length;
+        else if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = tabButtons.length - 1;
+        else return;
+        event.preventDefault();
+        selectTab(tabButtons[next]);
+        tabButtons[next].focus();
+      });
+
+      renderApps();
+      renderImages();
+      paintQuota();
+      paintHost();
+    }());
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js"></script>
+  <script>
+    (function () {
+      if (!window.gsap) {
+        document.documentElement.classList.remove("boot");
+        return;
+      }
+
+      function bezierEase(x1, y1, x2, y2) {
+        var cx = 3 * x1;
+        var bx = 3 * (x2 - x1) - cx;
+        var ax = 1 - cx - bx;
+        var cy = 3 * y1;
+        var by = 3 * (y2 - y1) - cy;
+        var ay = 1 - cy - by;
+        function sampleX(t) { return ((ax * t + bx) * t + cx) * t; }
+        function sampleY(t) { return ((ay * t + by) * t + cy) * t; }
+        function sampleDX(t) { return (3 * ax * t + 2 * bx) * t + cx; }
+        function solve(x) {
+          var t = x;
+          var i;
+          for (i = 0; i < 8; i += 1) {
+            var err = sampleX(t) - x;
+            if (Math.abs(err) < 1e-5) return t;
+            var deriv = sampleDX(t);
+            if (Math.abs(deriv) < 1e-5) break;
+            t -= err / deriv;
+          }
+          var lo = 0;
+          var hi = 1;
+          t = x;
+          for (i = 0; i < 16; i += 1) {
+            var xEst = sampleX(t);
+            if (xEst < x) lo = t;
+            else hi = t;
+            t = (lo + hi) / 2;
+          }
+          return t;
+        }
+        return function (progress) {
+          if (progress <= 0) return 0;
+          if (progress >= 1) return 1;
+          return sampleY(solve(progress));
+        };
+      }
+
+      try {
+        var mm = gsap.matchMedia();
+        var easeOut = bezierEase(0.23, 1, 0.32, 1);
+        mm.add({
+          reduceMotion: "(prefers-reduced-motion: reduce)",
+          screen: "(min-width: 0px)"
+        }, function (context) {
+          var reduce = context.conditions.reduceMotion;
+          var scale = reduce ? 0 : 1;
+          var tl = gsap.timeline({
+            defaults: { ease: easeOut },
+            onComplete: function () {
+              document.documentElement.classList.remove("boot");
+              gsap.set("#page-title, #metrics, .badge", {
+                clearProps: "transform,opacity,visibility,willChange"
+              });
+            }
+          });
+          gsap.set("#page-title, #metrics", { willChange: "transform, opacity" });
+          gsap.set(".badge", { willChange: "opacity" });
+          tl.fromTo("#page-title",
+            { y: reduce ? 0 : 6, autoAlpha: reduce ? 1 : 0 },
+            { y: 0, autoAlpha: 1, duration: 0.22 * scale },
+            0);
+          tl.fromTo("#metrics",
+            { y: reduce ? 0 : 2, autoAlpha: reduce ? 1 : 0 },
+            { y: 0, autoAlpha: 1, duration: 0.18 * scale },
+            0.04 * scale);
+          tl.fromTo(".badge",
+            { autoAlpha: reduce ? 1 : 0 },
+            { autoAlpha: 1, duration: 0.16 * scale },
+            0.05 * scale);
+          return function () {
+            document.documentElement.classList.remove("boot");
+          };
+        });
+        window.addEventListener("pagehide", function () { mm.revert(); });
+      } catch (err) {
+        document.documentElement.classList.remove("boot");
+      }
+    }());
+  </script>
+</body>
+</html>

@@ -1,0 +1,1392 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="concept-2">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Кабинет</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+[data-theme="concept-2"] {
+  --bg: #F7F5F0;
+  --surface: #FFFCF6;
+  --sunken: #EFEAE2;
+  --text: #2C2926;
+  --text-secondary: #6B645C;
+  --border: #DDD4C8;
+  --accent: #1F6B4A;
+  --running: #1F6B4A;
+  --stopped: #6B645C;
+  --failed: #9C3B2E;
+  --pending: #8A5A12;
+  --radius-control: 10px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --font-serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --font-ui: Inter, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-weight: 400;
+  font-size: 16px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  min-height: 100%;
+  accent-color: var(--accent);
+  color-scheme: light;
+}
+
+[data-theme="concept-2"] *,
+[data-theme="concept-2"] *::before,
+[data-theme="concept-2"] *::after {
+  box-sizing: border-box;
+}
+
+[data-theme="concept-2"] body {
+  margin: 0;
+  min-height: 100%;
+  text-align: left;
+}
+
+[data-theme="concept-2"] h1,
+[data-theme="concept-2"] h2,
+[data-theme="concept-2"] p,
+[data-theme="concept-2"] dl,
+[data-theme="concept-2"] dd,
+[data-theme="concept-2"] ul {
+  margin: 0;
+}
+
+[data-theme="concept-2"] ul {
+  padding: 0;
+  list-style: none;
+}
+
+[data-theme="concept-2"] button,
+[data-theme="concept-2"] input {
+  font: inherit;
+  color: inherit;
+}
+
+[data-theme="concept-2"] button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+[data-theme="concept-2"] :focus {
+  outline: none;
+}
+
+[data-theme="concept-2"] :focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+[data-theme="concept-2"] .skip {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+[data-theme="concept-2"] .skip:focus {
+  position: fixed;
+  z-index: 6;
+  left: 0.75rem;
+  top: 0.75rem;
+  width: auto;
+  height: auto;
+  margin: 0;
+  clip: auto;
+  overflow: visible;
+  padding: 0.4rem 0.7rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+[data-theme="concept-2"] .page {
+  width: min(72rem, 100%);
+  margin: 0;
+  padding: 1.35rem 1rem 4.75rem 1.15rem;
+}
+
+[data-theme="concept-2"] .mast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 2rem;
+  padding-right: 6.75rem;
+}
+
+[data-theme="concept-2"] .who {
+  font-size: 0.9375rem;
+}
+
+[data-theme="concept-2"] .login {
+  margin-left: 0.55rem;
+  color: var(--text-secondary);
+}
+
+[data-theme="concept-2"] .spread {
+  display: grid;
+  grid-template-columns: 12.25rem minmax(20rem, 22rem) minmax(18rem, 1fr);
+  grid-template-areas: "note volume stack";
+  column-gap: 2.25rem;
+  align-items: start;
+}
+
+[data-theme="concept-2"] .volume {
+  grid-area: volume;
+  min-width: 0;
+  padding-top: 0.35rem;
+}
+
+[data-theme="concept-2"] .margin-note {
+  grid-area: note;
+  min-width: 0;
+  max-width: 12.25rem;
+  padding-top: 4.6rem;
+}
+
+[data-theme="concept-2"] .stack {
+  grid-area: stack;
+  min-width: 0;
+  border-left: 1px solid var(--border);
+  padding-left: 1.75rem;
+}
+
+[data-theme="concept-2"] .volume-title {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-style: normal;
+  color: var(--text);
+  border-radius: 0;
+}
+
+[data-theme="concept-2"] .volume-words {
+  display: block;
+  max-width: 14ch;
+  font-size: clamp(2.4rem, 3.4vw, 3.35rem);
+  line-height: 0.98;
+}
+
+[data-theme="concept-2"] .volume-figure {
+  display: block;
+  margin-top: 0.16em;
+  font-size: clamp(4.8rem, 8vw, 7.6rem);
+  line-height: 0.8;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="concept-2"] .volume-of {
+  display: block;
+  margin-top: 0.28em;
+  font-size: clamp(1.6rem, 2.2vw, 2.15rem);
+  line-height: 1.15;
+}
+
+[data-theme="concept-2"] .margin-note p {
+  margin: 0 0 0.85rem;
+}
+
+[data-theme="concept-2"] .k {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.3;
+}
+
+[data-theme="concept-2"] .v {
+  display: block;
+  color: var(--text);
+  font-weight: 500;
+  font-size: 0.875rem;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="concept-2"] .stack-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+[data-theme="concept-2"] .tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.1rem;
+  align-items: flex-end;
+}
+
+[data-theme="concept-2"] .tab {
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 0.35rem 0;
+  font-size: 0.9375rem;
+  color: var(--text-secondary);
+}
+
+[data-theme="concept-2"] .tab[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+[data-theme="concept-2"] .search {
+  display: grid;
+  gap: 0.25rem;
+  flex: 1 1 10rem;
+  max-width: 16rem;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+[data-theme="concept-2"] input {
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.4rem 0.65rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="concept-2"] input::placeholder {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
+[data-theme="concept-2"] .message {
+  color: var(--text);
+  font-size: 0.9375rem;
+  max-width: 62ch;
+  margin: 0 0 0.65rem;
+}
+
+[data-theme="concept-2"] .message.is-empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+[data-theme="concept-2"] .message:not(.is-empty) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 0.35rem 0;
+  background: var(--bg);
+}
+
+[data-theme="concept-2"] .message.is-error {
+  color: var(--failed);
+}
+
+[data-theme="concept-2"] .code {
+  margin-right: 0.45rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="concept-2"] .row {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.75rem 0 0.85rem;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+
+[data-theme="concept-2"] .row:first-child {
+  border-top: 1px solid var(--border);
+}
+
+[data-theme="concept-2"] .row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+
+[data-theme="concept-2"] .row h2 {
+  font-family: var(--font-ui);
+  font-size: 1.0625rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+[data-theme="concept-2"] .status {
+  flex: 0 0 auto;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+[data-theme="concept-2"] .status[data-status="running"],
+[data-theme="concept-2"] .status[data-status="ready"] {
+  color: var(--running);
+}
+
+[data-theme="concept-2"] .status[data-status="stopped"] {
+  color: var(--stopped);
+}
+
+[data-theme="concept-2"] .status[data-status="failed"],
+[data-theme="concept-2"] .status[data-status="rejected"] {
+  color: var(--failed);
+}
+
+[data-theme="concept-2"] .status[data-status="pending"] {
+  color: var(--pending);
+}
+
+[data-theme="concept-2"] .app-link,
+[data-theme="concept-2"] .digest,
+[data-theme="concept-2"] .future {
+  overflow-wrap: anywhere;
+}
+
+[data-theme="concept-2"] .app-link {
+  color: var(--accent);
+  font-size: 0.875rem;
+  text-underline-offset: 0.18em;
+}
+
+[data-theme="concept-2"] .facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.9rem;
+}
+
+[data-theme="concept-2"] .facts div {
+  display: flex;
+  gap: 0.35rem;
+  font-size: 0.875rem;
+}
+
+[data-theme="concept-2"] .facts dt {
+  color: var(--text-secondary);
+}
+
+[data-theme="concept-2"] .facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="concept-2"] .digest {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="concept-2"] .note {
+  max-width: 58ch;
+  font-size: 0.9375rem;
+}
+
+[data-theme="concept-2"] .note + .note {
+  margin-top: 0.15rem;
+}
+
+[data-theme="concept-2"] .note.alert {
+  color: var(--failed);
+}
+
+[data-theme="concept-2"] .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.15rem;
+}
+
+[data-theme="concept-2"] .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.5rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  line-height: 1.2;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+[data-theme="concept-2"] .btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+
+[data-theme="concept-2"] .btn.secondary {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+[data-theme="concept-2"] .btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+}
+
+[data-theme="concept-2"] .btn:active {
+  transform: translateY(1px);
+}
+
+[data-theme="concept-2"] .empty {
+  margin: 0.75rem 0;
+  color: var(--text-secondary);
+}
+
+[data-theme="concept-2"] .create {
+  display: grid;
+  gap: 0.55rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+}
+
+[data-theme="concept-2"] .create h2 {
+  font-family: var(--font-ui);
+  font-size: 1.0625rem;
+  font-weight: 500;
+  margin-bottom: 0.15rem;
+}
+
+[data-theme="concept-2"] .field {
+  display: grid;
+  gap: 0.2rem;
+}
+
+[data-theme="concept-2"] .field label {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+[data-theme="concept-2"] .future {
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="concept-2"] .create .btn {
+  justify-self: start;
+}
+
+[data-theme="concept-2"] .quota-list div {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, 0.7fr) minmax(0, 1.6fr);
+  gap: 0.5rem 1rem;
+  padding: 0.48rem 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9375rem;
+}
+
+[data-theme="concept-2"] .quota-list div:first-child {
+  border-top: 1px solid var(--border);
+}
+
+[data-theme="concept-2"] .quota-list dt {
+  color: var(--text-secondary);
+}
+
+[data-theme="concept-2"] .quota-list dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="concept-2"] .quiet {
+  max-width: 46ch;
+  margin-top: 0.9rem;
+}
+
+[data-theme="concept-2"] .quiet + .quiet {
+  margin-top: 0.45rem;
+}
+
+[data-theme="concept-2"] dialog {
+  width: min(26rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  margin: auto;
+  padding: 1.15rem 1.2rem 1rem;
+  overflow: auto;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0;
+}
+
+[data-theme="concept-2"] dialog::backdrop {
+  background: color-mix(in srgb, var(--text) 32%, transparent);
+}
+
+[data-theme="concept-2"] dialog h2 {
+  font-family: var(--font-ui);
+  font-size: 1.25rem;
+  font-weight: 500;
+  margin-bottom: 0.75rem;
+}
+
+[data-theme="concept-2"] .journal-list li {
+  padding: 0.55rem 0;
+  border-top: 1px solid var(--border);
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="concept-2"] .journal-list li:last-child {
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0.9rem;
+}
+
+[data-theme="concept-2"] .concept-switch {
+  position: fixed;
+  z-index: 5;
+  top: 0.85rem;
+  right: 0.85rem;
+  display: flex;
+  gap: 0.15rem;
+  padding: 0.15rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+[data-theme="concept-2"] .concept-switch a {
+  display: block;
+  min-width: 2rem;
+  padding: 0.28rem 0.4rem;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-align: center;
+  text-decoration: none;
+  border-radius: var(--radius-control);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="concept-2"] .concept-switch a[aria-current="page"] {
+  color: var(--surface);
+  background: var(--accent);
+}
+
+[data-theme="concept-2"] .specimen {
+  margin-top: 3rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+}
+
+[data-theme="concept-2"] .swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.95rem;
+  margin-bottom: 0.85rem;
+}
+
+[data-theme="concept-2"] .swatches li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="concept-2"] .swatch {
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 auto;
+  border: 1px solid var(--text);
+  border-radius: 0;
+}
+
+[data-theme="concept-2"] .swatch-bg { background: var(--bg); }
+[data-theme="concept-2"] .swatch-surface { background: var(--surface); }
+[data-theme="concept-2"] .swatch-sunken { background: var(--sunken); }
+[data-theme="concept-2"] .swatch-text { background: var(--text); }
+[data-theme="concept-2"] .swatch-secondary { background: var(--text-secondary); }
+[data-theme="concept-2"] .swatch-border { background: var(--border); }
+[data-theme="concept-2"] .swatch-accent { background: var(--accent); }
+[data-theme="concept-2"] .swatch-failed { background: var(--failed); }
+[data-theme="concept-2"] .swatch-pending { background: var(--pending); }
+
+[data-theme="concept-2"] .scale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 1.25rem;
+}
+
+[data-theme="concept-2"] .scale-serif {
+  font-family: var(--font-serif);
+  font-size: 2rem;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1;
+  color: var(--text);
+}
+
+[data-theme="concept-2"] .scale-ui,
+[data-theme="concept-2"] .scale-num {
+  font-size: 1rem;
+  color: var(--text);
+}
+
+[data-theme="concept-2"] .scale-num {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 979px) {
+  [data-theme="concept-2"] .spread {
+    display: flex;
+    flex-direction: column;
+    gap: 1.35rem;
+  }
+
+  [data-theme="concept-2"] .margin-note {
+    max-width: 18rem;
+    padding-top: 0;
+  }
+
+  [data-theme="concept-2"] .stack {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  [data-theme="concept-2"] .search {
+    max-width: none;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-theme="concept-2"] .btn.primary:hover {
+    background: color-mix(in srgb, var(--accent) 86%, var(--text));
+    border-color: color-mix(in srgb, var(--accent) 86%, var(--text));
+  }
+
+  [data-theme="concept-2"] .btn.secondary:hover,
+  [data-theme="concept-2"] .btn.ghost:hover,
+  [data-theme="concept-2"] .concept-switch a:hover {
+    background: var(--sunken);
+    color: var(--text);
+  }
+
+  [data-theme="concept-2"] .concept-switch a[aria-current="page"]:hover {
+    background: color-mix(in srgb, var(--accent) 86%, var(--text));
+    color: var(--surface);
+  }
+
+  [data-theme="concept-2"] .tab:hover {
+    color: var(--text);
+  }
+
+  [data-theme="concept-2"] .app-link:hover {
+    text-decoration-thickness: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-theme="concept-2"] #volume-title,
+  [data-theme="concept-2"] #margin-note {
+    opacity: 0;
+    will-change: transform;
+  }
+}
+
+[data-theme="concept-2"].gsap-missing #volume-title,
+[data-theme="concept-2"].gsap-missing #margin-note {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-theme="concept-2"] .btn {
+    transition-duration: 0s;
+  }
+
+  [data-theme="concept-2"] .btn:active {
+    transform: none;
+  }
+}
+</style>
+</head>
+<body>
+<nav class="concept-switch" aria-label="Концепты">
+  <a href="concept-01-precision.html">01</a>
+  <a href="concept-02-editorial.html" aria-current="page">02</a>
+  <a href="concept-03-swiss.html">03</a>
+</nav>
+<a class="skip" href="#stack">К разделам</a>
+<main class="page">
+  <header class="mast">
+    <p class="who">Никита <span class="login">nikita</span></p>
+    <button type="button" class="btn ghost" id="journal-open">Журнал</button>
+  </header>
+  <div class="spread">
+    <section class="volume" aria-labelledby="volume-title">
+      <h1 id="volume-title" class="volume-title">
+        <span class="volume-words">Том на диске</span>
+        <span class="volume-figure">6.40</span>
+        <span class="volume-of">из 10 GiB</span>
+      </h1>
+    </section>
+    <aside id="margin-note" class="margin-note" aria-label="Остальная квота"></aside>
+    <section class="stack" id="stack">
+      <div class="stack-bar">
+        <div class="tabs" role="tablist" aria-label="Разделы">
+          <button type="button" class="tab" id="tab-apps" role="tab" aria-selected="true" aria-controls="panel-apps" tabindex="0">Приложения</button>
+          <button type="button" class="tab" id="tab-images" role="tab" aria-selected="false" aria-controls="panel-images" tabindex="-1">Образы</button>
+          <button type="button" class="tab" id="tab-quota" role="tab" aria-selected="false" aria-controls="panel-quota" tabindex="-1">Квота</button>
+        </div>
+        <label class="search">Поиск
+          <input id="search" type="search" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+      <div id="panel-apps" class="panel" role="tabpanel" aria-labelledby="tab-apps">
+        <p id="apps-status" class="message is-empty" role="status"></p>
+        <div id="apps-list"></div>
+        <form id="create-form" class="create" autocomplete="off" novalidate>
+          <h2>Новое приложение</h2>
+          <div class="field">
+            <label for="slug">Имя</label>
+            <input id="slug" name="slug" type="text" maxlength="63" spellcheck="false" autocapitalize="off" autocorrect="off" aria-describedby="future-address">
+          </div>
+          <p class="future" id="future-address">https://….apps.corp.example</p>
+          <div class="field">
+            <label for="port">Порт</label>
+            <input id="port" name="port" type="text" inputmode="numeric" maxlength="5" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="data-path">Путь данных</label>
+            <input id="data-path" name="data" type="text" value="/data" maxlength="256" spellcheck="false">
+          </div>
+          <button class="btn primary" type="submit">Создать</button>
+        </form>
+      </div>
+      <div id="panel-images" class="panel" role="tabpanel" aria-labelledby="tab-images" hidden>
+        <p id="images-status" class="message is-empty" role="status" tabindex="-1" data-focus-key="images-status"></p>
+        <div id="images-list"></div>
+      </div>
+      <div id="panel-quota" class="panel" role="tabpanel" aria-labelledby="tab-quota" hidden>
+        <dl id="quota-list" class="quota-list"></dl>
+        <p class="quiet">Профиль назначает администратор. Лимиты здесь только для чтения.</p>
+        <p class="quiet">Сжать диск ниже занятых 6.40 GiB нельзя. Отказ <span translate="no">quota_shrink_rejected</span>.</p>
+      </div>
+    </section>
+  </div>
+  <section class="specimen" aria-label="Образец">
+    <ul class="swatches">
+      <li><span class="swatch swatch-bg" aria-hidden="true"></span>#F7F5F0</li>
+      <li><span class="swatch swatch-surface" aria-hidden="true"></span>#FFFCF6</li>
+      <li><span class="swatch swatch-sunken" aria-hidden="true"></span>#EFEAE2</li>
+      <li><span class="swatch swatch-text" aria-hidden="true"></span>#2C2926</li>
+      <li><span class="swatch swatch-secondary" aria-hidden="true"></span>#6B645C</li>
+      <li><span class="swatch swatch-border" aria-hidden="true"></span>#DDD4C8</li>
+      <li><span class="swatch swatch-accent" aria-hidden="true"></span>#1F6B4A</li>
+      <li><span class="swatch swatch-failed" aria-hidden="true"></span>#9C3B2E</li>
+      <li><span class="swatch swatch-pending" aria-hidden="true"></span>#8A5A12</li>
+    </ul>
+    <p class="scale">
+      <span class="scale-serif">Том на диске</span>
+      <span class="scale-ui">Текст интерфейса</span>
+      <span class="scale-num">0123456789</span>
+    </p>
+  </section>
+</main>
+<dialog id="journal-dialog" aria-labelledby="journal-title">
+  <h2 id="journal-title">Журнал</h2>
+  <ul class="journal-list" translate="no">
+    <li>app.started ledger</li>
+    <li>app.failed ingest exit 137</li>
+    <li>image.rejected worker-arm architecture_unsupported</li>
+  </ul>
+  <button type="button" class="btn ghost" id="journal-close">Закрыть</button>
+</dialog>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js" onerror="document.documentElement.classList.add('gsap-missing')"></script>
+<script>
+(function () {
+  "use strict";
+
+  var SLUG_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+  var RESERVED = ["api", "admin", "www", "apps", "cabinet", "registry", "platform", "mail", "ftp", "localhost"];
+  var BLOCKED_PATHS = ["/proc", "/sys", "/dev", "/run", "/var/run"];
+  var STATUS_LABEL = {
+    running: "Работает",
+    stopped: "Остановлено",
+    failed: "Сбой",
+    pending: "Ожидает"
+  };
+
+  var state = {
+    apps: [
+      {
+        slug: "ledger",
+        status: "running",
+        desired: "running",
+        port: 8080,
+        data: "/data",
+        cpu: 500,
+        memoryMib: 1024,
+        memoryLabel: "1 GiB",
+        image: "1.84 GiB",
+        digest: "sha256:9c1ab2e44d0f…a4e4b2",
+        since: "2026-11-28",
+        imageReady: true,
+        failure: "",
+        restarts: ""
+      },
+      {
+        slug: "notes",
+        status: "running",
+        desired: "running",
+        port: 3000,
+        data: "/var/lib/notes",
+        cpu: 400,
+        memoryMib: 512,
+        memoryLabel: "512 MiB",
+        image: "412 MiB",
+        digest: "sha256:41de08c19b77…c088c0",
+        since: "",
+        imageReady: true,
+        failure: "",
+        restarts: ""
+      },
+      {
+        slug: "catalog",
+        status: "stopped",
+        desired: "stopped",
+        port: 8080,
+        data: "/data",
+        cpu: null,
+        memoryMib: null,
+        memoryLabel: "",
+        image: "960 MiB",
+        digest: "sha256:b77c31aa09e2…aa12f0",
+        since: "",
+        imageReady: true,
+        failure: "",
+        restarts: ""
+      },
+      {
+        slug: "ingest",
+        status: "failed",
+        desired: "running",
+        port: 8090,
+        data: "/data",
+        cpu: null,
+        memoryMib: null,
+        memoryLabel: "",
+        image: "1.12 GiB",
+        digest: "sha256:0af377d1c4b8…77d190",
+        since: "",
+        imageReady: true,
+        failure: "Контейнер завершился с кодом 137. Память контейнера исчерпана.",
+        restarts: "Перезапусков 5 из 5 за 300 с. Автоперезапуск остановлен."
+      }
+    ],
+    images: [
+      { name: "ledger", state: "ready", referenced: true, size: "1.84 GiB", digest: "sha256:9c1ab2e44d0f…a4e4b2", arch: "", reason: "" },
+      { name: "notes", state: "ready", referenced: true, size: "412 MiB", digest: "sha256:41de08c19b77…c088c0", arch: "", reason: "" },
+      { name: "catalog", state: "ready", referenced: true, size: "960 MiB", digest: "sha256:b77c31aa09e2…aa12f0", arch: "", reason: "" },
+      { name: "worker-arm", state: "rejected", referenced: false, size: "640 MiB", digest: "", arch: "linux/arm64", reason: "architecture_unsupported" }
+    ]
+  };
+
+  var pendingFocus = "";
+  var searchInput = document.getElementById("search");
+  var appsList = document.getElementById("apps-list");
+  var imagesList = document.getElementById("images-list");
+  var appsStatus = document.getElementById("apps-status");
+  var imagesStatus = document.getElementById("images-status");
+  var marginNote = document.getElementById("margin-note");
+  var quotaList = document.getElementById("quota-list");
+  var tabList = document.querySelector(".tabs");
+  var createForm = document.getElementById("create-form");
+  var slugInput = document.getElementById("slug");
+  var portInput = document.getElementById("port");
+  var dataInput = document.getElementById("data-path");
+  var futureAddress = document.getElementById("future-address");
+  var journalOpen = document.getElementById("journal-open");
+  var journalDialog = document.getElementById("journal-dialog");
+  var journalClose = document.getElementById("journal-close");
+
+  function esc(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function query() {
+    return searchInput.value.trim().toLowerCase();
+  }
+
+  function runningCount() {
+    return state.apps.filter(function (app) { return app.status === "running"; }).length;
+  }
+
+  function cpuUsed() {
+    return state.apps.reduce(function (sum, app) {
+      if (app.status === "running" && typeof app.cpu === "number") return sum + app.cpu;
+      return sum;
+    }, 0);
+  }
+
+  function memoryUsed() {
+    return state.apps.reduce(function (sum, app) {
+      if (app.status === "running" && typeof app.memoryMib === "number") return sum + app.memoryMib;
+      return sum;
+    }, 0);
+  }
+
+  function formatMemory(mib) {
+    if (!mib) return "0 GiB";
+    if (mib % 1024 === 0) return String(mib / 1024) + " GiB";
+    if (mib > 1024 && mib % 256 === 0) return (Math.round((mib / 1024) * 10) / 10).toFixed(1) + " GiB";
+    return mib + " MiB";
+  }
+
+  function findApp(slug) {
+    return state.apps.find(function (app) { return app.slug === slug; });
+  }
+
+  function badPath(path) {
+    if (!path || path.charAt(0) !== "/" || path === "/" || path.indexOf("..") !== -1) return true;
+    return BLOCKED_PATHS.some(function (prefix) {
+      return path === prefix || path.indexOf(prefix + "/") === 0;
+    });
+  }
+
+  function setStatus(el, code, text, isError) {
+    var has = Boolean(code || text);
+    el.classList.toggle("is-empty", !has);
+    el.classList.toggle("is-error", Boolean(has && isError));
+    el.replaceChildren();
+    if (!has) return;
+    if (code) {
+      var codeEl = document.createElement("span");
+      codeEl.className = "code";
+      codeEl.translate = false;
+      codeEl.textContent = code;
+      el.append(codeEl);
+    }
+    if (text) {
+      var textEl = document.createElement("span");
+      textEl.textContent = text;
+      el.append(textEl);
+    }
+  }
+
+  function focusPending() {
+    if (!pendingFocus) return;
+    var key = pendingFocus;
+    pendingFocus = "";
+    var nodes = document.querySelectorAll("[data-focus-key]");
+    for (var i = 0; i < nodes.length; i += 1) {
+      if (nodes[i].getAttribute("data-focus-key") === key) {
+        nodes[i].focus();
+        return;
+      }
+    }
+  }
+
+  function factList(items) {
+    if (!items.length) return "";
+    return "<dl class=\"facts\">" + items.map(function (item) {
+      return "<div><dt>" + esc(item[0]) + "</dt><dd>" + esc(item[1]) + "</dd></div>";
+    }).join("") + "</dl>";
+  }
+
+  function renderApps() {
+    var needle = query();
+    var visible = state.apps.filter(function (app) { return app.slug.indexOf(needle) !== -1; });
+    if (!visible.length) {
+      appsList.innerHTML = "<p class=\"empty\">Ничего не найдено.</p>";
+      return;
+    }
+    appsList.innerHTML = visible.map(function (app) {
+      var facts = [
+        ["Порт", String(app.port)],
+        ["Данные", app.data]
+      ];
+      if (typeof app.cpu === "number") facts.push(["Процессор", app.cpu + " миллиядер"]);
+      if (app.memoryLabel) facts.push(["Память", app.memoryLabel]);
+      if (app.image) facts.push(["Образ", app.image]);
+      if (app.since) facts.push(["Запущен", app.since]);
+      var notes = "";
+      if (app.status === "failed" && app.failure) {
+        notes += "<p class=\"note alert\">" + esc(app.failure) + "</p>";
+        if (app.restarts) notes += "<p class=\"note\">" + esc(app.restarts) + "</p>";
+      } else if (app.status === "stopped") {
+        notes = "<p class=\"note\">Nginx показывает страницу «приложение остановлено». Адрес остаётся.</p>";
+      } else if (app.status === "pending") {
+        notes = "<p class=\"note\">Запрошено остановлено." + (app.imageReady ? "" : " Образ не выбран.") + "</p>";
+      }
+      var address = "https://" + app.slug + ".apps.corp.example";
+      var running = app.status === "running";
+      var verb = running ? "Остановить" : "Запустить";
+      var action = running ? "stop" : "start";
+      var tone = running ? "secondary" : "primary";
+      var key = action + "-" + app.slug;
+      return "<article class=\"row\" aria-labelledby=\"app-" + esc(app.slug) + "\">" +
+        "<header class=\"row-head\"><h2 id=\"app-" + esc(app.slug) + "\">" + esc(app.slug) + "</h2>" +
+        "<p class=\"status\" data-status=\"" + esc(app.status) + "\">" + STATUS_LABEL[app.status] + "</p></header>" +
+        "<a class=\"app-link\" href=\"" + esc(address) + "\">" + esc(address) + "</a>" +
+        factList(facts) +
+        (app.digest ? "<p class=\"digest\" translate=\"no\">" + esc(app.digest) + "</p>" : "") +
+        notes +
+        "<div class=\"actions\"><button type=\"button\" class=\"btn " + tone + "\" data-action=\"" + action + "\" data-slug=\"" + esc(app.slug) + "\" data-focus-key=\"" + esc(key) + "\" aria-label=\"" + verb + " " + esc(app.slug) + "\">" + verb + "</button></div>" +
+        "</article>";
+    }).join("");
+  }
+
+  function renderImages() {
+    var needle = query();
+    var visible = state.images.filter(function (image) { return image.name.toLowerCase().indexOf(needle) !== -1; });
+    if (!visible.length) {
+      imagesList.innerHTML = "<p class=\"empty\">Ничего не найдено.</p>";
+      return;
+    }
+    imagesList.innerHTML = visible.map(function (image) {
+      var facts = [["Размер", image.size]];
+      if (image.arch) facts.push(["Архитектура", image.arch]);
+      if (image.reason) facts.push(["Причина", image.reason]);
+      var label = image.state === "rejected" ? "Отклонён" : "Готов";
+      return "<article class=\"row\" aria-labelledby=\"image-" + esc(image.name) + "\">" +
+        "<header class=\"row-head\"><h2 id=\"image-" + esc(image.name) + "\">" + esc(image.name) + "</h2>" +
+        "<p class=\"status\" data-status=\"" + esc(image.state) + "\">" + label + "</p></header>" +
+        factList(facts) +
+        (image.digest ? "<p class=\"digest\" translate=\"no\">" + esc(image.digest) + "</p>" : "") +
+        "<p class=\"note\">" + (image.referenced ? "Есть ссылки" : "Нет ссылок") + "</p>" +
+        "<div class=\"actions\"><button type=\"button\" class=\"btn secondary\" data-action=\"delete\" data-name=\"" + esc(image.name) + "\" data-focus-key=\"delete-" + esc(image.name) + "\" aria-label=\"Удалить " + esc(image.name) + "\">Удалить</button></div>" +
+        "</article>";
+    }).join("");
+  }
+
+  function renderMargin() {
+    var pairs = [
+      ["Приложения", state.apps.length + " из 5"],
+      ["Запущено", runningCount() + " из 3"],
+      ["Процессор", cpuUsed() + " из 2000 миллиядер"],
+      ["Память", formatMemory(memoryUsed()) + " из 2 GiB"],
+      ["Образы", state.images.length + " из 10"]
+    ];
+    marginNote.innerHTML = pairs.map(function (pair) {
+      return "<p><span class=\"k\">" + esc(pair[0]) + "</span><span class=\"v\">" + esc(pair[1]) + "</span></p>";
+    }).join("");
+  }
+
+  function renderQuota() {
+    var rows = [
+      ["Приложения", state.apps.length + " из 5"],
+      ["Запущено", runningCount() + " из 3"],
+      ["Процессор", cpuUsed() + " из 2000 миллиядер, 1000 на приложение"],
+      ["Память", formatMemory(memoryUsed()) + " из 2 GiB, 1 GiB на приложение"],
+      ["Диск", "6.40 GiB из 10 GiB"],
+      ["Образы", state.images.length + " из 10"],
+      ["Размер образа", "до 2 GiB"]
+    ];
+    quotaList.innerHTML = rows.map(function (row) {
+      return "<div><dt>" + esc(row[0]) + "</dt><dd>" + esc(row[1]) + "</dd></div>";
+    }).join("");
+  }
+
+  function renderLists() {
+    renderApps();
+    renderImages();
+  }
+
+  function renderAll() {
+    renderLists();
+    renderMargin();
+    renderQuota();
+    focusPending();
+  }
+
+  function startApp(slug) {
+    var app = findApp(slug);
+    if (!app || app.status === "running") return;
+    if (runningCount() >= 3) {
+      setStatus(appsStatus, "quota_exceeded", "Уже запущено 3 из 3.", true);
+      return;
+    }
+    if (!app.imageReady) {
+      setStatus(appsStatus, "image_not_ready", "Образ ещё не готов.", true);
+      return;
+    }
+    app.status = "running";
+    app.desired = "running";
+    setStatus(appsStatus, "", "Приложение " + slug + " запущено.", false);
+    pendingFocus = "stop-" + slug;
+    renderAll();
+  }
+
+  function stopApp(slug) {
+    var app = findApp(slug);
+    if (!app || app.status !== "running") return;
+    app.status = "stopped";
+    app.desired = "stopped";
+    setStatus(appsStatus, "", "Приложение " + slug + " остановлено.", false);
+    pendingFocus = "start-" + slug;
+    renderAll();
+  }
+
+  function deleteImage(name) {
+    var image = state.images.find(function (item) { return item.name === name; });
+    if (!image) return;
+    if (image.referenced) {
+      setStatus(imagesStatus, "image_in_use", "Образ используется приложением.", true);
+      return;
+    }
+    state.images = state.images.filter(function (item) { return item.name !== name; });
+    setStatus(imagesStatus, "", "Образ " + name + " удалён.", false);
+    pendingFocus = "images-status";
+    renderAll();
+  }
+
+  appsList.addEventListener("click", function (event) {
+    var button = event.target.closest("button");
+    if (!button || !appsList.contains(button)) return;
+    var slug = button.getAttribute("data-slug");
+    if (button.getAttribute("data-action") === "start") startApp(slug);
+    if (button.getAttribute("data-action") === "stop") stopApp(slug);
+  });
+
+  imagesList.addEventListener("click", function (event) {
+    var button = event.target.closest("button");
+    if (!button || !imagesList.contains(button)) return;
+    if (button.getAttribute("data-action") === "delete") deleteImage(button.getAttribute("data-name"));
+  });
+
+  searchInput.addEventListener("input", renderLists);
+
+  function selectTab(tab) {
+    var tabs = tabList.querySelectorAll("[role=\"tab\"]");
+    for (var i = 0; i < tabs.length; i += 1) {
+      var selected = tabs[i] === tab;
+      tabs[i].setAttribute("aria-selected", selected ? "true" : "false");
+      tabs[i].tabIndex = selected ? 0 : -1;
+      var panel = document.getElementById(tabs[i].getAttribute("aria-controls"));
+      if (panel) panel.hidden = !selected;
+    }
+  }
+
+  tabList.addEventListener("click", function (event) {
+    var tab = event.target.closest("[role=\"tab\"]");
+    if (!tab || !tabList.contains(tab)) return;
+    selectTab(tab);
+  });
+
+  tabList.addEventListener("keydown", function (event) {
+    var tabs = Array.prototype.slice.call(tabList.querySelectorAll("[role=\"tab\"]"));
+    var index = tabs.indexOf(document.activeElement);
+    if (index < 0) return;
+    var next = index;
+    if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    selectTab(tabs[next]);
+    tabs[next].focus();
+  });
+
+  createForm.addEventListener("input", function (event) {
+    if (event.target === slugInput) {
+      var value = slugInput.value.trim().toLowerCase();
+      futureAddress.textContent = "https://" + (value || "…") + ".apps.corp.example";
+    }
+    if (event.target && event.target.removeAttribute) event.target.removeAttribute("aria-invalid");
+    if (appsStatus.classList.contains("is-error")) setStatus(appsStatus, "", "", false);
+  });
+
+  createForm.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var slug = slugInput.value.trim().toLowerCase();
+    var portRaw = portInput.value.trim();
+    var path = dataInput.value.trim();
+    slugInput.removeAttribute("aria-invalid");
+    portInput.removeAttribute("aria-invalid");
+    dataInput.removeAttribute("aria-invalid");
+
+    if (!SLUG_RE.test(slug) || RESERVED.indexOf(slug) !== -1) {
+      setStatus(appsStatus, "slug_invalid", RESERVED.indexOf(slug) !== -1 ? "Имя зарезервировано." : "Имя не подходит.", true);
+      slugInput.setAttribute("aria-invalid", "true");
+      slugInput.focus();
+      return;
+    }
+    if (state.apps.some(function (app) { return app.slug === slug; })) {
+      setStatus(appsStatus, "slug_taken", "Это имя уже занято.", true);
+      slugInput.setAttribute("aria-invalid", "true");
+      slugInput.focus();
+      return;
+    }
+    if (!/^\d+$/.test(portRaw) || Number(portRaw) < 1 || Number(portRaw) > 65535) {
+      setStatus(appsStatus, "", "Порт — целое от 1 до 65535.", true);
+      portInput.setAttribute("aria-invalid", "true");
+      portInput.focus();
+      return;
+    }
+    if (badPath(path)) {
+      setStatus(appsStatus, "path_invalid", "Путь данных не подходит.", true);
+      dataInput.setAttribute("aria-invalid", "true");
+      dataInput.focus();
+      return;
+    }
+    if (state.apps.length >= 5) {
+      setStatus(appsStatus, "quota_exceeded", "Уже создано 5 из 5.", true);
+      return;
+    }
+    state.apps.push({
+      slug: slug,
+      status: "pending",
+      desired: "stopped",
+      port: Number(portRaw),
+      data: path,
+      cpu: null,
+      memoryMib: null,
+      memoryLabel: "",
+      image: "",
+      digest: "",
+      since: "",
+      imageReady: false,
+      failure: "",
+      restarts: ""
+    });
+    slugInput.value = "";
+    portInput.value = "";
+    dataInput.value = "/data";
+    searchInput.value = "";
+    futureAddress.textContent = "https://….apps.corp.example";
+    setStatus(appsStatus, "", "Приложение " + slug + " создано.", false);
+    pendingFocus = "start-" + slug;
+    renderAll();
+  });
+
+  journalOpen.addEventListener("click", function () {
+    journalDialog.showModal();
+    journalClose.focus();
+  });
+
+  journalClose.addEventListener("click", function () {
+    journalDialog.close();
+  });
+
+  journalDialog.addEventListener("close", function () {
+    journalOpen.focus();
+  });
+
+  renderAll();
+
+  function cubicBezier(x1, y1, x2, y2) {
+    var cx = 3 * x1;
+    var bx = 3 * (x2 - x1) - cx;
+    var ax = 1 - cx - bx;
+    var cy = 3 * y1;
+    var by = 3 * (y2 - y1) - cy;
+    var ay = 1 - cy - by;
+    function sampleX(t) { return ((ax * t + bx) * t + cx) * t; }
+    function sampleY(t) { return ((ay * t + by) * t + cy) * t; }
+    function sampleDX(t) { return (3 * ax * t + 2 * bx) * t + cx; }
+    return function (p) {
+      var t;
+      var y;
+      var i;
+      if (p <= 0) return 0;
+      if (p >= 1) return 1;
+      t = p;
+      for (i = 0; i < 8; i += 1) {
+        var x = sampleX(t) - p;
+        if (Math.abs(x) < 1e-5) {
+          y = sampleY(t);
+          return y < 0 ? 0 : y > 1 ? 1 : y;
+        }
+        var d = sampleDX(t);
+        if (Math.abs(d) < 1e-6) break;
+        t -= x / d;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+      }
+      var lo = 0;
+      var hi = 1;
+      t = p;
+      for (i = 0; i < 20; i += 1) {
+        var sx = sampleX(t);
+        if (Math.abs(sx - p) < 1e-5) break;
+        if (sx < p) lo = t;
+        else hi = t;
+        t = (lo + hi) / 2;
+      }
+      y = sampleY(t);
+      return y < 0 ? 0 : y > 1 ? 1 : y;
+    };
+  }
+
+  if (!window.gsap) {
+    document.documentElement.classList.add("gsap-missing");
+    return;
+  }
+
+  var easeOut = cubicBezier(0.22, 1, 0.36, 1);
+  var mm = gsap.matchMedia();
+  mm.add({
+    all: "(min-width: 1px)",
+    reduce: "(prefers-reduced-motion: reduce)"
+  }, function (context) {
+    var reduce = Boolean(context.conditions && context.conditions.reduce);
+    var tl = gsap.timeline({
+      defaults: { ease: easeOut },
+      onComplete: function () {
+        var title = document.getElementById("volume-title");
+        var note = document.getElementById("margin-note");
+        if (title) title.style.willChange = "auto";
+        if (note) note.style.willChange = "auto";
+      }
+    });
+    tl.fromTo("#volume-title", {
+      y: reduce ? 0 : 12,
+      autoAlpha: 0
+    }, {
+      y: 0,
+      autoAlpha: 1,
+      duration: reduce ? 0 : 0.22
+    }, 0);
+    tl.fromTo("#margin-note", {
+      y: reduce ? 0 : 6,
+      autoAlpha: 0
+    }, {
+      y: 0,
+      autoAlpha: 1,
+      duration: reduce ? 0 : 0.18
+    }, reduce ? 0 : 0.07);
+  });
+
+  window.addEventListener("pagehide", function () {
+    mm.revert();
+  });
+})();
+</script>
+</body>
+</html>
