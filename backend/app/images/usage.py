@@ -12,6 +12,13 @@ from app.images.models import Image
 from app.runtime.models import App
 
 
+def _missing_relation(exc: BaseException) -> bool:
+    """Таблица ``apps`` ещё не создана: ссылок нет. Иная ошибка базы не прячется."""
+
+    text = str(exc).lower()
+    return "no such table" in text or "does not exist" in text or "undefinedtable" in text
+
+
 def image_in_use(image_id: UUID) -> bool:
     """Истина, если строка ``apps`` ссылается на образ."""
 
@@ -23,8 +30,10 @@ def image_in_use(image_id: UUID) -> bool:
     try:
         with db.begin_nested():
             found = db.scalar(statement)
-    except SQLAlchemyError:
-        return False
+    except SQLAlchemyError as exc:
+        if _missing_relation(exc):
+            return False
+        raise
     return found is not None
 
 
