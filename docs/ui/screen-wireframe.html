@@ -1,0 +1,1372 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Каркас экранов DUMP</title>
+  <style>
+    :root {
+      --ground: #d9e2e8;
+      --sheet: #fbfcfd;
+      --ink: #15202b;
+      --steel: #0b3a5b;
+      --line: #8aa0b0;
+      --wash: #e7f3f7;
+      --muted: #4d6270;
+      --error: #8f1d1d;
+      --error-bg: #fdecec;
+      --star: #5c6b76;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body { height: 100%; }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      margin: 0;
+      color: var(--ink);
+      background: var(--ground);
+      font-family: Aptos, "Segoe UI Variable", "Segoe UI", sans-serif;
+      font-size: 16px;
+      line-height: 1.45;
+    }
+
+    body:not(.is-admin) .only-admin { display: none; }
+
+    [hidden] { display: none !important; }
+
+    :focus-visible {
+      outline: 2px solid var(--steel);
+      outline-offset: 2px;
+    }
+
+    a { color: var(--steel); }
+
+    .top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 12px 28px;
+      padding: 16px 20px 14px;
+      background: var(--sheet);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .top h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+
+    .top p {
+      margin: 2px 0 0;
+      max-width: 62ch;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .legend li { display: flex; align-items: center; gap: 6px; }
+
+    .swatch {
+      width: 14px;
+      height: 14px;
+      border: 1px solid var(--ink);
+      background: #fff;
+    }
+
+    .swatch.when { background: var(--wash); border-color: #0f6e8c; }
+
+    .tool {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+    }
+
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 212px minmax(0, 1fr) 360px;
+    }
+
+    .index, .stage, .spec {
+      min-width: 0;
+      min-height: 0;
+      overflow: auto;
+    }
+
+    .index {
+      padding: 12px;
+      background: #eef3f6;
+      border-right: 1px solid var(--line);
+    }
+
+    .index p {
+      margin: 14px 8px 6px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .index a {
+      display: block;
+      margin: 2px 0;
+      padding: 7px 10px;
+      color: var(--ink);
+      text-decoration: none;
+      border-radius: 2px;
+    }
+
+    .index a[aria-current="page"] {
+      background: var(--steel);
+      color: #fff;
+    }
+
+    .stage { padding: 16px 18px 32px; }
+
+    .spec {
+      padding: 16px 16px 32px;
+      background: var(--sheet);
+      border-left: 1px solid var(--line);
+      font-size: 14.5px;
+    }
+
+    .spec h2 {
+      margin: 0 0 8px;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+
+    .spec p, .spec li { max-width: 62ch; }
+
+    .spec ul { padding-left: 1.1em; }
+
+    .route {
+      margin: 0 0 8px;
+      font-family: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+      font-size: 13px;
+      color: var(--steel);
+    }
+
+    .anno {
+      margin: 0 0 10px;
+      max-width: 78ch;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .sheet {
+      position: relative;
+      min-width: 0;
+      background: var(--sheet);
+      border: 1px solid var(--ink);
+      padding: 16px;
+    }
+
+    .sheet-empty {
+      min-height: 180px;
+      background: repeating-linear-gradient(
+        -45deg,
+        var(--sheet),
+        var(--sheet) 8px,
+        #eef3f6 8px,
+        #eef3f6 9px
+      );
+    }
+
+    .field {
+      display: block;
+      margin-bottom: 2px;
+      font-family: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+      font-size: 11px;
+      line-height: 1.3;
+      color: var(--steel);
+    }
+
+    .star { color: var(--star); font-size: 0.85em; }
+
+    .shell {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      gap: 12px 20px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .shell-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+
+    .shell-nav a, .admin-nav a {
+      padding: 6px 10px;
+      color: var(--ink);
+      text-decoration: none;
+      border: 1px solid var(--line);
+      border-radius: 2px;
+    }
+
+    .shell-nav a[aria-current="page"], .admin-nav a[aria-current="page"] {
+      background: var(--steel);
+      color: #fff;
+      border-color: var(--steel);
+    }
+
+    .who { margin: 0; }
+
+    .who-name { font-weight: 650; }
+
+    .quota { margin-top: 12px; }
+
+    .quota ul, .pairs {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 8px 16px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .pairs li { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+
+    .when {
+      background: var(--wash);
+      border-left: 3px solid #0f6e8c;
+      padding: 6px 8px;
+    }
+
+    .btn, button, .switch button {
+      font: inherit;
+      color: inherit;
+      background: #fff;
+      border: 1px solid var(--ink);
+      border-radius: 2px;
+      min-height: 36px;
+      padding: 6px 12px;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .switch {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 0 0 10px;
+    }
+
+    .switch button[aria-pressed="true"] {
+      background: var(--steel);
+      color: #fff;
+    }
+
+    label { display: block; margin: 0 0 10px; }
+
+    .tool { margin: 0; }
+
+    input:not([type="checkbox"]):not([type="file"]),
+    select {
+      display: block;
+      width: 100%;
+      margin-top: 4px;
+      min-height: 36px;
+      padding: 6px 8px;
+      color: inherit;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 2px;
+      font: inherit;
+    }
+
+    input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      accent-color: var(--steel);
+    }
+
+    input[type="file"] { margin-top: 4px; }
+
+    .form { max-width: 440px; margin-top: 16px; }
+
+    .row-actions, .pair, .btn-row, .admin-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: end;
+    }
+
+    .pair label { flex: 1 1 140px; }
+
+    .error {
+      margin: 8px 0;
+      padding: 8px 10px;
+      color: var(--error);
+      background: var(--error-bg);
+    }
+
+    .rows { display: grid; gap: 8px; margin: 12px 0; }
+
+    .record {
+      display: grid;
+      grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) minmax(0, 0.7fr) auto;
+      gap: 8px 12px;
+      align-items: center;
+      padding: 8px;
+      border: 1px solid var(--line);
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .record.static { display: block; }
+
+    .record.static > .field { margin-bottom: 6px; }
+
+    .record.static > span,
+    .record.static > button,
+    .record.static > .when {
+      display: inline-block;
+      margin: 0 16px 8px 0;
+      vertical-align: top;
+    }
+
+    .token {
+      font-family: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+      font-size: 14px;
+    }
+
+    .wide { max-width: 100%; min-width: 0; overflow-x: auto; margin-top: 12px; }
+
+    table { border-collapse: collapse; width: 100%; min-width: 720px; }
+
+    th, td {
+      padding: 8px;
+      border: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+      font-weight: 400;
+    }
+
+    th { background: #eef3f6; }
+
+    td input { min-width: 120px; }
+
+    .sticky th:first-child, .sticky td:first-child {
+      position: sticky;
+      left: 0;
+      background: var(--sheet);
+    }
+
+    .logs {
+      min-height: 72px;
+      margin: 8px 0 0;
+      padding: 8px;
+      overflow: auto;
+      white-space: pre-wrap;
+      background: #f4f7f9;
+      border: 1px solid var(--line);
+      font-family: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+      font-size: 13px;
+    }
+
+    .dialog {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: rgba(21, 32, 43, 0.35);
+    }
+
+    .dialog div {
+      width: min(420px, calc(100% - 32px));
+      padding: 20px;
+      background: var(--sheet);
+      border: 1px solid var(--ink);
+    }
+
+    .dialog p { margin: 0 0 16px; font-size: 18px; }
+
+    .map-table { min-width: 0; }
+
+    .map-table td:first-child {
+      font-family: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+
+    h2.block {
+      margin: 20px 0 8px;
+      font-size: 18px;
+    }
+
+    .percent { margin: 8px 0; font-size: 28px; font-weight: 650; letter-spacing: -0.03em; }
+
+    @media (max-width: 1100px) {
+      body { height: auto; }
+      .workspace { display: block; }
+      .index, .stage, .spec { overflow: visible; }
+      .spec { border-left: 0; border-top: 1px solid var(--line); }
+    }
+
+    @media (max-width: 720px) {
+      .workspace { grid-template-columns: 1fr; }
+      .index { display: flex; gap: 12px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+      .index p { display: none; }
+      .index a { white-space: nowrap; }
+      .record { grid-template-columns: 1fr; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { scroll-behavior: auto; }
+    }
+  </style>
+</head>
+<body class="is-admin">
+  <header class="top">
+    <div>
+      <h1>Каркас экранов</h1>
+      <p>Состав кабинета и админки по этапам 7 и 8. Оформление здесь не выбирается. <a href="interface-elements.md">Подробная опись</a></p>
+    </div>
+    <ul class="legend">
+      <li><span class="swatch"></span> элемент экрана</li>
+      <li><span class="swatch when"></span> виден при условии</li>
+      <li><span class="star">*</span> подпись планом не задана</li>
+      <li>моноширинная строка — имя поля</li>
+    </ul>
+    <label class="tool">
+      <input id="session-admin" type="checkbox" checked>
+      Сессия с is_admin
+    </label>
+  </header>
+
+  <div class="workspace">
+    <nav class="index" aria-label="Экраны">
+      <p>Документ</p>
+      <a href="#map">Состав</a>
+      <p>Кабинет</p>
+      <a href="#login">Вход</a>
+      <a href="#apps">Приложения</a>
+      <a href="#images">Образы</a>
+      <a href="#app">Карточка</a>
+      <p>Админка</p>
+      <a href="#gate">Допуск</a>
+      <a href="#quotas">Квоты</a>
+      <a href="#users">Пользователи</a>
+      <a href="#user">Карточка пользователя</a>
+      <a href="#admin-apps">Приложения и образы</a>
+      <a href="#audit">Журнал</a>
+    </nav>
+
+    <main class="stage">
+      <section data-screen="map">
+        <p class="route">маршруты одного интерфейса</p>
+        <div class="sheet">
+          <table class="map-table">
+            <thead>
+              <tr><th>Путь</th><th>Условие</th><th>Экран</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>/</td><td>нет сессии</td><td>Вход</td></tr>
+              <tr><td>/</td><td>живая сессия</td><td>Приложения</td></tr>
+              <tr><td>/login</td><td>уже есть сессия</td><td>Приложения</td></tr>
+              <tr><td>/images</td><td>сессия</td><td>Образы</td></tr>
+              <tr><td>/apps</td><td>сессия</td><td>Приложения</td></tr>
+              <tr><td>/apps/:id</td><td>сессия</td><td>Карточка</td></tr>
+              <tr><td>/admin</td><td>is_admin</td><td>адрес становится /admin/apps</td></tr>
+              <tr><td>/admin/users</td><td>is_admin</td><td>Пользователи</td></tr>
+              <tr><td>/admin/users/:id</td><td>is_admin</td><td>Карточка пользователя</td></tr>
+              <tr><td>/admin/quotas</td><td>is_admin</td><td>Квоты</td></tr>
+              <tr><td>/admin/apps</td><td>is_admin</td><td>Приложения и образы</td></tr>
+              <tr><td>/admin/audit</td><td>is_admin</td><td>Журнал</td></tr>
+              <tr><td>/admin/*</td><td>сессия без is_admin</td><td>заголовок «Недостаточно прав»</td></tr>
+              <tr><td>/admin/*</td><td>сессия ещё не готова</td><td>пустой узел</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section data-screen="login" hidden>
+        <p class="route">/login</p>
+        <div class="switch" data-for="login-msg">
+          <button type="button" data-pick="clear" aria-pressed="true">Без ошибки</button>
+          <button type="button" data-pick="401">401</button>
+          <button type="button" data-pick="403">403</button>
+          <button type="button" data-pick="503">503</button>
+          <button type="button" data-pick="other">иной ответ</button>
+        </div>
+        <div class="sheet">
+          <form class="form" action="#">
+            <label>Имя
+              <span class="field">username</span>
+              <input name="username" autocomplete="username" value="ivan">
+            </label>
+            <label>Пароль
+              <span class="field">password</span>
+              <input name="password" type="password" autocomplete="current-password" value="">
+            </label>
+            <a class="btn" href="#apps">Войти<sup class="star" title="Подпись планом не задана">*</sup></a>
+          </form>
+          <p class="error" data-group="login-msg" data-state="401" hidden>Неверное имя или пароль</p>
+          <p class="error" data-group="login-msg" data-state="403" hidden>Нет доступа к платформе</p>
+          <p class="error" data-group="login-msg" data-state="503" hidden>Служба каталога недоступна</p>
+          <p class="error" data-group="login-msg" data-state="other" hidden>error.message</p>
+        </div>
+      </section>
+
+      <section data-screen="apps" hidden>
+        <p class="route">/apps</p>
+        <p class="anno">Список читается при открытии. Отдельного опроса каждые 2 секунды у этого экрана нет.</p>
+        <div class="switch" data-for="apps-list">
+          <button type="button" data-pick="rows" aria-pressed="true">Список</button>
+          <button type="button" data-pick="empty">Пусто</button>
+        </div>
+        <div class="switch" data-for="apps-err">
+          <button type="button" data-pick="none" aria-pressed="true">Без ошибки формы</button>
+          <button type="button" data-pick="slug">slug_taken</button>
+          <button type="button" data-pick="quota">quota_exceeded</button>
+        </div>
+        <div class="sheet">
+          <div data-mount-shell data-here="apps"></div>
+          <div data-group="apps-list" data-state="rows">
+            <div class="rows">
+              <a class="record" href="#app">
+                <span><span class="field">slug</span>demo</span>
+                <span><span class="field">runtime_status</span><span class="token">pending</span></span>
+                <span><span class="field">url</span>https://demo.apps.example</span>
+              </a>
+              <a class="record" href="#app">
+                <span><span class="field">slug</span>shop</span>
+                <span><span class="field">runtime_status</span><span class="token">running</span></span>
+                <span><span class="field">url</span>https://shop.apps.example</span>
+              </a>
+            </div>
+          </div>
+          <p data-group="apps-list" data-state="empty" hidden>Приложений нет</p>
+          <form class="form" action="#">
+            <label>Образ
+              <span class="field">image_id, только status = ready</span>
+              <select>
+                <option value="3f2a9c10-7b14-4d2e-9a11-0c8e6b4d12aa">web.tar</option>
+              </select>
+            </label>
+            <label>Имя страницы
+              <span class="field">slug</span>
+              <input value="demo">
+            </label>
+            <label>Порт
+              <span class="field">container_port</span>
+              <input inputmode="numeric" value="8080">
+            </label>
+            <label>Путь данных
+              <span class="field">data_path</span>
+              <input value="/data">
+            </label>
+            <div class="pair">
+              <label>name
+                <input value="APP_MODE">
+              </label>
+              <label>value
+                <input type="text" value="demo">
+              </label>
+              <button type="button">Убрать<sup class="star">*</sup></button>
+            </div>
+            <p class="btn-row">
+              <button type="button">Добавить пару<sup class="star">*</sup></button>
+            </p>
+            <p class="anno">Пар не больше 64. 65-я в запрос не попадает.</p>
+            <a class="btn" href="#app">Создать<sup class="star">*</sup></a>
+          </form>
+          <p class="error" data-group="apps-err" data-state="slug" hidden>Имя страницы уже занято</p>
+          <p class="error" data-group="apps-err" data-state="quota" hidden>Превышена квота</p>
+        </div>
+      </section>
+
+      <section data-screen="images" hidden>
+        <p class="route">/images</p>
+        <p class="anno">Пять строк собраны рядом, чтобы было видно, у какого статуса есть «Удалить». Живой список — это ответ GET /api/images, а не набор примеров.</p>
+        <div class="switch" data-for="images-list">
+          <button type="button" data-pick="rows" aria-pressed="true">Список</button>
+          <button type="button" data-pick="empty">Пусто</button>
+        </div>
+        <div class="switch" data-for="images-err">
+          <button type="button" data-pick="none" aria-pressed="true">Без ошибки</button>
+          <button type="button" data-pick="inuse">image_in_use</button>
+        </div>
+        <div class="sheet">
+          <div data-mount-shell data-here="images"></div>
+          <form class="form" action="#">
+            <label>Файл<sup class="star">*</sup>
+              <input type="file">
+            </label>
+            <button type="button">Загрузить<sup class="star">*</sup></button>
+            <p class="percent"><span class="field">процент переданных байт</span>42</p>
+          </form>
+          <div data-group="images-list" data-state="rows">
+            <div class="rows">
+              <article class="record static">
+                <span class="field">id a91c77e2-0d44-4a18-93f0-6e2b8c15d771</span>
+                <span><span class="field">filename</span>layer.tar</span>
+                <span><span class="field">size_bytes</span>100000000</span>
+                <span><span class="field">status</span><span class="token">uploading</span></span>
+              </article>
+              <article class="record static">
+                <span class="field">id a91c77e2-0d44-4a18-93f0-6e2b8c15d772</span>
+                <span><span class="field">filename</span>model.tar</span>
+                <span><span class="field">size_bytes</span>500000000</span>
+                <span><span class="field">status</span><span class="token">validating</span></span>
+              </article>
+              <article class="record static">
+                <span class="field">id a91c77e2-0d44-4a18-93f0-6e2b8c15d773</span>
+                <span><span class="field">filename</span>api.tar.gz</span>
+                <span><span class="field">size_bytes</span>200000000</span>
+                <span><span class="field">status</span><span class="token">publishing</span></span>
+              </article>
+              <article class="record static">
+                <span class="field">id 3f2a9c10-7b14-4d2e-9a11-0c8e6b4d12aa</span>
+                <span><span class="field">filename</span>web.tar</span>
+                <span><span class="field">size_bytes</span>734003200</span>
+                <span><span class="field">status</span><span class="token">ready</span></span>
+                <button type="button">Удалить</button>
+              </article>
+              <article class="record static">
+                <span class="field">id a91c77e2-0d44-4a18-93f0-6e2b8c15d774</span>
+                <span><span class="field">filename</span>old.tar.gz</span>
+                <span><span class="field">size_bytes</span>1000000</span>
+                <span><span class="field">status</span><span class="token">rejected</span></span>
+                <span class="when"><span class="field">error_message</span>Архив не содержит index.json</span>
+                <button type="button">Удалить</button>
+              </article>
+            </div>
+          </div>
+          <p data-group="images-list" data-state="empty" hidden>Образов нет</p>
+          <p class="error" data-group="images-err" data-state="inuse" hidden>Образ используется приложением</p>
+        </div>
+      </section>
+
+      <section data-screen="app" hidden>
+        <p class="route">/apps/91e0aa12-44c3-4b8e-a771-55d0c3e8b902</p>
+        <div class="switch" data-for="app-state">
+          <button type="button" data-pick="idle" aria-pressed="true">До старта</button>
+          <button type="button" data-pick="started">Сразу после старта</button>
+          <button type="button" data-pick="running">Работает</button>
+        </div>
+        <div class="sheet">
+          <div data-mount-shell data-here="apps"></div>
+          <ul class="pairs">
+            <li><span class="field">desired_state</span><span class="token" id="desired">stopped</span></li>
+            <li><span class="field">runtime_status</span><span class="token" id="runtime">pending</span></li>
+            <li><span class="field">slug</span>demo</li>
+            <li><span class="field">container_port</span>8080</li>
+            <li><span class="field">data_path</span>/data</li>
+            <li><span class="field">image_id</span><span class="token">3f2a9c10-7b14-4d2e-9a11-0c8e6b4d12aa</span></li>
+          </ul>
+          <p>
+            <span class="field">url</span>
+            <a id="app-url" href="https://demo.apps.example">https://demo.apps.example</a>
+          </p>
+          <h2 class="block">Окружение</h2>
+          <ul class="pairs">
+            <li><span class="field">env.name</span>DATABASE_URL</li>
+            <li><span class="field">env.value</span>postgres://db/app</li>
+            <li><span class="field">env.name</span>APP_MODE</li>
+            <li><span class="field">env.value</span>demo</li>
+          </ul>
+          <div class="btn-row" style="margin-top: 16px">
+            <button type="button" data-pick-group="app-state" data-pick="started">Старт</button>
+            <button type="button" data-pick-group="app-state" data-pick="idle">Стоп</button>
+            <button type="button">Перезапуск</button>
+            <a class="btn" href="#apps">Удалить</a>
+          </div>
+          <form class="form" action="#">
+            <label>Образ
+              <span class="field">image_id, только свой status = ready</span>
+              <select>
+                <option value="3f2a9c10-7b14-4d2e-9a11-0c8e6b4d12aa">web.tar</option>
+              </select>
+            </label>
+            <button type="button">Заменить образ</button>
+          </form>
+          <h2 class="block">Журнал</h2>
+          <pre class="logs" id="logs"></pre>
+        </div>
+      </section>
+
+      <section data-screen="gate" hidden>
+        <p class="route">/admin/*</p>
+        <div class="switch" data-for="gate">
+          <button type="button" data-pick="forbidden" aria-pressed="true">Без прав</button>
+          <button type="button" data-pick="pending">Сессия не готова</button>
+        </div>
+        <p class="anno">Заметка каркаса стоит снаружи листа. На листе «сессия не готова» текста нет.</p>
+        <div class="sheet" data-group="gate" data-state="forbidden">
+          <h1>Недостаточно прав</h1>
+        </div>
+        <div class="sheet sheet-empty" data-group="gate" data-state="pending" hidden></div>
+      </section>
+
+      <section data-screen="quotas" hidden>
+        <p class="route">/admin/quotas</p>
+        <div class="switch" data-for="quota-err">
+          <button type="button" data-pick="none" aria-pressed="true">Без ошибки</button>
+          <button type="button" data-pick="name">пустое имя</button>
+          <button type="button" data-pick="number">число</button>
+        </div>
+        <div class="sheet">
+          <nav class="admin-nav" aria-label="Админка" data-here="quotas"></nav>
+          <div class="wide">
+            <table class="sticky" id="profile-table">
+              <caption class="field">items GET /api/admin/quota-profiles</caption>
+            </table>
+          </div>
+          <h2 class="block">Новый профиль</h2>
+          <form class="form" id="profile-form" action="#"></form>
+          <p class="error" data-group="quota-err" data-state="name" hidden>Укажите имя профиля</p>
+          <p class="error" data-group="quota-err" data-state="number" hidden>Число должно быть больше нуля</p>
+        </div>
+      </section>
+
+      <section data-screen="users" hidden>
+        <p class="route">/admin/users</p>
+        <div class="sheet">
+          <nav class="admin-nav" aria-label="Админка" data-here="users"></nav>
+          <div class="wide">
+            <table class="sticky" id="users-table">
+              <caption class="field">items GET /api/admin/users</caption>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section data-screen="user" hidden>
+        <p class="route">/admin/users/6b1c0e44-91aa-4f0d-8c33-2d7e5a9b01c4</p>
+        <div class="switch" data-for="user-mode">
+          <button type="button" data-pick="form" aria-pressed="true">Форма</button>
+          <button type="button" data-pick="shrink">Сжатие диска</button>
+          <button type="button" data-pick="error">Ошибка чтения</button>
+        </div>
+        <div class="sheet">
+          <nav class="admin-nav" aria-label="Админка" data-here="users"></nav>
+          <div id="user-form">
+            <ul class="pairs">
+              <li><span class="field">username</span>ivan</li>
+              <li><span class="field">display_name</span>Иван</li>
+              <li class="when"><span class="field">is_user, is_admin</span>пользователь, администратор</li>
+              <li><span class="field">disk_bytes_used</span>Занято 100 байт</li>
+            </ul>
+            <form class="form" action="#">
+              <label>Профиль
+                <span class="field">profile_id</span>
+                <select>
+                  <option value="11111111-1111-4111-8111-111111111111" selected>default</option>
+                  <option value="22222222-2222-4222-8222-222222222222">team</option>
+                </select>
+              </label>
+              <div id="override-fields"></div>
+              <p class="btn-row">
+                <button type="button">Сохранить</button>
+                <button type="button" data-pick-group="user-mode" data-pick="form">Обновить</button>
+                <a class="btn" href="#users">К списку</a>
+              </p>
+            </form>
+            <p class="error" id="shrink-msg" hidden>Занято 100 байт. Запрошено 50 байт.</p>
+          </div>
+          <p class="error" id="user-error" hidden>error.message</p>
+        </div>
+      </section>
+
+      <section data-screen="admin-apps" hidden>
+        <p class="route">/admin/apps</p>
+        <div class="switch" data-for="admin-extra">
+          <button type="button" data-pick="none" aria-pressed="true">Таблицы</button>
+          <button type="button" data-pick="confirm">Подтверждение удаления</button>
+          <button type="button" data-pick="inuse">Образ используется</button>
+        </div>
+        <div class="sheet">
+          <nav class="admin-nav" aria-label="Админка" data-here="admin-apps"></nav>
+          <h2 class="block">Приложения</h2>
+          <div class="wide">
+            <table>
+              <thead>
+                <tr>
+                  <th>Владелец<span class="field">owner_username</span></th>
+                  <th>Slug<span class="field">slug</span></th>
+                  <th>Состояние<span class="field">desired_state runtime_status</span></th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>ivan</td>
+                  <td>demo</td>
+                  <td class="token">running running</td>
+                  <td class="btn-row">
+                    <button type="button">Остановить</button>
+                    <button type="button" data-pick-group="admin-extra" data-pick="confirm">Удалить</button>
+                  </td>
+                </tr>
+                <tr>
+                  <td>maria</td>
+                  <td>api</td>
+                  <td class="token">stopped exited</td>
+                  <td class="btn-row">
+                    <button type="button">Остановить</button>
+                    <button type="button">Удалить</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <h2 class="block">Образы</h2>
+          <div class="wide">
+            <table>
+              <thead>
+                <tr>
+                  <th>Идентификатор<span class="field">id</span></th>
+                  <th>Владелец<span class="field">owner_username</span></th>
+                  <th>Состояние<span class="field">status</span></th>
+                  <th>Digest<span class="field">digest</span></th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="token">3f2a9c10-7b14-4d2e-9a11-0c8e6b4d12aa</td>
+                  <td>ivan</td>
+                  <td class="token">ready</td>
+                  <td class="token">sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08</td>
+                  <td><button type="button">Удалить</button></td>
+                </tr>
+                <tr>
+                  <td class="token">a91c77e2-0d44-4a18-93f0-6e2b8c15d771</td>
+                  <td>maria</td>
+                  <td class="token">uploading</td>
+                  <td></td>
+                  <td><button type="button" data-pick-group="admin-extra" data-pick="inuse">Удалить</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="error" data-group="admin-extra" data-state="inuse" hidden>Образ используется приложением</p>
+          <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="delete-title" data-group="admin-extra" data-state="confirm" hidden>
+            <div>
+              <p id="delete-title">Удалить приложение demo?</p>
+              <div class="btn-row">
+                <button type="button" data-pick-group="admin-extra" data-pick="none">Отмена</button>
+                <button type="button" data-pick-group="admin-extra" data-pick="none">Удалить</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section data-screen="audit" hidden>
+        <p class="route">/admin/audit</p>
+        <p class="anno" id="audit-meta">Первая страница: offset 0, в ответе 50 строк. На листе три строки образца.</p>
+        <div class="switch" data-for="audit-page">
+          <button type="button" data-pick="first" aria-pressed="true">Первая страница</button>
+          <button type="button" data-pick="next">Следующая</button>
+        </div>
+        <div class="sheet">
+          <nav class="admin-nav" aria-label="Админка" data-here="audit"></nav>
+          <div class="wide">
+            <table>
+              <thead>
+                <tr>
+                  <th>Время<span class="field">created_at</span></th>
+                  <th>Актёр<span class="field">actor_username</span></th>
+                  <th>Действие<span class="field">action</span></th>
+                  <th>Тип объекта<span class="field">object_type</span></th>
+                  <th>Идентификатор<span class="field">object_id</span></th>
+                  <th>Подробности<span class="field">details</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="token">2026-12-01T06:14:02Z</td>
+                  <td>ivan</td>
+                  <td class="token">quota.assigned</td>
+                  <td class="token">user</td>
+                  <td class="token">6b1c0e44-91aa-4f0d-8c33-2d7e5a9b01c4</td>
+                  <td class="token">{"automatic":true,"profile_id":"11111111-1111-4111-8111-111111111111"}</td>
+                </tr>
+                <tr>
+                  <td class="token">2026-12-01T06:10:11Z</td>
+                  <td></td>
+                  <td class="token">auth.login_failed</td>
+                  <td class="token">session</td>
+                  <td></td>
+                  <td class="token">{"reason":"throttled"}</td>
+                </tr>
+                <tr>
+                  <td class="token">2026-12-01T06:02:40Z</td>
+                  <td>ivan</td>
+                  <td class="token">auth.login_succeeded</td>
+                  <td class="token">session</td>
+                  <td class="token">c0ffee00-0000-4000-8000-000000000001</td>
+                  <td class="token">{"reason":"no"}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="btn-row" style="margin-top: 12px">
+            <button type="button" id="audit-back" data-pick-group="audit-page" data-pick="first" hidden>Назад</button>
+            <button type="button" id="audit-forward" data-pick-group="audit-page" data-pick="next">Дальше</button>
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <aside class="spec" aria-label="Элементы экрана">
+      <article data-screen="map">
+        <h2>Как читать каркас</h2>
+        <p>Лист — экран продукта. Полоска над листом и переключатели — пометки каркаса, их на продукте нет.</p>
+        <p>Моноширинная подпись над значением — имя поля ответа или ключ запроса. Текст под ней — то, что видит человек.</p>
+        <p>Цветная плашка означает условие. Ссылка «Админка» есть только при включённом переключателе <span class="token">is_admin</span> в шапке каркаса.</p>
+        <p>Звёздочка стоит на «Войти», «Файл», «Загрузить», «Создать» у приложения, «Добавить пару» и «Убрать». Остальные кнопки и ссылки названы планом буквально.</p>
+        <p>Путь <span class="token">/admin/images</span> не регистрируется. Образы администратора стоят второй таблицей на <span class="token">/admin/apps</span>.</p>
+      </article>
+
+      <article data-screen="login" hidden>
+        <h2>Вход</h2>
+        <ul>
+          <li>«Имя» уходит как <span class="token">username</span>, «Пароль» как <span class="token">password</span>.</li>
+          <li>Отправка — <span class="token">POST /api/session</span>. Ответ 204 открывает <span class="token">/apps</span>.</li>
+          <li>401, 403 и 503 показывают фиксированные фразы и подменяют <span class="token">error.message</span>.</li>
+          <li>Иной ответ с телом показывает <span class="token">error.message</span>. Пустой message заменяется кодом. Ответ без JSON — «Нет ответа от сервера».</li>
+          <li>Отдельной формы аварийного входа нет. Отдельной фразы про перебор пароля нет.</li>
+          <li>Открытый <span class="token">/login</span> при уже живой сессии открывает <span class="token">/apps</span>.</li>
+        </ul>
+      </article>
+
+      <article data-screen="apps" hidden>
+        <h2>Приложения</h2>
+        <ul>
+          <li>Открытие: <span class="token">GET /api/apps</span>. Пустой массив — «Приложений нет».</li>
+          <li>Строка показывает <span class="token">slug</span>, <span class="token">runtime_status</span> и текст <span class="token">url</span> и открывает карточку.</li>
+          <li>В форму входят готовый образ, имя страницы, порт, путь данных с начальным <span class="token">/data</span> и пары окружения.</li>
+          <li>Тело <span class="token">POST /api/apps</span>: <span class="token">image_id</span>, <span class="token">slug</span>, <span class="token">container_port</span>, <span class="token">data_path</span>, <span class="token">env</span>.</li>
+          <li>После успеха карточка открывается остановленной: <span class="token">desired_state=stopped</span>, <span class="token">runtime_status=pending</span>. «Старт» сам не вызывается.</li>
+          <li><span class="token">slug_taken</span> — «Имя страницы уже занято». <span class="token">quota_exceeded</span> — «Превышена квота». <span class="token">slug_invalid</span>, <span class="token">path_invalid</span> и <span class="token">env_invalid</span> показывают <span class="token">error.message</span>.</li>
+          <li>Полей CPU, памяти и диска в форме нет.</li>
+        </ul>
+      </article>
+
+      <article data-screen="images" hidden>
+        <h2>Образы</h2>
+        <ul>
+          <li>Открытие: <span class="token">GET /api/images</span>. Пустой массив — «Образов нет». Загрузка при этом остаётся.</li>
+          <li>Токен <span class="token">status</span> виден у каждой строки. У <span class="token">rejected</span> рядом виден <span class="token">error_message</span>.</li>
+          <li>«Удалить» есть у <span class="token">ready</span> и <span class="token">rejected</span> и вызывает <span class="token">DELETE /api/images/{id}</span>. У трёх промежуточных статусов кнопки нет.</li>
+          <li><span class="token">image_in_use</span> показывает «Образ используется приложением».</li>
+          <li>Один файл, затем <span class="token">POST /api/images</span> и tus 1.0.0 на <span class="token">Location</span> под <span class="token">/api/tus/</span>. На экране целое 0–100.</li>
+          <li>После обрыва передача продолжается с <span class="token">Upload-Offset</span> из <span class="token">HEAD</span>. Отдельной кнопки продолжения нет.</li>
+          <li>Пока есть статус кроме <span class="token">ready</span> и <span class="token">rejected</span>, список запрашивается каждые 2 секунды. Скрытая вкладка запрос не шлёт.</li>
+        </ul>
+      </article>
+
+      <article data-screen="app" hidden>
+        <h2>Карточка</h2>
+        <ul>
+          <li>При входе один раз: карточка и <span class="token">GET /api/apps/{id}/logs?tail=200</span>.</li>
+          <li>Адрес — ссылка, равная <span class="token">url</span>. Остановленное приложение её не теряет. Клиент адрес не собирает.</li>
+          <li>Значения <span class="token">env</span> видны открытым текстом.</li>
+          <li>«Старт», «Стоп», «Перезапуск», «Удалить», «Заменить образ» вызывают свои маршруты. «Удалить» открывает <span class="token">/apps</span> без диалога.</li>
+          <li>«Старт» в каркасе показывает состояние сразу после ответа: <span class="token">running</span> и <span class="token">pending</span>.</li>
+          <li>Дальше карточка и журнал опрашиваются каждые 2 секунды, пока статус <span class="token">starting</span>, <span class="token">stopping</span> или <span class="token">running</span>, пока намерение не догнало состояние, или пока с действия не прошло 10 секунд.</li>
+          <li><span class="token">failed</span> без недавнего действия не опрашивается. Скрытая вкладка запрос не шлёт.</li>
+        </ul>
+      </article>
+
+      <article data-screen="gate" hidden>
+        <h2>Допуск</h2>
+        <ul>
+          <li>Пока сессия не готова, узел пустой: заголовка «Недостаточно прав» нет и запроса <span class="token">/api/admin/*</span> нет.</li>
+          <li>Готовая сессия без <span class="token">is_admin</span> показывает только заголовок «Недостаточно прав». Ссылок раздела нет.</li>
+          <li>С <span class="token">is_admin</span> путь <span class="token">/admin</span> открывает <span class="token">/admin/apps</span>.</li>
+          <li>Четыре ссылки раздела: «Пользователи», «Квоты», «Приложения», «Журнал».</li>
+          <li>«Выйти», квоту и возврат в кабинет план на этих экранах не задаёт. Каркас их не рисует.</li>
+        </ul>
+      </article>
+
+      <article data-screen="quotas" hidden>
+        <h2>Квоты</h2>
+        <ul>
+          <li>Открытие: <span class="token">GET /api/admin/quota-profiles</span>. Порядок строк — порядок <span class="token">items</span>.</li>
+          <li>«По умолчанию» показывает «да» или «нет».</li>
+          <li>«Создать» шлёт имя и девять чисел, без <span class="token">is_default</span>. Пустое имя — «Укажите имя профиля», запрос не уходит.</li>
+          <li>«Сохранить» шлёт <span class="token">PATCH</span> ровно из девяти чисел. Имя и флаг по умолчанию в это тело не входят.</li>
+          <li>«Сделать профилем по умолчанию» есть только у строки с «нет» и шлёт <span class="token">POST .../default</span> без тела.</li>
+          <li>Число — строка <span class="token">^[1-9][0-9]*$</span>. Иначе «Число должно быть больше нуля», запрос не уходит.</li>
+          <li>Кнопки удаления профиля нет.</li>
+        </ul>
+      </article>
+
+      <article data-screen="users" hidden>
+        <h2>Пользователи</h2>
+        <ul>
+          <li><span class="token">GET /api/admin/users</span>. Имя — ссылка на карточку.</li>
+          <li>Роли: «пользователь», «администратор», «пользователь, администратор» или пустая ячейка. Это флаги последнего входа.</li>
+          <li><span class="token">null</span> в переопределении — «из профиля».</li>
+          <li>Диск — текст <span class="token">{disk_bytes_used} байт</span>.</li>
+        </ul>
+      </article>
+
+      <article data-screen="user" hidden>
+        <h2>Карточка пользователя</h2>
+        <ul>
+          <li>При открытии параллельно читаются карточка и список профилей. Ошибка любого из них оставляет <span class="token">error.message</span> и убирает форму.</li>
+          <li>Роли — текст. Строка диска — «Занято {disk_bytes_used} байт».</li>
+          <li>Пустое переопределение на карточке — пустое поле. В <span class="token">PUT</span> уходит <span class="token">null</span>, вместе с <span class="token">profile_id</span> и всеми девятью ключами.</li>
+          <li>После 2xx поля заменяются новым <span class="token">GET</span> карточки.</li>
+          <li>Отказ сжатия показывает «Занято 100 байт. Запрошено 50 байт.» Введённое число остаётся, повторного <span class="token">GET</span> нет. «Обновить» читает карточку и убирает этот текст.</li>
+          <li>Удаления пользователя нет.</li>
+        </ul>
+      </article>
+
+      <article data-screen="admin-apps" hidden>
+        <h2>Приложения и образы</h2>
+        <ul>
+          <li>Верхняя таблица — <span class="token">GET /api/admin/apps</span>. Нижняя — <span class="token">GET /api/admin/images</span>. Ошибка одной не скрывает другую.</li>
+          <li>Состояние приложения — два токена через пробел. «Остановить» шлёт <span class="token">POST .../stop</span> без тела.</li>
+          <li>«Удалить» у приложения открывает диалог <span class="token">Удалить приложение {slug}?</span> без поля ввода. «Отмена» запрос не шлёт.</li>
+          <li>«Запустить», «Перезапустить», замены образа, <span class="token">env</span> и журнала контейнера на экране нет.</li>
+          <li>Пустой <span class="token">digest</span> — пустая ячейка. «Удалить» у образа сразу шлёт <span class="token">DELETE /api/admin/images/{id}</span>.</li>
+          <li><span class="token">image_in_use</span> показывает «Образ используется приложением», строка остаётся.</li>
+        </ul>
+      </article>
+
+      <article data-screen="audit" hidden>
+        <h2>Журнал</h2>
+        <ul>
+          <li>Запрос <span class="token">GET /api/admin/audit?limit=50&amp;offset=</span>. Параметра <span class="token">action</span> нет, фильтра на экране нет.</li>
+          <li>Строки идут как в <span class="token">items</span>. Время показывается как в ответе.</li>
+          <li><span class="token">actor_username</span> и <span class="token">object_id</span> со значением <span class="token">null</span> оставляют ячейку пустой.</li>
+          <li>Подробности — <span class="token">JSON.stringify</span> после удаления ключей <span class="token">password</span>. Маски на месте значения нет.</li>
+          <li>«Дальше» видна, когда в ответе ровно 50 строк. «Назад» видна при <span class="token">offset &gt; 0</span>. Шаг — 50.</li>
+          <li>Поля пароля на экране нет.</li>
+        </ul>
+      </article>
+    </aside>
+  </div>
+
+  <template id="cabinet-shell">
+    <div class="shell">
+      <nav class="shell-nav" aria-label="Кабинет">
+        <a href="#apps">Приложения</a>
+        <a href="#images">Образы</a>
+        <a class="only-admin when" href="#admin-apps">Админка</a>
+      </nav>
+      <p class="who">
+        <span class="field">display_name</span>
+        <span class="who-name">Иван Петров</span>
+        <span class="field">username</span>
+        <span class="who-login">ivan</span>
+      </p>
+      <a class="btn" href="#login">Выйти</a>
+    </div>
+    <div class="quota">
+      <ul>
+        <li><span class="field">used.apps / limits.max_apps</span>Приложения: занято 1, предел 5</li>
+        <li><span class="field">used.running_apps / limits.max_running_apps</span>Запущенные: занято 0, предел 3</li>
+        <li><span class="field">used.cpu_millicores / limits.cpu_millicores_total</span>CPU, миллиядра: занято 0, предел 2000</li>
+        <li><span class="field">used.memory_bytes / limits.memory_bytes_total</span>Память, байт: занято 0, предел 2147483648</li>
+        <li><span class="field">used.disk_bytes / limits.disk_bytes</span>Диск, байт: занято 100, предел 10737418240</li>
+        <li><span class="field">used.images / limits.max_images</span>Образы: занято 1, предел 10</li>
+        <li><span class="field">used.image_bytes / limits.max_image_bytes</span>Байты образов: занято 734003200, предел 2147483648</li>
+        <li><span class="field">limits.cpu_millicores_per_app</span>CPU на приложение: предел 1000</li>
+        <li><span class="field">limits.memory_bytes_per_app</span>Память на приложение: предел 1073741824</li>
+      </ul>
+    </div>
+  </template>
+
+  <template id="admin-nav-template">
+    <a href="#users">Пользователи</a>
+    <a href="#quotas">Квоты</a>
+    <a href="#admin-apps">Приложения</a>
+    <a href="#audit">Журнал</a>
+  </template>
+
+  <script>
+    const fields = [
+      ["max_apps", "Приложений"],
+      ["max_running_apps", "Запущенных"],
+      ["cpu_millicores_per_app", "CPU на приложение, миллиядра"],
+      ["memory_bytes_per_app", "Память на приложение, байт"],
+      ["cpu_millicores_total", "CPU суммарно, миллиядра"],
+      ["memory_bytes_total", "Память суммарно, байт"],
+      ["disk_bytes", "Диск, байт"],
+      ["max_images", "Образов"],
+      ["max_image_bytes", "Размер образа, байт"]
+    ];
+
+    const defaultNumbers = ["5", "3", "1000", "1073741824", "2000", "2147483648", "10737418240", "10", "2147483648"];
+    const teamNumbers = ["8", "4", "2000", "2147483648", "4000", "4294967296", "21474836480", "20", "4294967296"];
+
+    function fieldCaption(name) {
+      const span = document.createElement("span");
+      span.className = "field";
+      span.textContent = name;
+      return span;
+    }
+
+    function mountShells() {
+      const shell = document.getElementById("cabinet-shell");
+      document.querySelectorAll("[data-mount-shell]").forEach((host) => {
+        host.append(shell.content.cloneNode(true));
+        const here = "#" + host.dataset.here;
+        host.querySelectorAll("a[href]").forEach((link) => {
+          if (link.getAttribute("href") === here) link.setAttribute("aria-current", "page");
+        });
+      });
+    }
+
+    function mountAdminNav() {
+      const nav = document.getElementById("admin-nav-template");
+      document.querySelectorAll("nav.admin-nav").forEach((host) => {
+        host.append(nav.content.cloneNode(true));
+        const here = host.dataset.here;
+        const href = here === "admin-apps" ? "#admin-apps" : "#" + here;
+        host.querySelectorAll("a").forEach((link) => {
+          if (link.getAttribute("href") === href) link.setAttribute("aria-current", "page");
+        });
+      });
+    }
+
+    function buildProfileForm() {
+      const form = document.getElementById("profile-form");
+      const name = document.createElement("label");
+      name.append("Имя", fieldCaption("name"));
+      const nameInput = document.createElement("input");
+      nameInput.value = "team";
+      name.append(nameInput);
+      form.append(name);
+      fields.forEach(([key, label], index) => {
+        const wrap = document.createElement("label");
+        wrap.append(label, fieldCaption(key));
+        const input = document.createElement("input");
+        input.inputMode = "numeric";
+        input.value = defaultNumbers[index];
+        wrap.append(input);
+        form.append(wrap);
+      });
+      const submit = document.createElement("button");
+      submit.type = "button";
+      submit.textContent = "Создать";
+      form.append(submit);
+    }
+
+    function numberInput(value) {
+      const input = document.createElement("input");
+      input.inputMode = "numeric";
+      input.value = value;
+      return input;
+    }
+
+    function buildProfileTable() {
+      const table = document.getElementById("profile-table");
+      const head = document.createElement("thead");
+      const row = document.createElement("tr");
+      ["Имя", "По умолчанию"].forEach((title) => {
+        const cell = document.createElement("th");
+        cell.textContent = title;
+        row.append(cell);
+      });
+      fields.forEach(([key, label]) => {
+        const cell = document.createElement("th");
+        cell.append(label, fieldCaption(key));
+        row.append(cell);
+      });
+      const actions = document.createElement("th");
+      row.append(actions);
+      head.append(row);
+      const body = document.createElement("tbody");
+      body.append(profileRow("default", true, defaultNumbers));
+      body.append(profileRow("team", false, teamNumbers));
+      table.append(head, body);
+    }
+
+    function profileRow(name, isDefault, numbers) {
+      const row = document.createElement("tr");
+      const nameCell = document.createElement("td");
+      nameCell.textContent = name;
+      const flag = document.createElement("td");
+      flag.textContent = isDefault ? "да" : "нет";
+      row.append(nameCell, flag);
+      numbers.forEach((value) => {
+        const cell = document.createElement("td");
+        cell.append(numberInput(value));
+        row.append(cell);
+      });
+      const actions = document.createElement("td");
+      const save = document.createElement("button");
+      save.type = "button";
+      save.textContent = "Сохранить";
+      actions.append(save);
+      if (!isDefault) {
+        const make = document.createElement("button");
+        make.type = "button";
+        make.textContent = "Сделать профилем по умолчанию";
+        actions.append(document.createTextNode(" "), make);
+      }
+      row.append(actions);
+      return row;
+    }
+
+    function buildUsers() {
+      const table = document.getElementById("users-table");
+      const head = document.createElement("tr");
+      ["Имя", "Отображаемое имя", "Роли на момент последнего входа", "Профиль"].forEach((title) => {
+        const cell = document.createElement("th");
+        cell.textContent = title;
+        head.append(cell);
+      });
+      fields.forEach(([key, label]) => {
+        const cell = document.createElement("th");
+        cell.append(label, fieldCaption(key));
+        head.append(cell);
+      });
+      const disk = document.createElement("th");
+      disk.append("Занятый диск", fieldCaption("disk_bytes_used"));
+      head.append(disk);
+      const headWrap = document.createElement("thead");
+      headWrap.append(head);
+      const body = document.createElement("tbody");
+      body.append(userRow("ivan", "Иван", "пользователь, администратор", "1", "100 байт", "#user"));
+      body.append(userRow("maria", "Мария", "пользователь", null, "0 байт", "#user"));
+      body.append(userRow("ops", "Служба", "администратор", null, "0 байт", "#user"));
+      table.append(headWrap, body);
+    }
+
+    function userRow(username, displayName, roles, maxApps, disk, href) {
+      const row = document.createElement("tr");
+      const name = document.createElement("td");
+      const link = document.createElement("a");
+      link.href = href;
+      link.textContent = username;
+      name.append(link);
+      const shown = document.createElement("td");
+      shown.textContent = displayName;
+      const role = document.createElement("td");
+      role.textContent = roles;
+      const profile = document.createElement("td");
+      profile.textContent = "default";
+      row.append(name, shown, role, profile);
+      fields.forEach(([key]) => {
+        const cell = document.createElement("td");
+        cell.textContent = key === "max_apps" && maxApps ? maxApps : "из профиля";
+        row.append(cell);
+      });
+      const used = document.createElement("td");
+      used.textContent = disk;
+      row.append(used);
+      return row;
+    }
+
+    function buildOverrides() {
+      const host = document.getElementById("override-fields");
+      fields.forEach(([key, label]) => {
+        const wrap = document.createElement("label");
+        wrap.append(label, fieldCaption("overrides." + key));
+        const input = numberInput(key === "max_apps" ? "1" : "");
+        if (key === "disk_bytes") input.id = "ov-disk";
+        wrap.append(input);
+        host.append(wrap);
+      });
+    }
+
+    function applyPick(group, value) {
+      document.querySelectorAll("[data-group='" + group + "']").forEach((node) => {
+        node.hidden = node.dataset.state !== value;
+      });
+      document.querySelectorAll(".switch[data-for='" + group + "'] [data-pick]").forEach((button) => {
+        button.setAttribute("aria-pressed", button.dataset.pick === value ? "true" : "false");
+      });
+      if (group === "app-state") {
+        const map = {
+          idle: ["stopped", "pending", ""],
+          started: ["running", "pending", ""],
+          running: ["running", "running", "listening on 0.0.0.0:8080\n"]
+        };
+        const next = map[value];
+        document.getElementById("desired").textContent = next[0];
+        document.getElementById("runtime").textContent = next[1];
+        document.getElementById("logs").textContent = next[2];
+      }
+      if (group === "user-mode") {
+        document.getElementById("user-form").hidden = value === "error";
+        document.getElementById("user-error").hidden = value !== "error";
+        document.getElementById("shrink-msg").hidden = value !== "shrink";
+        document.getElementById("ov-disk").value = value === "shrink" ? "50" : "";
+      }
+      if (group === "audit-page") {
+        const next = value === "next";
+        document.getElementById("audit-back").hidden = !next;
+        document.getElementById("audit-forward").hidden = next;
+        document.getElementById("audit-meta").textContent = next
+          ? "Следующая страница: offset 50, в ответе 10 строк. «Дальше» скрыта."
+          : "Первая страница: offset 0, в ответе 50 строк. На листе три строки образца.";
+      }
+    }
+
+    function show(id) {
+      const known = document.querySelector("main [data-screen='" + id + "']");
+      const current = known ? id : "map";
+      document.querySelectorAll("[data-screen]").forEach((node) => {
+        node.hidden = node.dataset.screen !== current;
+      });
+      document.querySelectorAll(".index a").forEach((link) => {
+        const on = link.getAttribute("href") === "#" + current;
+        if (on) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+      });
+      const heading = document.querySelector("main [data-screen='" + current + "'] h1, main [data-screen='" + current + "'] .route");
+      if (heading) {
+        if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+        heading.focus({ preventScroll: true });
+      }
+    }
+
+    mountShells();
+    mountAdminNav();
+    buildProfileForm();
+    buildProfileTable();
+    buildUsers();
+    buildOverrides();
+
+    document.getElementById("session-admin").addEventListener("change", (event) => {
+      document.body.classList.toggle("is-admin", event.target.checked);
+    });
+
+    document.body.addEventListener("click", (event) => {
+      const external = event.target.closest("a[href^='http']");
+      if (external) event.preventDefault();
+      const pick = event.target.closest("[data-pick]");
+      if (!pick) return;
+      const group = pick.dataset.pickGroup || (pick.closest(".switch") && pick.closest(".switch").dataset.for);
+      if (group) applyPick(group, pick.dataset.pick);
+    });
+
+    document.querySelectorAll("form").forEach((form) => {
+      form.addEventListener("submit", (event) => event.preventDefault());
+    });
+
+    window.addEventListener("hashchange", () => show(location.hash.slice(1)));
+    if (!location.hash) history.replaceState(null, "", "#map");
+    show(location.hash.slice(1));
+  </script>
+</body>
+</html>

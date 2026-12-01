@@ -24,6 +24,7 @@ from app.auth.service import (
 from app.auth.service import me as current_account
 from app.auth.sessions import resolve
 from app.db import bound_session, open_session
+from app.images.usage import image_usage
 from app.quotas.service import quota_view
 
 router = APIRouter()
@@ -91,6 +92,7 @@ def get_me(request: Request) -> JSONResponse:
     quota = _assigned_quota(session_id)
     if quota is not None:
         payload["quota"] = quota
+    _apply_image_usage(session_id, payload)
     return JSONResponse(status_code=200, content=payload)
 
 
@@ -122,6 +124,24 @@ def _assigned_quota(session_id: UUID) -> dict[str, object] | None:
         if user is None or user.quota_profile_id is None:
             return None
         return quota_view(user)
+
+
+def _apply_image_usage(session_id: UUID, payload: dict[str, object]) -> None:
+    """Подставить ``images`` и ``image_bytes`` владельца сессии. Остальное не трогает."""
+
+    quota = payload.get("quota")
+    if not isinstance(quota, dict):
+        return
+    used = quota.get("used")
+    if not isinstance(used, dict):
+        return
+    with bound_session():
+        row = resolve(session_id)
+        if row is None:
+            return
+        images, image_bytes = image_usage(row.user_id)
+    used["images"] = images
+    used["image_bytes"] = image_bytes
 
 
 async def _read_body(request: Request) -> _Body:
