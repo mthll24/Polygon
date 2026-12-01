@@ -6,10 +6,13 @@ from dataclasses import dataclass
 from typing import NoReturn
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
 
 from app import audit
 from app.auth import break_glass, directory, volumes
+from app.auth.provision import assign_on_login
+from app.quotas.models import QuotaProfile
 from app.auth.directory import (
     AmbiguousDirectory,
     DirectoryUnavailable,
@@ -22,7 +25,7 @@ from app.auth.sessions import issue as issue_session
 from app.auth.throttle import is_throttled
 from app.auth.users import upsert_ad_user, upsert_break_glass_user
 from app.config import load_settings
-from app.db import bound_session
+from app.db import bound_session, current_session
 
 BAD_PASSWORD = "Неверное имя или пароль."
 SESSION_MESSAGE = "Требуется сессия."
@@ -197,15 +200,45 @@ def _identify(db: OrmSession, username: str, password: str) -> _Identity:
 
 
 def _store(identity: _Identity) -> User:
+    db = current_session()
+    ready = _quota_tables_ready(db)
+    created = _is_new_user(db, identity)
     if identity.ad_object_guid is None:
-        return upsert_break_glass_user(identity.username)
-    return upsert_ad_user(
-        ad_object_guid=identity.ad_object_guid,
-        username=identity.username,
-        display_name=identity.display_name,
-        is_user=identity.is_user,
-        is_admin=identity.is_admin,
-    )
+        user = upsert_break_glass_user(identity.username)
+    else:
+        user = upsert_ad_user(
+            ad_object_guid=identity.ad_object_guid,
+            username=identity.username,
+            display_name=identity.display_name,
+            is_user=identity.is_user,
+            is_admin=identity.is_admin,
+        )
+    if created and ready:
+        assign_on_login(db, user)
+    return user
+
+
+def _is_new_user(db: OrmSession, identity: _Identity) -> bool:
+    if identity.ad_object_guid is None:
+        existing = db.scalar(select(User.id).where(User.ad_object_guid.is_(None)))
+    else:
+        existing = db.scalar(select(User.id).where(User.ad_object_guid == identity.ad_object_guid))
+    return existing is None
+
+
+def _quota_tables_ready(db: OrmSession) -> bool:
+    """Профиль назначается, только когда строка по умолчанию уже есть.
+
+    Проверка идёт в savepoint до вставки пользователя: отсутствующая таблица
+    в тестах этапа 2 не должна откатывать эту вставку.
+    """
+
+    try:
+        with db.begin_nested():
+            found = db.scalar(select(QuotaProfile.id).where(QuotaProfile.is_default.is_(True)))
+    except Exception:
+        return False
+    return found is not None
 
 
 def _reject(

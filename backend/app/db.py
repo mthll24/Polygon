@@ -82,3 +82,14 @@ def bound_session() -> Iterator[Session]:
     finally:
         _current.reset(token)
         db.close()
+
+
+@contextmanager
+def use_session(db: Session) -> Iterator[Session]:
+    """Сделать уже открытую сессию текущей, не открывая вторую."""
+
+    token: Token[Session | None] = _current.set(db)
+    try:
+        yield db
+    finally:
+        _current.reset(token)

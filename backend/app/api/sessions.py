@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, Response
 from app import audit
 from app.auth.cookies import COOKIE_NAME, clear_session, set_session
 from app.auth.csrf import HEADER_MESSAGE, HeaderRejected, error_body, require_platform_header
+from app.auth.models import User
 from app.auth.service import (
     BAD_PASSWORD,
     SESSION_MESSAGE,
@@ -21,7 +22,9 @@ from app.auth.service import (
     logout,
 )
 from app.auth.service import me as current_account
-from app.db import open_session
+from app.auth.sessions import resolve
+from app.db import bound_session, open_session
+from app.quotas.service import quota_view
 
 router = APIRouter()
 
@@ -85,7 +88,40 @@ def get_me(request: Request) -> JSONResponse:
         payload = current_account(session_id)
     except SessionRequired:
         return JSONResponse(status_code=401, content=error_body("unauthenticated", SESSION_MESSAGE))
+    quota = _assigned_quota(session_id)
+    if quota is not None:
+        payload["quota"] = quota
     return JSONResponse(status_code=200, content=payload)
+
+
+@router.put("/api/me")
+def put_me(request: Request) -> JSONResponse:
+    """Смены пределов нет: аутентифицированный запрос получает ``404``."""
+
+    session_id = _session_id(request)
+    if session_id is None:
+        return JSONResponse(status_code=401, content=error_body("unauthenticated", SESSION_MESSAGE))
+    try:
+        current_account(session_id)
+    except SessionRequired:
+        return JSONResponse(status_code=401, content=error_body("unauthenticated", SESSION_MESSAGE))
+    return JSONResponse(
+        status_code=404,
+        content={"error": {"code": "not_found", "message": "Не найдено", "details": {}}},
+    )
+
+
+def _assigned_quota(session_id: UUID) -> dict[str, object] | None:
+    """Реальные пределы, если профиль уже назначен. Иначе остаётся заглушка этапа 2."""
+
+    with bound_session() as db:
+        row = resolve(session_id)
+        if row is None:
+            return None
+        user = db.get(User, row.user_id)
+        if user is None or user.quota_profile_id is None:
+            return None
+        return quota_view(user)
 
 
 async def _read_body(request: Request) -> _Body:

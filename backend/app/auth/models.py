@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Text, Uuid
+from sqlalchemy import DateTime, FetchedValue, ForeignKey, Index, Integer, Text, Uuid
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -27,6 +27,13 @@ class User(Base):
     volume_path: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_login_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    quota_profile_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    xfs_project_id: Mapped[int | None] = mapped_column(
+        Integer,
+        FetchedValue(),
+        nullable=True,
+        unique=True,
+    )
 
 
 class Session(Base):
