@@ -1,0 +1,159 @@
+"""Маршруты владельца и остановка с удалением для администратора."""
+
+from __future__ import annotations
+
+import json
+from uuid import UUID
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response
+
+from app.auth.cookies import COOKIE_NAME
+from app.runtime.logs import LogsUnavailable
+from app.runtime.service import (
+    AppFailed,
+    admin_delete_app,
+    admin_stop_app,
+    create_app,
+    delete_app,
+    get_app,
+    list_admin_apps,
+    list_apps,
+    read_app_logs,
+    replace_app_image,
+    restart_app,
+    start_app,
+    stop_app,
+)
+
+router = APIRouter()
+
+
+@router.post("/api/apps")
+async def post_app(request: Request) -> JSONResponse:
+    body = await _json(request)
+    try:
+        payload = create_app(_session_id(request), body)
+    except AppFailed as exc:
+        return _error(exc)
+    return JSONResponse(status_code=201, content=payload)
+
+
+@router.get("/api/apps")
+def get_apps(request: Request) -> JSONResponse:
+    try:
+        payload = list_apps(_session_id(request))
+    except AppFailed as exc:
+        return _error(exc)
+    return JSONResponse(status_code=200, content=payload)
+
+
+@router.get("/api/apps/{app_id}/logs")
+def get_app_logs(app_id: str, request: Request, tail: str | None = None) -> Response:
+    try:
+        text = read_app_logs(_session_id(request), app_id, tail)
+    except AppFailed as exc:
+        return _error(exc)
+    except LogsUnavailable:
+        return JSONResponse(status_code=503, content={"status": "unavailable"})
+    return Response(
+        content=text.encode("utf-8"),
+        status_code=200,
+        media_type="text/plain",
+        headers={"content-type": "text/plain; charset=utf-8"},
+    )
+
+
+@router.post("/api/apps/{app_id}/start")
+def post_start(app_id: str, request: Request) -> JSONResponse:
+    return _call(lambda: start_app(_session_id(request), app_id))
+
+
+@router.post("/api/apps/{app_id}/stop")
+def post_stop(app_id: str, request: Request) -> JSONResponse:
+    return _call(lambda: stop_app(_session_id(request), app_id))
+
+
+@router.post("/api/apps/{app_id}/restart")
+def post_restart(app_id: str, request: Request) -> JSONResponse:
+    return _call(lambda: restart_app(_session_id(request), app_id))
+
+
+@router.put("/api/apps/{app_id}/image")
+async def put_image(app_id: str, request: Request) -> JSONResponse:
+    body = await _json(request)
+    return _call(lambda: replace_app_image(_session_id(request), app_id, body))
+
+
+@router.delete("/api/apps/{app_id}")
+def delete_owner_app(app_id: str, request: Request) -> Response:
+    try:
+        delete_app(_session_id(request), app_id)
+    except AppFailed as exc:
+        return _error(exc)
+    return Response(status_code=204)
+
+
+@router.get("/api/apps/{app_id}")
+def get_one_app(app_id: str, request: Request) -> JSONResponse:
+    return _call(lambda: get_app(_session_id(request), app_id))
+
+
+@router.get("/api/admin/apps")
+def get_admin_apps(request: Request) -> JSONResponse:
+    return _call(lambda: list_admin_apps(_session_id(request)))
+
+
+@router.post("/api/admin/apps/{app_id}/stop")
+def post_admin_stop(app_id: str, request: Request) -> JSONResponse:
+    return _call(lambda: admin_stop_app(_session_id(request), app_id))
+
+
+@router.delete("/api/admin/apps/{app_id}")
+def delete_admin_app(app_id: str, request: Request) -> Response:
+    try:
+        admin_delete_app(_session_id(request), app_id)
+    except AppFailed as exc:
+        return _error(exc)
+    return Response(status_code=204)
+
+
+def _call(action):
+    try:
+        payload = action()
+    except AppFailed as exc:
+        return _error(exc)
+    return JSONResponse(status_code=200, content=payload)
+
+
+def _error(exc: AppFailed) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": {
+                "code": exc.code,
+                "message": exc.message,
+                "details": exc.details,
+            }
+        },
+    )
+
+
+async def _json(request: Request) -> object:
+    raw = await request.body()
+    if raw == b"":
+        return None
+    try:
+        return json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
+
+
+def _session_id(request: Request) -> UUID | None:
+    raw = request.cookies.get(COOKIE_NAME)
+    if not isinstance(raw, str) or raw == "":
+        return None
+    try:
+        return UUID(raw)
+    except ValueError:
+        return None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -19,11 +20,17 @@ ACTIVE_STATUSES = ("pending", "running")
 MAX_ATTEMPTS = 3
 
 
-def enqueue_once(kind: str, object_id: UUID, payload: dict[str, Any]) -> Job:
+def enqueue_once(
+    kind: str,
+    object_id: UUID,
+    payload: dict[str, Any],
+    *,
+    run_after: datetime | None = None,
+) -> Job:
     """Активная задача того же вида и объекта, либо новая ``pending``.
 
     Транзакцию не фиксирует. При гонке уникального индекса возвращает уже
-    активную строку и не меняет её ``payload``.
+    активную строку и не меняет её ``payload`` и ``run_after``.
     """
 
     db = current_session()
@@ -39,7 +46,7 @@ def enqueue_once(kind: str, object_id: UUID, payload: dict[str, Any]) -> Job:
         last_error=None,
         object_id=object_id,
         payload=dict(payload),
-        run_after=None,
+        run_after=run_after,
         created_at=now,
         updated_at=now,
         started_at=None,
@@ -92,7 +99,10 @@ def claim_next_job(kinds: Sequence[str]) -> Job | None:
 
 
 def release_stuck_jobs(kinds: Sequence[str]) -> int:
-    """Вернуть ``running`` указанных видов в ``pending``. Счётчик попыток не растёт."""
+    """Осиротевшие ``running``: ``attempts < 3`` снова ``pending``, иначе ``failed``.
+
+    Счётчик попыток не растёт.
+    """
 
     if not kinds:
         return 0
@@ -104,7 +114,11 @@ def release_stuck_jobs(kinds: Sequence[str]) -> int:
         )
         now = db_now(db)
         for row in rows:
-            row.status = "pending"
+            if int(row.attempts) < MAX_ATTEMPTS:
+                row.status = "pending"
+            else:
+                row.status = "failed"
+                row.finished_at = now
             row.updated_at = now
         db.commit()
         return len(rows)

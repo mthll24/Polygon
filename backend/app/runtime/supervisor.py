@@ -1,0 +1,171 @@
+"""Падения контейнера и отложенный автоперезапуск."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app import audit
+from app.config import load_settings
+from app.db import db_now
+from app.jobs import ACTIVE_STATUSES, enqueue_once
+from app.quotas.models import Job
+from app.runtime.containers import container_name
+from app.runtime.docker_api import get_docker_client, is_missing
+from app.runtime.models import App
+from app.runtime.restart import delay_seconds, should_fail
+from app.runtime.routing import RoutingPort
+
+_BLOCKING = ("app.start", "app.restart", "app.replace_image")
+
+
+def restart_max_failures() -> int:
+    """``RESTART_MAX_FAILURES`` из конфигурации. Пустое значение — начальные 5."""
+
+    return _configured_int(load_settings().restart_max_failures, 5)
+
+
+def restart_window_seconds() -> int:
+    """``RESTART_WINDOW_SECONDS`` из конфигурации. Пустое значение — начальные 300."""
+
+    return _configured_int(load_settings().restart_window_seconds, 300)
+
+
+def record_crash(
+    db: Session,
+    app: App,
+    routing: RoutingPort,
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Увеличить счётчик, пока намерение — запуск. Транзакцию не фиксирует.
+
+    Вызывающий держит текущую сессию: постановка ``app.start`` идёт через неё.
+    """
+
+    if app.desired_state != "running":
+        return
+    moment = _aware(now) if now is not None else db_now(db)
+    window = restart_window_seconds()
+    if app.running_since is not None and _elapsed(app.running_since, moment) >= window:
+        app.restart_failures = 0
+        app.restart_window_started_at = None
+    app.restart_failures = int(app.restart_failures) + 1
+    if app.restart_window_started_at is None:
+        app.restart_window_started_at = moment
+    app.running_since = None
+    app.updated_at = moment
+    count = int(app.restart_failures)
+    if should_fail(count, restart_max_failures()):
+        app.runtime_status = "failed"
+        db.flush()
+        audit.record(
+            db,
+            actor_id=app.user_id,
+            action="app.failed",
+            object_type="app",
+            object_id=app.id,
+            details={"restart_failures": count},
+        )
+        routing.apply(app.id, app.slug, int(app.container_port), False)
+        return
+    app.runtime_status = "exited"
+    enqueue_once(
+        "app.start",
+        app.id,
+        {"actor_id": str(app.user_id), "via": "supervisor"},
+        run_after=moment + timedelta(seconds=delay_seconds(count)),
+    )
+    db.flush()
+    routing.apply(app.id, app.slug, int(app.container_port), False)
+
+
+def supervise(
+    db: Session,
+    routing: RoutingPort,
+    inspector: object,
+    now: datetime | None = None,
+) -> None:
+    """Один тик: сбросить давний счётчик или один раз записать падение."""
+
+    moment = _aware(now) if now is not None else db_now(db)
+    window = restart_window_seconds()
+    rows = list(
+        db.scalars(
+            select(App).where(
+                App.desired_state == "running",
+                App.runtime_status == "running",
+            )
+        ).all()
+    )
+    for app in rows:
+        if app.running_since is not None and _elapsed(app.running_since, moment) >= window:
+            if int(app.restart_failures) != 0 or app.restart_window_started_at is not None:
+                app.restart_failures = 0
+                app.restart_window_started_at = None
+                app.updated_at = moment
+        if _blocking_job(db, app.id):
+            continue
+        try:
+            alive = bool(inspector.is_running(container_name(app.id)))  # type: ignore[attr-defined]
+        except Exception:
+            continue
+        if alive:
+            continue
+        record_crash(db, app, routing, now=moment)
+
+
+class DockerInspector:
+    """Жив ли контейнер. Обрыв демона не считается падением."""
+
+    def is_running(self, name: str) -> bool:
+        client = get_docker_client()
+        if client is None:
+            return True
+        containers = getattr(client, "containers", None)
+        getter = getattr(containers, "get", None)
+        if not callable(getter):
+            return True
+        try:
+            container = getter(name)
+        except Exception as exc:
+            if is_missing(exc):
+                return False
+            return True
+        reload = getattr(container, "reload", None)
+        if callable(reload):
+            try:
+                reload()
+            except Exception:
+                return True
+        return getattr(container, "status", "") == "running"
+
+
+def _blocking_job(db: Session, app_id: object) -> bool:
+    row = db.scalar(
+        select(Job.id).where(
+            Job.object_id == app_id,
+            Job.kind.in_(_BLOCKING),
+            Job.status.in_(ACTIVE_STATUSES),
+        )
+    )
+    return row is not None
+
+
+def _elapsed(started: datetime, moment: datetime) -> float:
+    return (_aware(moment) - _aware(started)).total_seconds()
+
+
+def _aware(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _configured_int(raw: str, fallback: int) -> int:
+    text = raw.strip()
+    if text == "":
+        return fallback
+    return int(text)

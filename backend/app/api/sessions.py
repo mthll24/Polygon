@@ -26,6 +26,7 @@ from app.auth.sessions import resolve
 from app.db import bound_session, open_session
 from app.images.usage import image_usage
 from app.quotas.service import quota_view
+from app.runtime.usage import app_usage
 
 router = APIRouter()
 
@@ -93,6 +94,7 @@ def get_me(request: Request) -> JSONResponse:
     if quota is not None:
         payload["quota"] = quota
     _apply_image_usage(session_id, payload)
+    _apply_app_usage(session_id, payload)
     return JSONResponse(status_code=200, content=payload)
 
 
@@ -142,6 +144,27 @@ def _apply_image_usage(session_id: UUID, payload: dict[str, object]) -> None:
         images, image_bytes = image_usage(row.user_id)
     used["images"] = images
     used["image_bytes"] = image_bytes
+
+
+def _apply_app_usage(session_id: UUID, payload: dict[str, object]) -> None:
+    """Подставить четыре числа приложений. Образы и диск не обнуляет."""
+
+    quota = payload.get("quota")
+    if not isinstance(quota, dict):
+        return
+    used = quota.get("used")
+    if not isinstance(used, dict):
+        return
+    with bound_session() as db:
+        row = resolve(session_id)
+        if row is None:
+            return
+        user = db.get(User, row.user_id)
+        if user is None or user.quota_profile_id is None:
+            return
+        usage = app_usage(user)
+    for key in ("apps", "running_apps", "cpu_millicores", "memory_bytes"):
+        used[key] = usage[key]
 
 
 async def _read_body(request: Request) -> _Body:

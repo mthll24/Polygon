@@ -12,6 +12,7 @@ dependencies = [
     "psycopg[binary]",
     "ldap3",
     "argon2-cffi",
+    "docker",
 ]
 
 [project.optional-dependencies]

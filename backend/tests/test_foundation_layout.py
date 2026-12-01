@@ -322,17 +322,29 @@ def test_e1_07() -> None:
     assert "npm ci && npm run build" in dockerfile
 
 
+def _location_block(conf: str, header: str) -> str:
+    start = conf.index(header)
+    brace = conf.index("{", start)
+    depth = 0
+    for index, char in enumerate(conf[brace:], start=brace):
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return conf[start : index + 1]
+    raise AssertionError(header)
+
+
 def test_e1_08() -> None:
     conf = NGINX_CONF.read_text(encoding="utf-8")
     assert "registry" not in conf.lower()
     assert "docker.sock" not in conf
     assert "root /usr/share/nginx/html;" in conf
-    api_block, _, root_block = conf.partition("location /api/")
-    assert api_block
-    location_body, _, _rest = root_block.partition("location /")
-    assert "client_max_body_size 1m;" in location_body
-    assert "proxy_pass http://api:8000;" in location_body
-    assert "proxy_pass" not in api_block
+    assert conf.index("location /api/tus/") < conf.index("location /api/ {")
+    api = _location_block(conf, "location /api/ {")
+    assert "client_max_body_size 1m;" in api
+    assert "proxy_pass http://api:8000;" in api
     assert "try_files $uri $uri/ /index.html;" in conf
     for line in conf.splitlines():
         if "proxy_pass" in line:

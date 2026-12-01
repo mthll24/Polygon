@@ -20,6 +20,7 @@ from app.images.skopeo import copy_archive, delete_tag, read_digest
 from app.jobs import MAX_ATTEMPTS
 from app.quotas.effective import effective_limits
 from app.quotas.models import Job
+from app.runtime.docker_api import LocalImageError, forget_local_image
 
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 _MISSING_TAG = ("manifest unknown", "name unknown", "not found")
@@ -136,6 +137,12 @@ def _delete(db: Session, job: Job) -> None:
     if removed.returncode != 0 and not _tag_absent(removed.stdout, removed.stderr):
         _temporary_delete(db, job, removed.stderr or removed.stdout)
         return
+    if image.digest:
+        try:
+            forget_local_image(image.id, image.digest)
+        except LocalImageError as exc:
+            _temporary_delete(db, job, str(exc))
+            return
     path = upload_path(image.id)
     try:
         if path.exists():

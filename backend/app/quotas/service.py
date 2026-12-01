@@ -14,6 +14,8 @@ from app import audit
 from app.audit import AuditEvent
 from app.auth.models import User
 from app.db import db_now, is_postgresql, use_session
+from app.nginx.body_limit import cabinet_client_max_body_size
+from app.nginx.jobs import enqueue_nginx_reload
 from app.quotas.directory_size import directory_size
 from app.quotas.effective import effective_limits
 from app.quotas.jobs import enqueue_quota_apply
@@ -103,6 +105,7 @@ def create_profile(
     """Новый профиль с ``is_default=false``. Повтор имени — ``409``."""
 
     with use_session(db):
+        previous_body = _image_body_limit(db)
         if _name_taken(db, name, None):
             raise QuotaFailed(409, "conflict", CONFLICT_MESSAGE)
         now = db_now(db)
@@ -136,6 +139,7 @@ def create_profile(
             object_id=profile.id,
             details=profile_details(profile),
         )
+        _enqueue_body_limit(db, previous_body)
         return profile_payload(profile)
 
 
@@ -148,6 +152,7 @@ def update_profile(
     """Изменить имя и числа. Сжатие диска наследников откатывает весь запрос."""
 
     with use_session(db):
+        previous_body = _image_body_limit(db)
         profile = db.scalar(_lock(select(QuotaProfile).where(QuotaProfile.id == profile_id), db))
         if profile is None:
             raise QuotaFailed(404, "not_found", NOT_FOUND_MESSAGE)
@@ -181,6 +186,7 @@ def update_profile(
             applied = int(profile.disk_bytes)
             for user in inheritors:
                 enqueue_quota_apply(user.id, applied)
+        _enqueue_body_limit(db, previous_body)
         return profile_payload(profile)
 
 
@@ -236,6 +242,7 @@ def set_user_quota(
     """Записать профиль и все девять переопределений. Сжатие диска откатывает запрос."""
 
     with use_session(db):
+        previous_body = _image_body_limit(db)
         user = db.scalar(_lock(select(User).where(User.id == user_id), db))
         if user is None:
             raise QuotaFailed(404, "not_found", NOT_FOUND_MESSAGE)
@@ -278,6 +285,7 @@ def set_user_quota(
         )
         if limits["disk_bytes"] != old_disk:
             enqueue_quota_apply(user.id, limits["disk_bytes"])
+        _enqueue_body_limit(db, previous_body)
         return quota_put_payload(profile.id, override, limits)
 
 
@@ -438,3 +446,14 @@ def _lock(statement: Select[object], db: Session) -> Select[object]:
     if is_postgresql(db):
         return statement.with_for_update()
     return statement
+
+
+def _image_body_limit(db: Session) -> int:
+    profiles = [int(value) for value in db.scalars(select(QuotaProfile.max_image_bytes)).all()]
+    overrides = list(db.scalars(select(UserQuotaOverride.max_image_bytes)).all())
+    return cabinet_client_max_body_size(profiles, overrides)
+
+
+def _enqueue_body_limit(db: Session, previous: int) -> None:
+    if _image_body_limit(db) != previous:
+        enqueue_nginx_reload(db)

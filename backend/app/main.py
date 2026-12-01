@@ -12,6 +12,7 @@ from sqlalchemy.pool import NullPool
 
 from app.api.admin_gate import AdminGateMiddleware
 from app.api.admin_quotas import router as admin_router
+from app.api.apps import router as apps_router
 from app.api.sessions import router as sessions_router
 from app.auth.csrf import PlatformHeaderMiddleware
 from app.config import Settings, load_settings
@@ -41,6 +42,7 @@ app.add_middleware(PlatformHeaderMiddleware)
 app.add_middleware(AdminGateMiddleware)
 app.include_router(sessions_router)
 app.include_router(images_admin_router)
+app.include_router(apps_router)
 app.include_router(admin_router)
 app.include_router(images_router)
 app.include_router(tus_router)

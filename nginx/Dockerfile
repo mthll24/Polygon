@@ -9,4 +9,9 @@ RUN npm ci && npm run build
 FROM nginx:1.27
 
 COPY nginx/nginx.conf /etc/nginx/nginx.conf
+COPY nginx/stopped.html /usr/share/nginx/dump/stopped.html
+COPY nginx/apps/00-placeholder.conf /usr/share/dump/nginx-seed/00-placeholder.conf
+COPY nginx/apps/cabinet-body.directive /usr/share/dump/nginx-seed/cabinet-body.directive
+COPY nginx/40-dump-routes.sh /docker-entrypoint.d/40-dump-routes.sh
+RUN chmod 755 /docker-entrypoint.d/40-dump-routes.sh
 COPY --from=frontend /src/dist/ /usr/share/nginx/html/

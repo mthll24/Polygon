@@ -9,13 +9,23 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.db import current_session
 from app.images.models import Image
+from app.runtime.models import App
 
 
 def image_in_use(image_id: UUID) -> bool:
-    """До этапа 5 ссылок приложений нет."""
+    """Истина, если строка ``apps`` ссылается на образ."""
 
-    del image_id
-    return False
+    try:
+        db = current_session()
+    except RuntimeError:
+        return False
+    statement = select(App.id).where(App.image_id == image_id).limit(1)
+    try:
+        with db.begin_nested():
+            found = db.scalar(statement)
+    except SQLAlchemyError:
+        return False
+    return found is not None
 
 
 def image_usage(owner_id: UUID) -> tuple[int, int]:
