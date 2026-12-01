@@ -1,0 +1,12 @@
+.git
+.agents
+.cursor
+docs
+prototypes
+backend
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/.venv
+frontend/dist

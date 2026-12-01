@@ -1,0 +1,160 @@
+name: dump
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-platform-env: &platform-env
+  DATABASE_URL: ${DATABASE_URL}
+  SESSION_SECRET: ${SESSION_SECRET}
+  SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS}
+  AD_URL: ${AD_URL}
+  AD_BASE_DN: ${AD_BASE_DN}
+  AD_BIND_DN: ${AD_BIND_DN}
+  AD_BIND_PASSWORD: ${AD_BIND_PASSWORD}
+  AD_USERS_GROUP: ${AD_USERS_GROUP}
+  AD_ADMINS_GROUP: ${AD_ADMINS_GROUP}
+  AD_USER_FILTER: ${AD_USER_FILTER}
+  BREAK_GLASS_ENABLED: ${BREAK_GLASS_ENABLED}
+  BREAK_GLASS_USERNAME: ${BREAK_GLASS_USERNAME}
+  BREAK_GLASS_PASSWORD_HASH: ${BREAK_GLASS_PASSWORD_HASH}
+  REGISTRY_URL: ${REGISTRY_URL}
+  REGISTRY_NAMESPACE: ${REGISTRY_NAMESPACE}
+  SKOPEO_BIN: ${SKOPEO_BIN}
+  DOCKER_HOST: ${DOCKER_HOST}
+  PLATFORM_NETWORK: ${PLATFORM_NETWORK}
+  VOLUMES_ROOT: ${VOLUMES_ROOT}
+  UPLOADS_ROOT: ${UPLOADS_ROOT}
+  NGINX_APPS_DIR: ${NGINX_APPS_DIR}
+  NGINX_CONTAINER_NAME: ${NGINX_CONTAINER_NAME}
+  APPS_DOMAIN: ${APPS_DOMAIN}
+  CABINET_DOMAIN: ${CABINET_DOMAIN}
+  TLS_CERT_PATH: ${TLS_CERT_PATH}
+  TLS_KEY_PATH: ${TLS_KEY_PATH}
+  TLS_MODE: ${TLS_MODE}
+  DEFAULT_DATA_PATH: ${DEFAULT_DATA_PATH}
+  TARGET_ARCH: ${TARGET_ARCH}
+  QUOTA_ENFORCEMENT: ${QUOTA_ENFORCEMENT}
+  WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS}
+  RESTART_MAX_FAILURES: ${RESTART_MAX_FAILURES}
+  RESTART_WINDOW_SECONDS: ${RESTART_WINDOW_SECONDS}
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: dump
+      POSTGRES_DB: dump
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - platform
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dump -d dump"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    logging: *logging
+
+  registry:
+    image: registry:2
+    environment:
+      - REGISTRY_STORAGE_DELETE_ENABLED=true
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - registry-data:/var/lib/registry
+    networks:
+      - platform
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5000/v2/"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    logging: *logging
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: dump-backend:local
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    environment: *platform-env
+    volumes:
+      - "${VOLUMES_ROOT}:${VOLUMES_ROOT}"
+      - "${UPLOADS_ROOT}:${UPLOADS_ROOT}"
+      - "${NGINX_APPS_DIR}:${NGINX_APPS_DIR}"
+    networks:
+      - platform
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    logging: *logging
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: dump-backend:local
+    command: python -m app.worker
+    environment: *platform-env
+    volumes:
+      - "${VOLUMES_ROOT}:${VOLUMES_ROOT}"
+      - "${UPLOADS_ROOT}:${UPLOADS_ROOT}"
+      - "${NGINX_APPS_DIR}:${NGINX_APPS_DIR}"
+      - "/var/run/docker.sock:/var/run/docker.sock"
+    networks:
+      - platform
+      - apps
+    depends_on:
+      postgres:
+        condition: service_healthy
+      registry:
+        condition: service_healthy
+    logging: *logging
+
+  nginx:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    image: dump-nginx:local
+    container_name: ${NGINX_CONTAINER_NAME}
+    ports:
+      - "8080:80"
+    networks:
+      - platform
+      - apps
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo >/dev/tcp/127.0.0.1/80'"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    logging: *logging
+
+networks:
+  platform:
+  apps:
+    name: ${PLATFORM_NETWORK}
+
+volumes:
+  postgres-data:
+  registry-data:

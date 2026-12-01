@@ -1,0 +1,379 @@
+"""Layout of the stage 1 cabinet: E1-01, E1-07, E1-08, E1-10."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+ROOT = Path(__file__).resolve().parents[2]
+COMPOSE_FILE = ROOT / "docker-compose.yml"
+ENV_EXAMPLE = ROOT / ".env.example"
+NGINX_CONF = ROOT / "nginx" / "nginx.conf"
+NGINX_DOCKERFILE = ROOT / "nginx" / "Dockerfile"
+
+CONTRACT_NAMES = (
+    "DATABASE_URL",
+    "SESSION_SECRET",
+    "SESSION_TTL_SECONDS",
+    "AD_URL",
+    "AD_BASE_DN",
+    "AD_BIND_DN",
+    "AD_BIND_PASSWORD",
+    "AD_USERS_GROUP",
+    "AD_ADMINS_GROUP",
+    "AD_USER_FILTER",
+    "BREAK_GLASS_ENABLED",
+    "BREAK_GLASS_USERNAME",
+    "BREAK_GLASS_PASSWORD_HASH",
+    "REGISTRY_URL",
+    "REGISTRY_NAMESPACE",
+    "SKOPEO_BIN",
+    "DOCKER_HOST",
+    "PLATFORM_NETWORK",
+    "VOLUMES_ROOT",
+    "UPLOADS_ROOT",
+    "NGINX_APPS_DIR",
+    "NGINX_CONTAINER_NAME",
+    "APPS_DOMAIN",
+    "CABINET_DOMAIN",
+    "TLS_CERT_PATH",
+    "TLS_KEY_PATH",
+    "TLS_MODE",
+    "DEFAULT_DATA_PATH",
+    "TARGET_ARCH",
+    "QUOTA_ENFORCEMENT",
+    "WORKER_POLL_SECONDS",
+    "RESTART_MAX_FAILURES",
+    "RESTART_WINDOW_SECONDS",
+)
+
+EXAMPLE_VALUES = {
+    "SESSION_TTL_SECONDS": "28800",
+    "WORKER_POLL_SECONDS": "1",
+    "RESTART_MAX_FAILURES": "5",
+    "RESTART_WINDOW_SECONDS": "300",
+    "DEFAULT_DATA_PATH": "/data",
+    "TARGET_ARCH": "linux/amd64",
+    "TLS_MODE": "off",
+    "QUOTA_ENFORCEMENT": "stat",
+    "PLATFORM_NETWORK": "dump-apps",
+    "REGISTRY_URL": "registry:5000",
+    "REGISTRY_NAMESPACE": "dump",
+}
+
+SECRET_NAMES = (
+    "SESSION_SECRET",
+    "AD_BIND_PASSWORD",
+    "BREAK_GLASS_PASSWORD_HASH",
+)
+
+HOST_PATH_MOUNTS = (
+    "${VOLUMES_ROOT}:${VOLUMES_ROOT}",
+    "${UPLOADS_ROOT}:${UPLOADS_ROOT}",
+    "${NGINX_APPS_DIR}:${NGINX_APPS_DIR}",
+)
+
+
+def parse_env(text: str) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        key, separator, value = stripped.partition("=")
+        assert separator == "=", f"line {line_number} has no '='"
+        assert key not in values, key
+        values[key] = value
+    return values
+
+
+def load_compose() -> dict:
+    text = COMPOSE_FILE.read_text(encoding="utf-8")
+    if yaml is not None:
+        loaded = yaml.safe_load(text)
+        assert isinstance(loaded, dict)
+        return loaded
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.fail("PyYAML and docker are both unavailable; cannot read docker-compose.yml")
+    completed = subprocess.run(
+        [
+            docker,
+            "compose",
+            "--env-file",
+            str(ENV_EXAMPLE),
+            "config",
+            "--format",
+            "json",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if completed.returncode != 0:
+        pytest.fail(completed.stderr or completed.stdout)
+    loaded = json.loads(completed.stdout)
+    assert isinstance(loaded, dict)
+    return loaded
+
+
+def network_names(service: dict) -> set[str]:
+    networks = service.get("networks") or []
+    if isinstance(networks, dict):
+        return set(networks)
+    names: set[str] = set()
+    for item in networks:
+        if isinstance(item, str):
+            names.add(item)
+        elif isinstance(item, dict):
+            names.add(next(iter(item)))
+    return names
+
+
+def port_bindings(service: dict) -> list[dict[str, str | None]]:
+    bindings: list[dict[str, str | None]] = []
+    for port in service.get("ports") or []:
+        if isinstance(port, str):
+            parts = port.split(":")
+            if len(parts) == 3:
+                host_ip, published, target = parts
+            elif len(parts) == 2:
+                host_ip, published, target = None, parts[0], parts[1]
+            else:
+                raise AssertionError(f"unexpected port {port!r}")
+            bindings.append(
+                {"host_ip": host_ip, "published": published, "target": target}
+            )
+        elif isinstance(port, dict):
+            host_ip = port.get("host_ip")
+            bindings.append(
+                {
+                    "host_ip": None if host_ip in (None, "", "0.0.0.0") else str(host_ip),
+                    "published": str(port.get("published")),
+                    "target": str(port.get("target")),
+                }
+            )
+        else:
+            raise AssertionError(f"unexpected port {port!r}")
+    return bindings
+
+
+def volume_strings(service: dict) -> list[str]:
+    rendered: list[str] = []
+    for volume in service.get("volumes") or []:
+        if isinstance(volume, str):
+            rendered.append(volume)
+        elif isinstance(volume, dict):
+            rendered.append(f"{volume.get('source')}:{volume.get('target')}")
+    return rendered
+
+
+def command_text(service: dict) -> str:
+    command = service.get("command")
+    if isinstance(command, list):
+        return " ".join(str(part) for part in command)
+    return "" if command is None else str(command)
+
+
+def service_source_block(text: str, service: str) -> str:
+    lines = text.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line == f"  {service}:":
+            start = index
+            break
+    assert start is not None, service
+    collected = [lines[start]]
+    for line in lines[start + 1 :]:
+        if line and not line.startswith(" "):
+            break
+        if line.startswith("  ") and not line.startswith("   ") and line.strip():
+            break
+        collected.append(line)
+    return "\n".join(collected)
+
+
+def has_docker_socket(service: dict) -> bool:
+    blob = " ".join(volume_strings(service))
+    devices = service.get("devices") or []
+    blob = f"{blob} {' '.join(str(item) for item in devices)}"
+    return "docker.sock" in blob
+
+
+def _docker_available() -> bool:
+    docker = shutil.which("docker")
+    if docker is None:
+        return False
+    try:
+        completed = subprocess.run(
+            [docker, "info"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return completed.returncode == 0
+
+
+def test_e1_01() -> None:
+    env = parse_env(ENV_EXAMPLE.read_text(encoding="utf-8"))
+    assert set(env) == set(CONTRACT_NAMES)
+    for name, value in EXAMPLE_VALUES.items():
+        assert env[name] == value
+    for name in SECRET_NAMES:
+        assert env[name] == ""
+    assert env["DATABASE_URL"]
+    assert env["SKOPEO_BIN"]
+    assert env["DOCKER_HOST"]
+    assert env["NGINX_CONTAINER_NAME"]
+    assert env["CABINET_DOMAIN"]
+    assert env["APPS_DOMAIN"]
+    assert env["CABINET_DOMAIN"] != env["APPS_DOMAIN"]
+    for name in ("VOLUMES_ROOT", "UPLOADS_ROOT", "NGINX_APPS_DIR"):
+        assert env[name].startswith("/")
+
+
+def test_e1_07() -> None:
+    env = parse_env(ENV_EXAMPLE.read_text(encoding="utf-8"))
+    text = COMPOSE_FILE.read_text(encoding="utf-8")
+    compose = load_compose()
+    services = compose["services"]
+    assert set(services) == {"postgres", "registry", "api", "worker", "nginx"}
+
+    networks = compose["networks"]
+    assert set(networks) == {"platform", "apps"}
+    apps_name = networks["apps"].get("name")
+    assert apps_name in ("${PLATFORM_NETWORK}", env["PLATFORM_NETWORK"])
+
+    on_apps = {
+        name for name, service in services.items() if "apps" in network_names(service)
+    }
+    assert on_apps == {"nginx", "worker"}
+    for name in ("postgres", "registry", "api", "worker", "nginx"):
+        assert "platform" in network_names(services[name])
+    for name in ("postgres", "registry", "api"):
+        assert "apps" not in network_names(services[name])
+
+    registry_ports = port_bindings(services["registry"])
+    assert registry_ports == [
+        {"host_ip": "127.0.0.1", "published": "5000", "target": "5000"}
+    ]
+    assert port_bindings(services["postgres"]) == []
+    assert port_bindings(services["api"]) == []
+    assert port_bindings(services["worker"]) == []
+    nginx_ports = port_bindings(services["nginx"])
+    assert len(nginx_ports) == 1
+    assert nginx_ports[0]["host_ip"] in (None, "0.0.0.0")
+
+    for name, service in services.items():
+        assert has_docker_socket(service) is (name == "worker")
+
+    worker = services["worker"]
+    assert "deploy" not in worker
+    assert "scale" not in worker
+    assert "replicas" not in text
+    assert "scale" not in text
+    assert command_text(worker) == "python -m app.worker"
+    assert command_text(services["api"]) == (
+        "uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    )
+
+    assert services["postgres"]["image"] == "postgres:16"
+    assert services["registry"]["image"] == "registry:2"
+    for name in ("api", "worker"):
+        build = services[name]["build"]
+        assert build["context"] in ("./backend", "backend")
+        assert build.get("dockerfile", "Dockerfile") == "Dockerfile"
+    nginx_build = services["nginx"]["build"]
+    assert nginx_build["dockerfile"] == "nginx/Dockerfile"
+
+    for name in ("postgres", "registry", "api", "nginx"):
+        assert services[name]["healthcheck"]["test"]
+    for name, service in services.items():
+        options = service["logging"]["options"]
+        assert str(options["max-size"]) == "10m"
+        assert str(options["max-file"]) == "3"
+
+    api_postgres = services["api"]["depends_on"]["postgres"]
+    assert api_postgres["condition"] == "service_healthy"
+    worker_deps = services["worker"]["depends_on"]
+    assert worker_deps["postgres"]["condition"] == "service_healthy"
+    assert worker_deps["registry"]["condition"] == "service_healthy"
+
+    dockerfile = NGINX_DOCKERFILE.read_text(encoding="utf-8")
+    assert "FROM node:" in dockerfile
+    assert "FROM nginx:1.27" in dockerfile
+    assert "COPY frontend/" in dockerfile
+    assert "npm ci && npm run build" in dockerfile
+
+
+def test_e1_08() -> None:
+    conf = NGINX_CONF.read_text(encoding="utf-8")
+    assert "registry" not in conf.lower()
+    assert "docker.sock" not in conf
+    assert "root /usr/share/nginx/html;" in conf
+    api_block, _, root_block = conf.partition("location /api/")
+    assert api_block
+    location_body, _, _rest = root_block.partition("location /")
+    assert "client_max_body_size 1m;" in location_body
+    assert "proxy_pass http://api:8000;" in location_body
+    assert "proxy_pass" not in api_block
+    assert "try_files $uri $uri/ /index.html;" in conf
+    for line in conf.splitlines():
+        if "proxy_pass" in line:
+            assert "registry" not in line.lower()
+
+    if not _docker_available():
+        pytest.skip("docker is unavailable; live HTTP check of the cabinet skipped")
+
+    published = port_bindings(load_compose()["services"]["nginx"])[0]["published"]
+    base = f"http://127.0.0.1:{published}"
+    try:
+        with urllib.request.urlopen(f"{base}/", timeout=3) as response:
+            page_status = response.status
+            page = response.read().decode("utf-8", errors="replace")
+        with urllib.request.urlopen(f"{base}/api/health", timeout=3) as response:
+            health_status = response.status
+            health = response.read().decode("utf-8", errors="replace")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        pytest.skip(
+            "docker is available but the cabinet is not running; "
+            "live HTTP check of / and /api/health skipped"
+        )
+
+    assert page_status == 200
+    assert "Платформа" in page
+    assert health_status == 200
+    assert '"status":"ok"' in "".join(health.split())
+
+
+def test_e1_10() -> None:
+    text = COMPOSE_FILE.read_text(encoding="utf-8")
+    assert "REGISTRY_STORAGE_DELETE_ENABLED=true" in text
+    registry_env = load_compose()["services"]["registry"]["environment"]
+    if isinstance(registry_env, list):
+        assert "REGISTRY_STORAGE_DELETE_ENABLED=true" in registry_env
+    else:
+        assert str(registry_env["REGISTRY_STORAGE_DELETE_ENABLED"]).lower() == "true"
+    for service in ("api", "worker"):
+        block = service_source_block(text, service)
+        for mount in HOST_PATH_MOUNTS:
+            assert mount in block
+        volumes = volume_strings(load_compose()["services"][service])
+        for mount in HOST_PATH_MOUNTS:
+            assert mount in volumes

@@ -1,0 +1,10 @@
+server {
+    __LISTEN_DIRECTIVE__
+    server_name __SERVER_NAME__;
+    client_max_body_size 1m;
+__SSL_DIRECTIVES__
+__SERVER_EXTRA__
+    location / {
+__LOCATION_BODY__
+    }
+}

@@ -1,0 +1,155 @@
+import { apiJson, apiRequest, readResponseBody } from "./client";
+import type { App, CreateAppInput, Image, Me } from "./types";
+
+export type ApiSuccess<T> = {
+  ok: true;
+  status: number;
+  data: T;
+};
+
+export type ApiFailure = {
+  ok: false;
+  status: number;
+  body: unknown;
+};
+
+export type ApiResult<T> = ApiSuccess<T> | ApiFailure;
+
+export type CreatedImage = {
+  image: Image;
+  location: string;
+};
+
+const APP_LOG_TAIL = 200;
+
+function appItemPath(id: string, suffix = ""): string {
+  return `/api/apps/${encodeURIComponent(id)}${suffix}`;
+}
+
+async function jsonResult<T>(response: Response): Promise<ApiResult<T>> {
+  const body = await readResponseBody(response);
+  if (!response.ok) {
+    return { ok: false, status: response.status, body };
+  }
+  return { ok: true, status: response.status, data: body as T };
+}
+
+async function emptyResult(response: Response): Promise<ApiResult<null>> {
+  if (response.ok) {
+    return { ok: true, status: response.status, data: null };
+  }
+  const body = await readResponseBody(response);
+  return { ok: false, status: response.status, body };
+}
+
+async function sendGet<T>(path: string): Promise<ApiResult<T>> {
+  const response = await apiRequest(path);
+  return jsonResult<T>(response);
+}
+
+async function sendJson<T>(path: string, method: "POST" | "PUT" | "PATCH", payload: unknown): Promise<ApiResult<T>> {
+  const response = await apiJson(path, {
+    method,
+    body: JSON.stringify(payload),
+  });
+  return jsonResult<T>(response);
+}
+
+async function sendEmpty(path: string, method: "POST" | "DELETE"): Promise<ApiResult<null>> {
+  const response = await apiRequest(path, { method });
+  return emptyResult(response);
+}
+
+export async function postSession(username: string, password: string): Promise<ApiResult<null>> {
+  const response = await apiJson("/api/session", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+  if (response.status === 204) {
+    return { ok: true, status: 204, data: null };
+  }
+  return { ok: false, status: response.status, body: await readResponseBody(response) };
+}
+
+export function deleteSession(): Promise<ApiResult<null>> {
+  return sendEmpty("/api/session", "DELETE");
+}
+
+export function getMe(): Promise<ApiResult<Me>> {
+  return sendGet<Me>("/api/me");
+}
+
+export function listImages(): Promise<ApiResult<Image[]>> {
+  return sendGet<Image[]>("/api/images");
+}
+
+export async function createImage(filename: string, sizeBytes: number): Promise<ApiResult<CreatedImage>> {
+  const response = await apiJson("/api/images", {
+    method: "POST",
+    body: JSON.stringify({ filename, size_bytes: sizeBytes }),
+  });
+  const body = await readResponseBody(response);
+  if (!response.ok) {
+    return { ok: false, status: response.status, body };
+  }
+  const location = response.headers.get("Location");
+  if (location === null || !location.includes("/api/tus/")) {
+    return { ok: false, status: response.status, body };
+  }
+  return {
+    ok: true,
+    status: response.status,
+    data: { image: body as Image, location },
+  };
+}
+
+export function deleteImage(id: string): Promise<ApiResult<null>> {
+  return sendEmpty(`/api/images/${encodeURIComponent(id)}`, "DELETE");
+}
+
+export function listApps(): Promise<ApiResult<App[]>> {
+  return sendGet<App[]>("/api/apps");
+}
+
+export function createApp(body: CreateAppInput): Promise<ApiResult<App>> {
+  return sendJson<App>("/api/apps", "POST", {
+    image_id: body.image_id,
+    slug: body.slug,
+    container_port: body.container_port,
+    data_path: body.data_path,
+    env: body.env,
+  });
+}
+
+export function getApp(id: string): Promise<ApiResult<App>> {
+  return sendGet<App>(appItemPath(id));
+}
+
+export function startApp(id: string): Promise<ApiResult<null>> {
+  return sendEmpty(appItemPath(id, "/start"), "POST");
+}
+
+export function stopApp(id: string): Promise<ApiResult<null>> {
+  return sendEmpty(appItemPath(id, "/stop"), "POST");
+}
+
+export function restartApp(id: string): Promise<ApiResult<null>> {
+  return sendEmpty(appItemPath(id, "/restart"), "POST");
+}
+
+export function replaceAppImage(id: string, imageId: string): Promise<ApiResult<App>> {
+  return sendJson<App>(appItemPath(id, "/image"), "PUT", { image_id: imageId });
+}
+
+export function deleteApp(id: string): Promise<ApiResult<null>> {
+  return sendEmpty(appItemPath(id), "DELETE");
+}
+
+export async function getAppLogs(id: string): Promise<ApiResult<string>> {
+  const response = await apiRequest(`${appItemPath(id)}/logs?tail=${APP_LOG_TAIL}`);
+  if (!response.ok) {
+    const body = await readResponseBody(response);
+    return { ok: false, status: response.status, body };
+  }
+  return { ok: true, status: response.status, data: await response.text() };
+}

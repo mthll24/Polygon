@@ -1,0 +1,137 @@
+"""Вход, выход и текущая учётная запись."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from uuid import UUID
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response
+
+from app import audit
+from app.auth.cookies import COOKIE_NAME, clear_session, set_session
+from app.auth.csrf import HEADER_MESSAGE, HeaderRejected, error_body, require_platform_header
+from app.auth.service import (
+    BAD_PASSWORD,
+    SESSION_MESSAGE,
+    AccessError,
+    SessionRequired,
+    login,
+    logout,
+)
+from app.auth.service import me as current_account
+from app.db import open_session
+
+router = APIRouter()
+
+
+@dataclass(frozen=True, slots=True)
+class _Body:
+    ok: bool
+    username: str
+    password: str
+
+
+@router.post("/api/session")
+async def post_session(request: Request) -> Response:
+    """Вход. Успех — пустой 204 и cookie ``platform_session``."""
+
+    try:
+        require_platform_header(request)
+    except HeaderRejected:
+        return JSONResponse(status_code=403, content=error_body("forbidden", HEADER_MESSAGE))
+    body = await _read_body(request)
+    if not body.ok:
+        _record_invalid_body(body.username)
+        return JSONResponse(status_code=401, content=error_body("unauthenticated", BAD_PASSWORD))
+    try:
+        row = login(body.username, body.password)
+    except AccessError as exc:
+        return JSONResponse(status_code=exc.status_code, content=error_body(exc.code, exc.message))
+    response = Response(status_code=204)
+    set_session(response, row.id)
+    return response
+
+
+@router.delete("/api/session")
+def delete_session(request: Request) -> Response:
+    """Отзыв действующей сессии."""
+
+    try:
+        require_platform_header(request)
+    except HeaderRejected:
+        return JSONResponse(status_code=403, content=error_body("forbidden", HEADER_MESSAGE))
+    session_id = _session_id(request)
+    if session_id is None:
+        return JSONResponse(status_code=401, content=error_body("unauthenticated", SESSION_MESSAGE))
+    try:
+        logout(session_id)
+    except SessionRequired:
+        return JSONResponse(status_code=401, content=error_body("unauthenticated", SESSION_MESSAGE))
+    response = Response(status_code=204)
+    clear_session(response)
+    return response
+
+
+@router.get("/api/me")
+def get_me(request: Request) -> JSONResponse:
+    """Текущая сессия. Заголовок ``X-Requested-With`` не требуется."""
+
+    session_id = _session_id(request)
+    if session_id is None:
+        return JSONResponse(status_code=401, content=error_body("unauthenticated", SESSION_MESSAGE))
+    try:
+        payload = current_account(session_id)
+    except SessionRequired:
+        return JSONResponse(status_code=401, content=error_body("unauthenticated", SESSION_MESSAGE))
+    return JSONResponse(status_code=200, content=payload)
+
+
+async def _read_body(request: Request) -> _Body:
+    raw = await request.body()
+    try:
+        payload = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return _Body(False, "", "")
+    if not isinstance(payload, dict):
+        return _Body(False, "", "")
+    username = payload.get("username")
+    password = payload.get("password")
+    sent = username if isinstance(username, str) else ""
+    if _present_text(username) and _present_text(password):
+        return _Body(True, username, password)
+    return _Body(False, sent, "")
+
+
+def _present_text(value: object) -> bool:
+    return isinstance(value, str) and value != ""
+
+
+def _record_invalid_body(username: str) -> None:
+    db = open_session()
+    try:
+        audit.record(
+            db,
+            actor_id=None,
+            action="auth.login_failed",
+            object_type="user",
+            object_id=None,
+            details={"reason": "invalid_body", "username": username},
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _session_id(request: Request) -> UUID | None:
+    raw = request.cookies.get(COOKIE_NAME)
+    if not isinstance(raw, str) or raw == "":
+        return None
+    try:
+        return UUID(raw)
+    except ValueError:
+        return None

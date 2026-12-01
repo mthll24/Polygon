@@ -2708,10 +2708,11 @@ client_max_body_size 3221225472;
 - `frontend/index.html`, `frontend/package.json`, `frontend/tsconfig.json`, `frontend/vite.config.ts` — оболочка Vite, React, TypeScript, зависимость `react-router`, прокси `/api`.
 - `frontend/src/main.tsx` — вход.
 - `frontend/src/router.tsx` — маршруты `/`, `/login`, `/images`, `/apps`, `/apps/:id`. Функция `cabinetRouter`.
-- `frontend/src/api/client.ts` — `apiJson` и `apiTus`. Оба ставят `credentials: "include"`. `apiJson` ставит `Content-Type: application/json` и на методах `POST`, `PUT`, `PATCH`, `DELETE` заголовок `X-Requested-With: platform`. `GET` этот заголовок не ставит. `apiTus` ставит заголовок на `PATCH` и не подменяет тело JSON-типом.
+- `frontend/src/api/client.ts` — `apiRequest`, `apiJson` и `apiTus`. `apiRequest` — общий fetch: `credentials: "include"`, на методах `POST`, `PUT`, `PATCH` и `DELETE` заголовок `X-Requested-With: platform`, на `GET` этого заголовка нет. `apiJson` вызывает `apiRequest` и ставит `Content-Type: application/json`. `apiTus` вызывает `apiRequest`, ставит заголовок на `PATCH` и не подменяет тело JSON-типом. Админка этапа 8 ходит в `apiRequest` и второй клиент не заводит.
 - `frontend/src/api/errors.ts` — `errorText(status, body)`. Разбирает `error.code` и `error.message`, подставляет четыре фиксированные фразы и фразы входа.
 - `frontend/src/api/types.ts` — типы ответов из раздела уточнений. Имена полей контракта не переименовываются.
 - `frontend/src/session/RequireSession.tsx` — `RequireSession`. Вызывает `getMe`. При `401` переводит на `/login` и не монтирует страницу списка.
+- `frontend/src/session/useCabinetSession.ts` — `useCabinetSession()`. Возвращает `ready`, `isAdmin` и данные `GET /api/me`. `isAdmin` истинен только при `is_admin === true`. Пока ответ не получен, `ready` ложен. Тот же хук читает допуск админки этапа 8. Второй модуль сессии не создаётся.
 - `frontend/src/layout/CabinetLayout.tsx` — навигация, квота, «Выйти», «Админка».
 - `frontend/src/pages/LoginPage.tsx` — `postSession`.
 - `frontend/src/pages/ImagesPage.tsx` — `listImages`, `deleteImage`, выбор файла.
@@ -2772,6 +2773,7 @@ client_max_body_size 3221225472;
 10. Фиксированные фразы четырёх кодов и трёх статусов входа записаны в разделе элементов. Для остальных кодов на экране остаётся `error.message`.
 11. Маршрутизатор одного интерфейса — `react-router`. Раздел админки в тот же роутер добавляет этап 8. Этот этап маршрут `/admin/apps` не рисует, только ставит на него ссылку.
 12. Начальное значение поля `data_path` — `/data`. Это совпадает с значением `DEFAULT_DATA_PATH` по умолчанию. Пользователь может заменить путь на другой допустимый. Сервер остаётся проверкой `path_invalid`.
+13. Общий клиент — `apiRequest` в `frontend/src/api/client.ts`. `apiJson` и `apiTus` вызывают его. Сессия кабинета — `useCabinetSession()` с полями `ready` и `isAdmin`. Этап 8 эти функции не создаёт. Решение `platform/decision/frontend-api-client`.
 
 ## Критерии приёмки
 
