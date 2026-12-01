@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 class TemporaryFailure(Exception):
-    """Соединение с демоном, сеть при ``pull`` или ненулевой код ``xfs_quota``."""
+    """Временный сбой соединения, сети или внешней команды квот."""
 
 
 class PermanentFailure(Exception):

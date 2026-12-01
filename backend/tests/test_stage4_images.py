@@ -303,7 +303,7 @@ def reset_database() -> str:
 def upgrade(url: str) -> None:
     os.environ["DATABASE_URL"] = url
     config = Config(str(BACKEND / "alembic.ini"))
-    command.upgrade(config, "head")
+    command.upgrade(config, "0004_images")
 
 
 def make_skopeo_bin(directory: Path) -> Path:

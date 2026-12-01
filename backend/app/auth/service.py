@@ -11,8 +11,6 @@ from sqlalchemy.orm import Session as OrmSession
 
 from app import audit
 from app.auth import break_glass, directory, volumes
-from app.auth.provision import assign_on_login
-from app.quotas.models import QuotaProfile
 from app.auth.directory import (
     AmbiguousDirectory,
     DirectoryUnavailable,
@@ -20,12 +18,14 @@ from app.auth.directory import (
     NotInGroup,
 )
 from app.auth.models import User
+from app.auth.provision import assign_on_login
 from app.auth.sessions import Session, resolve, revoke
 from app.auth.sessions import issue as issue_session
 from app.auth.throttle import is_throttled
 from app.auth.users import upsert_ad_user, upsert_break_glass_user
 from app.config import load_settings
 from app.db import bound_session, current_session
+from app.quotas.models import QuotaProfile
 
 BAD_PASSWORD = "Неверное имя или пароль."
 SESSION_MESSAGE = "Требуется сессия."

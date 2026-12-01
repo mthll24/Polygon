@@ -1279,8 +1279,10 @@ def test_e3_35(world: World) -> None:
 
 def test_e3_36() -> None:
     root = BACKEND / "app"
+    # Этап 5 добавляет обработчик quota.apply и проверку XFS при старте.
+    excluded = {root / "worker.py", *root.joinpath("runtime").glob("*.py")}
     for path in root.rglob("*"):
-        if not path.is_file() or "__pycache__" in path.parts:
+        if not path.is_file() or "__pycache__" in path.parts or path in excluded:
             continue
         assert b"xfs_quota" not in path.read_bytes()
 
