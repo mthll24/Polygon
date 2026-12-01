@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useEffect } from "react";
 import { Route, Routes, useNavigate } from "react-router";
+import { adminRouteElements } from "./admin/routes";
 import { CabinetLayout } from "./layout/CabinetLayout";
 import { AppPage } from "./pages/AppPage";
 import { AppsPage } from "./pages/AppsPage";
@@ -68,6 +69,7 @@ export function cabinetRouter() {
           </SessionScreen>
         }
       />
+      {adminRouteElements}
     </Routes>
   );
 }

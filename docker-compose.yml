@@ -136,6 +136,11 @@ services:
     container_name: ${NGINX_CONTAINER_NAME}
     ports:
       - "8080:80"
+    environment:
+      NGINX_APPS_DIR: ${NGINX_APPS_DIR}
+    volumes:
+      - "${NGINX_APPS_DIR}:${NGINX_APPS_DIR}"
+      - "./nginx/stopped.html:/usr/share/nginx/dump/stopped.html:ro"
     networks:
       - platform
       - apps

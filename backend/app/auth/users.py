@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.auth.models import User
 from app.config import load_settings
 from app.db import current_session, db_now, is_postgresql
+from app.quotas.models import QuotaProfile
 
 
 def volume_directory(identifier: UUID) -> str:
@@ -136,6 +137,10 @@ def _ad_upsert_statement(
             volume_path=volume_directory(ad_object_guid),
             created_at=now,
             last_login_at=now,
+            quota_profile_id=select(QuotaProfile.id)
+            .where(QuotaProfile.is_default.is_(True))
+            .limit(1)
+            .scalar_subquery(),
         )
         .on_conflict_do_update(
             index_elements=[User.ad_object_guid],

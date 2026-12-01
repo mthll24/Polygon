@@ -55,6 +55,29 @@ def test_e6_08(lab: Lab) -> None:
     assert read_reload_ok(lab.root) == directory_fingerprint(lab.root)
 
 
+def test_e6_16_exec_failure_is_temporary_until_the_third_attempt(lab: Lab) -> None:
+    class _BrokenContainers:
+        def get(self, name: str) -> object:
+            raise RuntimeError("exec not started")
+
+    class _BrokenClient:
+        containers = _BrokenContainers()
+
+    set_nginx_control(DockerNginxControl(client=_BrokenClient()))
+    first = _load(lab, insert_reload_job(lab.engine, attempts=1))
+    handle_nginx_reload(first)
+    assert reload_jobs(lab.engine) == [(first.id, "pending", None)]
+
+    with Session(lab.engine) as db:
+        row = db.get(Job, first.id)
+        assert row is not None
+        row.status = "running"
+        row.attempts = 3
+        db.commit()
+    handle_nginx_reload(_load(lab, first.id))
+    assert reload_jobs(lab.engine) == [(first.id, "failed", None)]
+
+
 def test_e6_09(lab: Lab) -> None:
     target = lab.root / "kept.conf"
     target.write_text("server { listen 80; }\n", encoding="utf-8")

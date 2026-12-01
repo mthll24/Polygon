@@ -240,6 +240,29 @@ h2 {
   font-family: var(--font-ui);
 }
 
+input.compact {
+  width: 8.5rem;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.details {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .split {
   display: grid;
   grid-template-columns: 1fr;
@@ -513,7 +536,8 @@ tr.link-row {
   .tabs a:hover,
   .btn:hover,
   .field input:hover,
-  .field select:hover {
+  .field select:hover,
+  input.compact:hover {
     border-color: var(--accent);
   }
 
