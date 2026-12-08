@@ -1,5 +1,7 @@
 import type { ReactElement, ReactNode } from "react";
 import { Navigate, Route } from "react-router";
+import { CabinetHeader } from "../layout/Rack";
+import { useCabinetSession } from "../session/useCabinetSession";
 import { AdminGate } from "./AdminGate";
 import { AdminNav } from "./AdminNav";
 import { AppsPage } from "./AppsPage";
@@ -9,10 +11,14 @@ import { UserCardPage } from "./UserCardPage";
 import { UsersPage } from "./UsersPage";
 
 function AdminScreen({ children }: { children: ReactNode }) {
+  const session = useCabinetSession();
+  if (!session.ready || session.me === null) {
+    return null;
+  }
   return (
-    <main className="shell">
-      <AdminNav />
-      {children}
+    <main className="shell app-frame">
+      <CabinetHeader me={session.me} isAdmin={session.isAdmin} adminNavigation={<AdminNav />} />
+      <div className="cabinet-content">{children}</div>
     </main>
   );
 }

@@ -1,6 +1,7 @@
 import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
+import { RackButton, RackHeading, RackMeta } from "../layout/Rack";
 import {
   failureText,
   getUser,
@@ -20,7 +21,6 @@ import { positiveInt } from "./numbers";
 const NUMBER_MESSAGE = "Число должно быть больше нуля";
 
 type Draft = Record<QuotaField, string>;
-
 type FieldErrors = Partial<Record<QuotaField, string>>;
 
 function emptyDraft(): Draft {
@@ -59,7 +59,7 @@ function parseOverrides(draft: Draft): { values: QuotaOverrides | null; errors: 
   if (Object.keys(errors).length > 0) {
     return { values: null, errors };
   }
-  return { values, errors };
+  return { values, errors: {} };
 }
 
 function detailInt(details: unknown, key: string): number | null {
@@ -211,76 +211,60 @@ export function UserCardPage() {
     setBusy(false);
   }
 
+  const selectedProfile = profiles?.find((profile) => profile.id === profileId) ?? null;
+
   return (
     <section className="page" aria-label="Карточка пользователя">
-      <div className="head-row">
-        <h1>{user === null ? "Пользователь" : user.username}</h1>
-        <div className="panel-actions">
-          <button type="button" className="btn" onClick={() => navigate("/admin/users")}>
-            К списку
-          </button>
-          <button type="button" className="btn" disabled={busy} onClick={() => void onRefresh()}>
-            Обновить
-          </button>
-        </div>
-      </div>
-      {notice !== null ? (
-        <p className="notice" role="alert">
-          {notice}
-        </p>
-      ) : null}
+      <RackHeading
+        title={user === null ? "Пользователь" : user.username}
+        unit="U02"
+        description="Персональная квота и профиль учётной записи."
+        actions={<><RackButton code="←" onClick={() => navigate("/admin/users")}>К списку</RackButton><RackButton code="↻" disabled={busy} onClick={() => void onRefresh()}>Обновить</RackButton></>}
+      />
+      {notice !== null ? <p className="notice" role="alert">{notice}</p> : null}
       {user !== null && profiles !== null ? (
         <>
-          <dl className="facts">
-            <div>
-              <dt>Имя</dt>
-              <dd>{user.username}</dd>
+          <section className="sheet rack-module">
+            <RackMeta unit="IDENTITY" serial={user.id} />
+            <dl className="facts">
+              <div><dt>username</dt><dd>{user.username}</dd></div>
+              <div><dt>display_name</dt><dd>{user.display_name}</dd></div>
+              <div><dt>is_user / is_admin</dt><dd>{roleText(user.is_user, user.is_admin)}</dd></div>
+              <div><dt>profile_name</dt><dd>{user.profile_name}</dd></div>
+            </dl>
+            <div className="card-section">
+              <div className="section-head"><h2>Занятый диск</h2><span className="api-label">disk_bytes_used</span></div>
+              <p className="mono">Занято {user.disk_bytes_used} байт</p>
             </div>
-            <div>
-              <dt>Отображаемое имя</dt>
-              <dd>{user.display_name}</dd>
+          </section>
+          <form className="sheet form-sheet rack-module" aria-label="Квота пользователя" onSubmit={(event) => void onSave(event)}>
+            <RackMeta unit="QUOTA" serial={user.id} revision="OVERRIDES" />
+            <div className="card-section">
+              <div className="section-head"><h2>Профиль и девять переопределений</h2><span className="api-label">PUT /quota</span></div>
+              <label className="field">
+                <span>Профиль <code>profile_id</code></span>
+                <select value={profileId} onChange={(event) => setProfileId(event.target.value)}>
+                  {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+                </select>
+              </label>
             </div>
-            <div>
-              <dt>Роли на момент последнего входа</dt>
-              <dd>{roleText(user.is_user, user.is_admin)}</dd>
-            </div>
-            <div>
-              <dt>Профиль</dt>
-              <dd>{user.profile_name}</dd>
-            </div>
-          </dl>
-          <p>Занято {user.disk_bytes_used} байт</p>
-          <form className="sheet form-sheet" aria-label="Квота пользователя" onSubmit={(event) => void onSave(event)}>
-            <label className="field">
-              <span>Профиль</span>
-              <select value={profileId} onChange={(event) => setProfileId(event.target.value)}>
-                {profiles.map((profile) => (
-                  <option key={profile.id} value={profile.id}>
-                    {profile.name}
-                  </option>
+            <div className="card-section">
+              <div className="quota-editor">
+                {QUOTA_FIELDS.map((field) => (
+                  <div key={field} className="field-with-error">
+                    <label className="field">
+                      <span>{QUOTA_LABELS[field]} <code>overrides.{field}</code></span>
+                      <input aria-label={QUOTA_LABELS[field]} type="text" value={draft[field]} onChange={(event) => setField(field, event.target.value)} inputMode="numeric" autoComplete="off" spellCheck={false} />
+                      {selectedProfile !== null ? <small className="field-hint">из профиля: {selectedProfile[field]}</small> : null}
+                    </label>
+                    {fieldErrors[field] !== undefined ? <p className="error-text">{fieldErrors[field]}</p> : null}
+                  </div>
                 ))}
-              </select>
-            </label>
-            {QUOTA_FIELDS.map((field) => (
-              <div key={field}>
-                <label className="field">
-                  <span>{QUOTA_LABELS[field]}</span>
-                  <input
-                    type="text"
-                    value={draft[field]}
-                    onChange={(event) => setField(field, event.target.value)}
-                    inputMode="numeric"
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                </label>
-                {fieldErrors[field] !== undefined ? <p className="error-text">{fieldErrors[field]}</p> : null}
               </div>
-            ))}
-            <div className="panel-actions">
-              <button type="submit" className="btn primary" disabled={busy}>
-                Сохранить
-              </button>
+              <p className="form-footnote" style={{ marginTop: 14 }}>Пустое поле отправляется как null: применяется значение профиля. Числа — миллиядра и байты, только больше нуля.</p>
+            </div>
+            <div className="card-section">
+              <div className="panel-actions"><RackButton code="PUT" variant="primary" type="submit" disabled={busy}>{busy ? "Сохранение…" : "Сохранить"}</RackButton></div>
             </div>
           </form>
         </>

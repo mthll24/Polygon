@@ -14,6 +14,7 @@ import {
 import type { ApiResult } from "../api/resources";
 import type { App, Image } from "../api/types";
 import { cabinetPaths } from "../paths";
+import { RackButton, RackMeta } from "../layout/Rack";
 import { needsPolling } from "./appPolling";
 import { useTwoSecondPoll } from "./poll";
 import { desiredTone, imageIsReady, runtimeTone, StatusBadge } from "./statusTone";
@@ -45,6 +46,7 @@ export function AppPage() {
   const [lastActionAt, setLastActionAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
+  const [copyError, setCopyError] = useState(false);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -187,116 +189,100 @@ export function AppPage() {
     await mutate(() => replaceAppImage(id, nextImageId), "reload");
   }
 
+  async function copyLogs(): Promise<void> {
+    setCopyError(false);
+    try {
+      await navigator.clipboard.writeText(logs);
+    } catch {
+      setCopyError(true);
+    }
+  }
+
   if (app === null) {
     return (
       <section className="page">
         <h1>Приложение</h1>
-        {error !== null ? (
-          <p className="notice" role="alert">
-            {error}
-          </p>
-        ) : (
-          <p className="muted">Загрузка</p>
-        )}
+        {error !== null ? <p className="notice" role="alert">{error}</p> : <p className="muted">Загрузка</p>}
       </section>
     );
   }
 
   return (
     <section className="page">
-      <h1>{app.slug}</h1>
-      {error !== null ? (
-        <p className="notice" role="alert">
-          {error}
-        </p>
-      ) : null}
-      <dl className="facts">
-        <div>
-          <dt>desired_state</dt>
-          <dd>
-            <StatusBadge tone={desiredTone(app.desired_state)} value={app.desired_state} />
-          </dd>
+      <section className="sheet unit-hero rack-module">
+        <RackMeta unit="01" serial={app.id} />
+        <div className="unit-hero-main">
+          <div className="unit-identity">
+            <div className="unit-title-row">
+              <h1>{app.slug}</h1>
+              <StatusBadge tone={runtimeTone(app.runtime_status)} value={app.runtime_status} />
+            </div>
+            <a className="unit-url" href={app.url}>↗ {app.url}</a>
+            <span className="unit-id">APP-{app.id.toUpperCase()}</span>
+          </div>
+          <div className="unit-specs">
+            <div className="unit-spec"><span className="api-label">desired_state</span><span className="value"><StatusBadge tone={desiredTone(app.desired_state)} value={app.desired_state} /></span></div>
+            <div className="unit-spec"><span className="api-label">container_port</span><span className="value">{app.container_port}</span></div>
+            <div className="unit-spec"><span className="api-label">data_path</span><span className="value">{app.data_path}</span></div>
+          </div>
         </div>
-        <div>
-          <dt>runtime_status</dt>
-          <dd>
-            <StatusBadge tone={runtimeTone(app.runtime_status)} value={app.runtime_status} />
-          </dd>
+        <div className="control-deck">
+          <div className="row-actions">
+            <RackButton code="01" variant="primary" disabled={busy} onClick={() => void mutate(() => startApp(id), "reload")}><span aria-hidden="true">▶ </span>Старт</RackButton>
+            <RackButton code="02" disabled={busy} onClick={() => void mutate(() => stopApp(id), "reload")}><span aria-hidden="true">■ </span>Стоп</RackButton>
+            <RackButton code="03" disabled={busy} onClick={() => void mutate(() => restartApp(id), "reload")}><span aria-hidden="true">↻ </span>Перезапуск</RackButton>
+          </div>
+          <div className="row-actions">
+            <RackButton code="←" disabled={busy} onClick={() => navigate(cabinetPaths.apps)}>К списку</RackButton>
+            <RackButton code="DEL" variant="danger" disabled={busy} onClick={() => void mutate(() => deleteApp(id), "leave")}>Удалить</RackButton>
+          </div>
         </div>
-        <div>
-          <dt>url</dt>
-          <dd>
-            <a className="addr" href={app.url}>
-              {app.url}
-            </a>
-          </dd>
-        </div>
-        <div>
-          <dt>slug</dt>
-          <dd className="mono">{app.slug}</dd>
-        </div>
-        <div>
-          <dt>container_port</dt>
-          <dd className="num">{app.container_port}</dd>
-        </div>
-        <div>
-          <dt>data_path</dt>
-          <dd className="mono">{app.data_path}</dd>
-        </div>
-        <div>
-          <dt>image_id</dt>
-          <dd className="mono">{app.image_id}</dd>
-        </div>
-      </dl>
-      <div className="row-actions">
-        <button type="button" className="btn primary" disabled={busy} onClick={() => void mutate(() => startApp(id), "reload")}>
-          Старт
-        </button>
-        <button type="button" className="btn" disabled={busy} onClick={() => void mutate(() => stopApp(id), "reload")}>
-          Стоп
-        </button>
-        <button type="button" className="btn" disabled={busy} onClick={() => void mutate(() => restartApp(id), "reload")}>
-          Перезапуск
-        </button>
-        <button type="button" className="btn ghost" disabled={busy} onClick={() => void mutate(() => deleteApp(id), "leave")}>
-          Удалить
-        </button>
-      </div>
-      <div className="row-actions">
-        <label className="field">
-          <span>Новый образ</span>
-          <select value={nextImageId} onChange={(event) => setNextImageId(event.target.value)}>
-            <option value="">Выберите образ</option>
-            {readyImages.map((image) => (
-              <option key={image.id} value={image.id}>
-                {imageLabel(image)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="button" className="btn" disabled={busy || nextImageId === ""} onClick={() => void onReplace()}>
-          Заменить образ
-        </button>
-      </div>
-      <section aria-label="Окружение">
-        <h2>Окружение</h2>
-        <ul className="env-list">
-          {app.env.map((pair, index) => (
-            <li key={`${pair.name}-${index}`}>
-              <span>{pair.name}</span>
-              <span className="muted">=</span>
-              <span>{pair.value}</span>
-            </li>
-          ))}
-        </ul>
       </section>
-      <section aria-label="Журнал">
-        <h2>Журнал</h2>
-        {logsError !== null ? (
-          <p className="notice" role="alert">
-            {logsError}
-          </p>
-        ) : null}
+      {error !== null ? <p className="notice" role="alert">{error}</p> : null}
+      <section className="sheet rack-module">
+        <dl className="facts">
+          <div><dt>slug</dt><dd>{app.slug}</dd></div>
+          <div><dt>image_id</dt><dd>{app.image_id}</dd></div>
+          <div><dt>url</dt><dd><a className="addr" href={app.url}>{app.url}</a></dd></div>
+          <div><dt>id</dt><dd>{app.id}</dd></div>
+        </dl>
+        <div className="detail-split">
+          <section className="detail-pane" aria-label="Замена образа">
+            <div className="section-head"><h2>Замена образа</h2><span className="api-label">PUT /image</span></div>
+            <div className="image-selector">
+              <label className="field">
+                <span>Новый образ <code>image_id · status = ready</code></span>
+                <select aria-label="Новый образ" value={nextImageId} onChange={(event) => setNextImageId(event.target.value)}>
+                  <option value="">Выберите образ</option>
+                  {readyImages.map((image) => <option key={image.id} value={image.id}>{imageLabel(image)}</option>)}
+                </select>
+              </label>
+              <RackButton code="SET" disabled={busy || nextImageId === ""} onClick={() => void onReplace()}>Заменить образ</RackButton>
+            </div>
+            <p className="form-footnote" style={{ marginTop: 12 }}>Slug, адрес и каталог данных сохраняются.</p>
+          </section>
+          <section className="detail-pane" aria-label="Окружение">
+            <div className="section-head"><h2>Окружение</h2><span className="api-label">env · {app.env.length} VARS</span></div>
+            {app.env.length > 0 ? (
+              <ul className="env-list">
+                {app.env.map((pair, index) => (
+                  <li key={`${pair.name}-${index}`}><span>{pair.name}</span><span className="muted">=</span><span>{pair.value}</span></li>
+                ))}
+              </ul>
+            ) : <p className="muted">Переменные окружения не заданы.</p>}
+          </section>
+        </div>
+      </section>
+      <section className="terminal rack-module" aria-label="Журнал">
+        <div className="terminal-head">
+          <h2><span className="terminal-tag">[STDOUT]</span> Журнал · tail=200</h2>
+          <div className="row-actions">
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => void copyLogs()}><span className="button-icon">[COPY]</span></button>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => setLogs("")}><span className="button-icon">[CLEAR]</span></button>
+          </div>
+        </div>
+        {logsError !== null ? <p className="notice" role="alert">{logsError}</p> : null}
+        {copyError ? <p className="notice" role="alert">Не удалось скопировать журнал.</p> : null}
         <pre className="log">{logs}</pre>
       </section>
     </section>

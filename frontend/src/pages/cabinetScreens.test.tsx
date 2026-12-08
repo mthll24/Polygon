@@ -268,21 +268,45 @@ describe("cabinet screens", () => {
       return jsonResponse(404, envelope("not_found", "нет"));
     });
     renderRouter("/apps");
+    expect(await screen.findAllByText("занято 0 МБ, предел 0 МБ")).toHaveLength(3);
     expect(await screen.findByText("занято 4, предел 11")).toBeTruthy();
-    expect(screen.getByText("занято 50, предел 80")).toBeTruthy();
     expect(screen.getByText("занято 2, предел 9")).toBeTruthy();
     expect(screen.getByText("занято 1, предел 3")).toBeTruthy();
     expect(screen.getByText("занято 900, предел 2000")).toBeTruthy();
-    expect(screen.getByText("занято 100, предел 200")).toBeTruthy();
-    expect(screen.getByText("занято 6, предел 10")).toBeTruthy();
+    expect(screen.queryByText("занято 100, предел 200")).toBeNull();
+    expect(screen.queryByText("занято 6, предел 10")).toBeNull();
     expect(screen.getByText("предел 500")).toBeTruthy();
-    expect(screen.getByText("предел 64")).toBeTruthy();
+    expect(screen.getByText("предел 0 МБ")).toBeTruthy();
     expect(screen.queryByText("занято 500")).toBeNull();
     expect(screen.queryByText("занято 64")).toBeNull();
     const quota = screen.getByRole("region", { name: "Квота" });
     expect(quota.querySelector("input, textarea, select, button")).toBeNull();
     expect(screen.getByText("alice")).toBeTruthy();
     expect(screen.queryByText("Не то")).toBeNull();
+  });
+
+  it("test_e7_13_quota_bytes_displayed_as_megabytes", async () => {
+    stubFetch((url) => {
+      if (url === "/api/me") {
+        const me = owner(false);
+        const quota = me.quota as { used: Record<string, number>; limits: Record<string, number> };
+        quota.used.memory_bytes = 52428800;
+        quota.limits.memory_bytes_total = 2147483648;
+        quota.used.disk_bytes = 104857600;
+        quota.limits.disk_bytes = 10737418240;
+        quota.used.image_bytes = 432537600;
+        quota.limits.max_image_bytes = 2147483648;
+        quota.limits.memory_bytes_per_app = 1073741824;
+        return jsonResponse(200, me);
+      }
+      return jsonResponse(200, []);
+    });
+    renderRouter("/apps");
+    expect(await screen.findByText("занято 50 МБ, предел 2048 МБ")).toBeTruthy();
+    expect(screen.getByText("занято 100 МБ, предел 10240 МБ")).toBeTruthy();
+    expect(screen.getByText("занято 412,5 МБ, предел 2048 МБ")).toBeTruthy();
+    expect(screen.getByText("предел 1024 МБ")).toBeTruthy();
+    expect(screen.queryByText("занято 52428800, предел 2147483648")).toBeNull();
   });
 
   it("test_e7_11_form_fields", async () => {

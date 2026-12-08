@@ -1,7 +1,15 @@
+import { RackMeta } from "../layout/Rack";
+
 export function ForbiddenPage() {
   return (
     <main className="shell">
-      <h1>Недостаточно прав</h1>
+      <section className="sheet forbidden">
+        <RackMeta unit="ACCESS" serial="DENIED" revision="403" />
+        <div className="forbidden-grid">
+        <span className="forbidden-code">403</span>
+        <h1>Недостаточно прав</h1>
+      </div>
+      </section>
     </main>
   );
 }

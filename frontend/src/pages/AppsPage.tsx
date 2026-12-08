@@ -5,6 +5,7 @@ import { errorText } from "../api/errors";
 import { createApp, listApps, listImages } from "../api/resources";
 import type { App, AppEnv, Image } from "../api/types";
 import { cabinetAppPath, cabinetPaths } from "../paths";
+import { RackButton, RackHeading, RackMeta } from "../layout/Rack";
 import { imageIsReady, runtimeTone, StatusBadge } from "./statusTone";
 
 const MAX_ENV_PAIRS = 64;
@@ -173,148 +174,114 @@ export function AppsPage() {
 
   return (
     <section className="page">
-      <h1>Приложения</h1>
-      {listError !== null ? (
-        <p className="notice" role="alert">
-          {listError}
-        </p>
-      ) : null}
-      {listError === null && apps !== null && apps.length === 0 ? <p className="empty">Приложений нет</p> : null}
-      {apps !== null && apps.length > 0 ? (
-        <div className="sheet">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th scope="col">slug</th>
-                <th scope="col">runtime_status</th>
-                <th scope="col">url</th>
-              </tr>
-            </thead>
-            <tbody>
-              {apps.map((app) => (
-                <tr key={app.id} className="link-row" onClick={() => navigate(cabinetAppPath(app.id))}>
-                  <td data-label="slug">
-                    <a
-                      className="slug"
-                      href={cabinetAppPath(app.id)}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        navigate(cabinetAppPath(app.id));
-                      }}
-                    >
-                      {app.slug}
-                    </a>
-                  </td>
-                  <td data-label="runtime_status">
-                    <StatusBadge tone={runtimeTone(app.runtime_status)} value={app.runtime_status} />
-                  </td>
-                  <td data-label="url">
-                    <a className="addr" href={app.url} onClick={(event) => event.stopPropagation()}>
-                      {app.url}
-                    </a>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      <form className="sheet form-sheet" aria-label="Новое приложение" onSubmit={(event) => void onCreate(event)}>
-        <h2>Новое приложение</h2>
-        <label className="field">
-          <span>Образ</span>
-          <select name="image_id" value={imageId} onChange={(event) => setImageId(event.target.value)}>
-            <option value="">Выберите образ</option>
-            {readyImages.map((image) => (
-              <option key={image.id} value={image.id}>
-                {imageLabel(image)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          <span>slug</span>
-          <input
-            name="slug"
-            value={slug}
-            onChange={(event) => setSlug(event.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-          />
-        </label>
-        <div className="split">
-          <label className="field">
-            <span>Порт</span>
-            <input
-              name="container_port"
-              value={portText}
-              onChange={(event) => setPortText(event.target.value)}
-              inputMode="numeric"
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </label>
-          <label className="field">
-            <span>data_path</span>
-            <input
-              name="data_path"
-              value={dataPath}
-              onChange={(event) => setDataPath(event.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </label>
-        </div>
-        <fieldset className="env-set">
-          <legend>Окружение</legend>
-          {envRows.map((row) => (
-            <div key={row.id} className="env-row">
-              <label className="field">
-                <span>Переменная</span>
-                <input
-                  type="text"
-                  value={row.name}
-                  onChange={(event) => changeEnv(row.id, "name", event.target.value)}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </label>
-              <label className="field">
-                <span>Значение</span>
-                <input
-                  type="text"
-                  value={row.value}
-                  onChange={(event) => changeEnv(row.id, "value", event.target.value)}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </label>
-              <button type="button" className="btn ghost" onClick={() => removeEnv(row.id)}>
-                Убрать
-              </button>
+      <RackHeading
+        title="Приложения"
+        unit="02"
+        description="Собственные контейнеры, их постоянные адреса и развёртывание нового узла."
+        actions={<RackButton code="↗" onClick={() => navigate(cabinetPaths.images)}>Загрузить образ</RackButton>}
+      />
+      {listError !== null ? <p className="notice" role="alert">{listError}</p> : null}
+      <div className="apps-layout">
+        <section className="sheet rack-module" aria-label="Список приложений">
+          <RackMeta unit="APPS" serial="ACTIVE UNITS" revision={`${String(apps?.length ?? 0).padStart(2, "0")} UNITS`} />
+          <div className="card-section">
+            <div className="section-head">
+              <h2>Активные узлы</h2>
+              <span className="api-label">GET /api/apps</span>
             </div>
-          ))}
-          <p className="meta">
-            <span className="num">{envRows.length}</span>
-            {" / "}
-            <span className="num">{MAX_ENV_PAIRS}</span>
-          </p>
-          <button type="button" className="btn" onClick={addEnv} disabled={envRows.length >= MAX_ENV_PAIRS}>
-            Добавить
-          </button>
-        </fieldset>
-        {formError !== null ? (
-          <p className="notice" role="alert">
-            {formError}
-          </p>
-        ) : null}
-        <div className="panel-actions">
-          <button type="submit" className="btn primary" disabled={creating}>
-            Создать
-          </button>
-        </div>
-      </form>
+            <p className="muted">Адрес сохраняется и после остановки. Откройте узел, чтобы управлять его жизненным циклом.</p>
+          </div>
+          {listError === null && apps !== null && apps.length === 0 ? <p className="empty">Приложений нет</p> : null}
+          {apps !== null && apps.length > 0 ? (
+            <div className="apps-list">
+              {apps.map((app, index) => (
+                <article key={app.id} className="app-row">
+                  <span className="app-row-index">{String(index + 1).padStart(2, "0")}</span>
+                  <div>
+                    <div className="app-row-title">
+                      <a
+                        className="slug"
+                        href={cabinetAppPath(app.id)}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          navigate(cabinetAppPath(app.id));
+                        }}
+                      >
+                        {app.slug}
+                      </a>
+                      <StatusBadge tone={runtimeTone(app.runtime_status)} value={app.runtime_status} />
+                    </div>
+                    <div className="app-row-meta">
+                      <div><span className="api-label">url</span><a className="addr" href={app.url}>{app.url}</a></div>
+                      <div><span className="api-label">id</span><span className="app-row-facts">{app.id}</span></div>
+                      <span className="app-row-facts">container_port: {app.container_port} · data_path: {app.data_path}</span>
+                    </div>
+                  </div>
+                  <RackButton code="→" onClick={() => navigate(cabinetAppPath(app.id))}>Открыть</RackButton>
+                </article>
+              ))}
+            </div>
+          ) : null}
+        </section>
+        <form className="sheet form-sheet rack-module" aria-label="Новое приложение" onSubmit={(event) => void onCreate(event)}>
+          <RackMeta unit="DEPLOY" serial="NEW UNIT" revision="SLOT OPEN" />
+          <div className="card-section">
+            <div className="section-head">
+              <h2>DEPLOY // NEW UNIT</h2>
+              <span className="api-label">POST /api/apps</span>
+            </div>
+            <p className="muted">Создание не запускает контейнер: сначала stopped / pending.</p>
+          </div>
+          <div className="form-body">
+            <label className="field">
+              <span>Образ <code>image_id</code></span>
+              <select aria-label="Образ" name="image_id" value={imageId} onChange={(event) => setImageId(event.target.value)}>
+                <option value="">Выберите образ</option>
+                {readyImages.map((image) => <option key={image.id} value={image.id}>{imageLabel(image)}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span>Имя страницы <code>slug</code></span>
+              <input aria-label="slug" name="slug" value={slug} onChange={(event) => setSlug(event.target.value)} autoComplete="off" spellCheck={false} placeholder="billing-service" />
+            </label>
+            <div className="split">
+              <label className="field">
+                <span>Порт <code>container_port</code></span>
+                <input aria-label="Порт" name="container_port" value={portText} onChange={(event) => setPortText(event.target.value)} inputMode="numeric" autoComplete="off" spellCheck={false} placeholder="8080" />
+              </label>
+              <label className="field">
+                <span>Путь данных <code>data_path</code></span>
+                <input aria-label="data_path" name="data_path" value={dataPath} onChange={(event) => setDataPath(event.target.value)} autoComplete="off" spellCheck={false} />
+              </label>
+            </div>
+            <fieldset className="env-set">
+              <legend>ENV // ПЕРЕМЕННЫЕ ОКРУЖЕНИЯ</legend>
+              <div className="env-count">
+                <span className="api-label">env[] · <span className="num">{envRows.length}</span> / <span className="num">{MAX_ENV_PAIRS}</span></span>
+                <span className="meta">Значения видны владельцу</span>
+              </div>
+              {envRows.map((row) => (
+                <div key={row.id} className="env-row">
+                  <label className="field">
+                    <span>Переменная <code>env.name</code></span>
+                    <input aria-label="Переменная" type="text" value={row.name} onChange={(event) => changeEnv(row.id, "name", event.target.value)} autoComplete="off" spellCheck={false} />
+                  </label>
+                  <label className="field">
+                    <span>Значение <code>env.value</code></span>
+                    <input aria-label="Значение" type="text" value={row.value} onChange={(event) => changeEnv(row.id, "value", event.target.value)} autoComplete="off" spellCheck={false} />
+                  </label>
+                  <RackButton code="−" className="ghost" onClick={() => removeEnv(row.id)}>Убрать</RackButton>
+                </div>
+              ))}
+              <div><RackButton code="+" onClick={addEnv} disabled={envRows.length >= MAX_ENV_PAIRS}>Добавить</RackButton></div>
+            </fieldset>
+            {formError !== null ? <p className="notice" role="alert">{formError}</p> : null}
+            <div className="panel-actions">
+              <RackButton code="+" variant="primary" type="submit" disabled={creating}>{creating ? "Создание…" : "Создать"}</RackButton>
+            </div>
+          </div>
+        </form>
+      </div>
     </section>
   );
 }

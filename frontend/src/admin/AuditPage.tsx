@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { RackButton, RackHeading, RackMeta } from "../layout/Rack";
 import { failureText, listAudit, type AuditEvent } from "./adminApi";
 import { redactDetails } from "./redactDetails";
 
@@ -72,54 +73,41 @@ export function AuditPage() {
 
   return (
     <section className="page" aria-label="Журнал">
-      <h1>Журнал</h1>
-      {notice !== null ? (
-        <p className="notice" role="alert">
-          {notice}
-        </p>
-      ) : null}
+      <RackHeading title="Журнал" unit="L01" description="События API и воркера. Новые записи сверху; секретные поля удаляются из details перед показом." />
+      {notice !== null ? <p className="notice" role="alert">{notice}</p> : null}
       {items !== null ? (
-        <div className="sheet scroll">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th scope="col">Время</th>
-                <th scope="col">Актёр</th>
-                <th scope="col">Действие</th>
-                <th scope="col">Тип объекта</th>
-                <th scope="col">Идентификатор</th>
-                <th scope="col">Подробности</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((event, index) => (
-                <tr key={`${event.created_at}-${event.action}-${event.object_id ?? "none"}-${index}`}>
-                  <td data-label="Время">{event.created_at}</td>
-                  <td data-label="Актёр">{event.actor_username ?? ""}</td>
-                  <td data-label="Действие">{event.action}</td>
-                  <td data-label="Тип объекта">{event.object_type}</td>
-                  <td data-label="Идентификатор">{event.object_id ?? ""}</td>
-                  <td className="details" data-label="Подробности">
-                    {detailsText(event.details)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <section className="sheet rack-module">
+          <RackMeta unit="AUDIT" serial="ACTION LOG" revision={`OFFSET ${offset}`} />
+          <div className="card-section">
+            <div className="section-head"><h2>audit_events</h2><span className="api-label">GET /api/admin/audit?limit=50&offset={offset}</span></div>
+            <p className="muted">Фиксированный размер страницы — 50. Порядок ответа не изменяется на клиенте.</p>
+          </div>
+          <div className="scroll" tabIndex={0} role="region" aria-label="Журнал: доступна горизонтальная прокрутка">
+            <table className="data-table">
+              <thead><tr><th scope="col"><span className="api-label">created_at</span>Время</th><th scope="col"><span className="api-label">actor_username</span>Актёр</th><th scope="col"><span className="api-label">action</span>Действие</th><th scope="col"><span className="api-label">object_type</span>Тип объекта</th><th scope="col"><span className="api-label">object_id</span>Идентификатор</th><th scope="col"><span className="api-label">details</span>Подробности</th></tr></thead>
+              <tbody>
+                {items.map((event, index) => (
+                  <tr key={`${event.created_at}-${event.action}-${event.object_id ?? "none"}-${index}`}>
+                    <td data-label="Время"><span className="api-label">created_at</span><span className="mono">{event.created_at}</span></td>
+                    <td data-label="Актёр"><span className="api-label">actor_username</span><span className="mono">{event.actor_username ?? ""}</span></td>
+                    <td data-label="Действие"><span className="api-label">action</span><code>{event.action}</code></td>
+                    <td data-label="Тип объекта"><span className="api-label">object_type</span><span className="mono">{event.object_type}</span></td>
+                    <td data-label="Идентификатор"><span className="table-id">{event.object_id ?? ""}</span></td>
+                    <td className="details" data-label="Подробности">{detailsText(event.details)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="pagination">
+            <span className="pagination-status">OFFSET {offset} · {items.length} ROWS</span>
+            <div className="panel-actions">
+              {offset > 0 ? <RackButton code="←" disabled={loading} onClick={() => turn("back")}>Назад</RackButton> : null}
+              {showNext ? <RackButton code="→" disabled={loading} onClick={() => turn("next")}>Дальше</RackButton> : null}
+            </div>
+          </div>
+        </section>
       ) : null}
-      <div className="panel-actions">
-        {offset > 0 ? (
-          <button type="button" className="btn" disabled={loading} onClick={() => turn("back")}>
-            Назад
-          </button>
-        ) : null}
-        {showNext ? (
-          <button type="button" className="btn" disabled={loading} onClick={() => turn("next")}>
-            Дальше
-          </button>
-        ) : null}
-      </div>
     </section>
   );
 }
