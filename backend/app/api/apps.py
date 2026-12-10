@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, WebSocket
 from fastapi.responses import JSONResponse, Response
 
 from app.auth.cookies import COOKIE_NAME
+from app.runtime.app_database import read_app_database
+from app.runtime.db_tunnel import issue_database_tunnel, serve_database_socket
 from app.runtime.logs import LogsUnavailable
 from app.runtime.service import (
     AppFailed,
@@ -46,6 +48,23 @@ def get_apps(request: Request) -> JSONResponse:
     except AppFailed as exc:
         return _error(exc)
     return JSONResponse(status_code=200, content=payload)
+
+
+@router.get("/api/apps/{app_id}/database")
+def get_app_database(app_id: str, request: Request) -> JSONResponse:
+    return _call(lambda: read_app_database(_session_id(request), app_id))
+
+
+@router.post("/api/apps/{app_id}/database/tunnel")
+def post_database_tunnel(app_id: str, request: Request) -> JSONResponse:
+    return _call(
+        lambda: issue_database_tunnel(_session_id(request), app_id, _origin(request)),
+    )
+
+
+@router.websocket("/api/apps/{app_id}/database/tunnel/ws")
+async def database_tunnel_socket(websocket: WebSocket, app_id: str, token: str = "") -> None:
+    await serve_database_socket(websocket, app_id, token)
 
 
 @router.get("/api/apps/{app_id}/logs")
@@ -147,6 +166,12 @@ async def _json(request: Request) -> object:
         return json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError):
         return None
+
+
+def _origin(request: Request) -> str:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("host") or ""
+    return f"{proto}://{host}"
 
 
 def _session_id(request: Request) -> UUID | None:

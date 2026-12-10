@@ -1,21 +1,21 @@
 import { NavLink } from "react-router";
+import { SlidingTabs } from "../layout/Rack";
 
 const LINKS = [
-  { to: "/admin/users", label: "Пользователи", code: "U" },
-  { to: "/admin/quotas", label: "Квоты", code: "Q" },
-  { to: "/admin/apps", label: "Приложения", code: "A" },
-  { to: "/admin/audit", label: "Журнал", code: "L" },
+  { to: "/admin/users", label: "Пользователи" },
+  { to: "/admin/quotas", label: "Квоты" },
+  { to: "/admin/apps", label: "Приложения" },
+  { to: "/admin/audit", label: "Журнал" },
 ] as const;
 
 export function AdminNav() {
   return (
-    <nav className="tabs admin-tabs" aria-label="Админка">
+    <SlidingTabs label="Админка" className="admin-tabs">
       {LINKS.map((link) => (
         <NavLink key={link.to} to={link.to}>
-          <span aria-hidden="true">[{link.code}]</span>
-          <span>{link.label}</span>
+          {link.label}
         </NavLink>
       ))}
-    </nav>
+    </SlidingTabs>
   );
 }

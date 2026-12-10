@@ -18,16 +18,27 @@ export type QuotaNumbers = Record<QuotaField, number>;
 
 export type QuotaOverrides = Record<QuotaField, number | null>;
 
+export const QUOTA_BYTE_FIELDS = [
+  "memory_bytes_per_app",
+  "memory_bytes_total",
+  "disk_bytes",
+  "max_image_bytes",
+] as const satisfies readonly QuotaField[];
+
+export function isQuotaByteField(field: QuotaField): boolean {
+  return (QUOTA_BYTE_FIELDS as readonly string[]).includes(field);
+}
+
 export const QUOTA_LABELS: Record<QuotaField, string> = {
   max_apps: "Приложений",
   max_running_apps: "Запущенных",
   cpu_millicores_per_app: "CPU на приложение, миллиядра",
-  memory_bytes_per_app: "Память на приложение, байт",
+  memory_bytes_per_app: "Память на приложение, Мбайт",
   cpu_millicores_total: "CPU суммарно, миллиядра",
-  memory_bytes_total: "Память суммарно, байт",
-  disk_bytes: "Диск, байт",
+  memory_bytes_total: "Память суммарно, Мбайт",
+  disk_bytes: "Диск, Мбайт",
   max_images: "Образов",
-  max_image_bytes: "Размер образа, байт",
+  max_image_bytes: "Размер образа, Мбайт",
 };
 
 export type QuotaProfile = {

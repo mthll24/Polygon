@@ -1,4 +1,4 @@
-"""Воркер: три потока, захват задач и ремонт осиротевших строк."""
+"""Воркер: четыре потока, захват задач и ремонт осиротевших строк."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from app.nginx.handler import handle_nginx_reload
 from app.nginx.reconcile import ROUTING_RECONCILE_SECONDS, reconcile_routes
 from app.nginx.routing import RoutingPort
 from app.quotas.models import Job
+from app.runtime.db_tunnel import serve_db_tunnels
 from app.runtime.docker_api import get_docker_client, set_docker_client
 from app.runtime.handlers import (
     handle_app_delete,
@@ -213,6 +214,18 @@ def heavy_loop(stop: threading.Event) -> None:
         _run_job(job)
 
 
+def tunnels_loop(stop: threading.Event) -> None:
+    """Канал туннеля базы. Порт на хост не публикуется. Сбой bind не роняет воркер."""
+
+    while not stop.is_set():
+        try:
+            serve_db_tunnels(stop)
+        except Exception:
+            _wait(stop, 1)
+            continue
+        return
+
+
 def logs_loop(stop: threading.Event, path: str = LOG_SOCKET_PATH) -> None:
     """Сокет логов. Нет каталога — поток ждёт, процесс не завершается."""
 
@@ -241,6 +254,7 @@ def main() -> None:
         threading.Thread(target=general_loop, name="general", args=(stop,), daemon=True),
         threading.Thread(target=heavy_loop, name="heavy", args=(stop,), daemon=True),
         threading.Thread(target=logs_loop, name="logs", args=(stop,), daemon=True),
+        threading.Thread(target=tunnels_loop, name="tunnels", args=(stop,), daemon=True),
     )
     for thread in threads:
         thread.start()

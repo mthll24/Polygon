@@ -1,0 +1,14 @@
+# Жёсткий предел S-07. Обычный стенд этот файл не подключает:
+# docker compose -f docker-compose.yml -f docker-compose.xfs.yml up --build
+services:
+  api:
+    environment:
+      QUOTA_ENFORCEMENT: xfs
+  worker:
+    environment:
+      QUOTA_ENFORCEMENT: xfs
+    cap_add:
+      - SYS_ADMIN
+    volumes:
+      - /etc/projects:/etc/projects
+      - /etc/projid:/etc/projid

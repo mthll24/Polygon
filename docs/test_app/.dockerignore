@@ -1,0 +1,7 @@
+dist
+e2e.mjs
+e2e.py
+image-card.txt
+__pycache__
+*.tar
+*.pyc

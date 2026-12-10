@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Полигон — Реестр</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=PT+Mono&family=Sofia+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --ground: #e3e9f2;
+      --paper: #ffffff;
+      --ink: #101828;
+      --band: #c9d4e4;
+      --danger: #8a2424;
+      --muted: #243044;
+      --line: #b7c3d4;
+      --ease: cubic-bezier(0.23, 1, 0.32, 1);
+      --sans: "Sofia Sans", "Segoe UI", sans-serif;
+      --mono: "PT Mono", ui-monospace, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { background: var(--ground); }
+    body {
+      margin: 0;
+      padding: 16px 16px 96px;
+      background: var(--ground);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.4;
+    }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    a { color: var(--ink); }
+    :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+    .sheet { background: var(--paper); border: 1px solid var(--line); }
+    .sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    .bar, .who, .verbs, .split { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+    .bar { justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+    .brand { font-weight: 600; text-decoration: none; }
+    nav { display: flex; gap: 16px; }
+    nav a { color: var(--muted); text-decoration: none; }
+    nav a[aria-current="page"] { color: var(--ink); font-weight: 600; }
+    .caption { margin: 0; padding: 12px 16px; color: var(--muted); border-bottom: 1px solid var(--line); }
+    .cols {
+      display: grid;
+      grid-template-columns: minmax(0, 1.2fr) minmax(7.5rem, 0.7fr) minmax(0, 1.5fr);
+      gap: 12px;
+      align-items: center;
+      width: 100%;
+      padding: 12px 16px;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      background: var(--paper);
+      text-align: left;
+    }
+    button.cols { font: inherit; cursor: pointer; }
+    button.cols:hover { background: #f3f6fa; }
+    .file-row { grid-template-columns: minmax(0, 1.2fr) minmax(0, 2.2fr); }
+    .head { color: var(--muted); font-size: 14px; font-weight: 600; }
+    .open { font-weight: 600; }
+    .band, .composer { padding: 18px 16px 22px; border-bottom: 1px solid var(--line); display: grid; gap: 12px; }
+    .band { background: var(--band); }
+    .composer { background: var(--paper); }
+    .band p { margin: 0; }
+    h1 { margin: 0; font-size: 18px; font-weight: 600; }
+    .alert { margin: 0; padding: 10px 12px; background: #f8e8e8; color: var(--danger); }
+    label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
+    input, select {
+      width: 100%;
+      min-height: 42px;
+      padding: 8px 10px;
+      border: 1px solid #243044;
+      border-radius: 4px;
+      background: #fff;
+      font-size: 16px;
+      font-weight: 400;
+    }
+    .btn {
+      min-height: 42px;
+      padding: 0 12px;
+      border: 1px solid var(--ink);
+      border-radius: 4px;
+      background: #fff;
+      color: var(--ink);
+      transition: transform 120ms var(--ease);
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn.primary { background: var(--ink); color: #fff; font-weight: 600; }
+    .btn.danger { color: var(--danger); border-color: var(--danger); }
+    .btn.quiet { border: 0; background: transparent; padding: 0; text-decoration: underline; text-underline-offset: 3px; }
+    .log {
+      margin: 0;
+      padding: 12px;
+      background: #fff;
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 14px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .login-grid { grid-template-columns: 12rem minmax(0, 1fr); }
+    .hint { margin: 0; padding: 12px 16px 16px; color: var(--muted); font-size: 14px; }
+    .rest { margin: 0; padding: 0 16px 12px; list-style: none; display: grid; gap: 4px; border-bottom: 1px solid var(--line); }
+    @media (max-width: 720px) {
+      body { padding: 8px 8px 96px; }
+      .cols, .login-grid { grid-template-columns: 1fr; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .btn { transition: none; }
+      .btn:active { transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="2026-kit.js"></script>
+  <script>
+    const K = window.DumpKit;
+
+    function current(state, id) {
+      const on = id === "apps" ? state.screen === "apps" || state.screen === "app" : state.screen === id;
+      return on ? ' aria-current="page"' : "";
+    }
+
+    function notice(state, where) {
+      if (!state.notice || state.noticeWhere !== where) return "";
+      return `<p class="alert" role="alert">${K.esc(state.notice)}</p>`;
+    }
+
+    function sheetHead(state, title) {
+      return `<header class="bar">
+        <a class="brand" href="#apps" data-act="goto" data-id="apps">Полигон</a>
+        <h1 class="sr">${title}</h1>
+        <nav aria-label="Разделы">
+          <a href="#images" data-act="goto" data-id="images"${current(state, "images")}>Образы</a>
+          <a href="#apps" data-act="goto" data-id="apps"${current(state, "apps")}>Приложения</a>
+          <a href="#admin" data-act="goto" data-id="admin"${current(state, "admin")}>Админка</a>
+        </nav>
+        <div class="who"><span>Анна Ковалёва</span><button type="button" class="btn quiet" data-act="logout">Выйти</button></div>
+      </header>`;
+    }
+
+    function quotaBlock(state) {
+      const rest = K.quota(state).slice(2).map(([name, value]) => `<li><strong>${K.esc(name)}.</strong> ${K.esc(value)}</li>`).join("");
+      return `<p class="caption"><span data-live="quota-lead">${K.esc(K.lead(state))}</span>
+        <button type="button" class="btn quiet" data-act="quota" aria-expanded="${state.quotaOpen ? "true" : "false"}">${state.quotaOpen ? "Скрыть остальные пределы" : "Остальные пределы"}</button></p>
+        ${state.quotaOpen ? `<ul class="rest">${rest}</ul>` : ""}`;
+    }
+
+    function options(state, selected) {
+      return K.readyImages(state).map((image) => `<option value="${image.id}"${image.id === selected ? " selected" : ""}>${K.esc(image.filename)}</option>`).join("");
+    }
+
+    function login(state) {
+      return `<main class="sheet" id="content">
+        <header class="bar"><span class="brand">Полигон</span><h1>Вход</h1></header>
+        ${state.loginError ? `<p class="alert" role="alert">${K.esc(state.loginError)}</p>` : ""}
+        <form data-act="login">
+          <label class="cols login-grid">Имя <input data-login="user" value="${K.esc(state.loginUser)}" autocomplete="username" required></label>
+          <label class="cols login-grid">Пароль <input type="password" data-login="pass" value="${K.esc(state.loginPass)}" autocomplete="current-password" required></label>
+          <div class="cols login-grid"><span></span><button class="btn primary" type="submit">${state.pending === "login" ? "Входим" : "Войти"}</button></div>
+        </form>
+        <p class="hint">Учётная запись корпоративного каталога. Для входа пароль polygon. Слова access, ldap и offline показывают остальные ответы службы.</p>
+      </main>`;
+    }
+
+    function bandForImage(image, asking, canDelete) {
+      return `<div class="band">
+        <p>Статус: <span>${K.esc(K.statusText(image))}</span>. Размер: ${K.bytes(image.size_bytes)} байт. Идентификатор: ${K.esc(image.id)}.</p>
+        ${image.error_message ? `<p class="alert">${K.esc(image.error_message)}</p>` : ""}
+        ${asking ? `<p>Удалить ${K.esc(image.filename)}? <button type="button" class="btn danger" data-act="image-yes">Удалить</button> <button type="button" class="btn" data-act="cancel">Оставить</button></p>` : ""}
+        ${canDelete ? `<p><button type="button" class="btn danger" data-act="image-ask" data-id="${image.id}">Удалить</button></p>` : ""}
+      </div>`;
+    }
+
+    function images(state) {
+      const rows = state.images.map((image) => {
+        const open = state.openId === image.id;
+        const removable = image.status === "ready" || image.status === "rejected";
+        const asking = state.confirm && state.confirm.type === "image" && state.confirm.id === image.id;
+        return `<button type="button" class="cols${open ? " open" : ""}" data-act="open" data-id="${image.id}" aria-expanded="${open ? "true" : "false"}">
+          <span>${K.esc(image.filename)}</span>
+          <span data-live="img-${image.id}">${K.esc(K.statusText(image))}</span>
+          <span>${K.bytes(image.size_bytes)} байт</span>
+        </button>
+        ${open || asking ? bandForImage(image, asking, removable && open && !asking) : ""}`;
+      }).join("");
+      return `<main class="sheet" id="content">
+        ${sheetHead(state, "Образы")}
+        ${quotaBlock(state)}
+        ${notice(state, "images")}
+        <div class="cols head"><span>Файл</span><span>Статус</span><span>Размер</span></div>
+        <label class="cols file-row"><span>Новый образ</span><input type="file" data-act="upload"></label>
+        ${state.images.length ? rows : `<p class="caption">Образов нет.</p>`}
+      </main>`;
+    }
+
+    function appBand(state, app) {
+      const image = state.images.find((item) => item.id === app.image_id);
+      const env = app.env.length ? app.env.map((pair) => `${pair.name}=${pair.value}`).join(", ") : "нет";
+      const asking = state.confirm && state.confirm.type === "app" && state.appId === app.id;
+      return `<div class="band">
+        <p>Сейчас: <span data-live="app-${app.id}">${K.esc(app.runtime_status)}</span>. Желаемое состояние: <span data-live="desire-${app.id}">${K.esc(app.desired_state)}</span>.</p>
+        <p><a href="${K.esc(app.url)}">${K.esc(app.url)}</a></p>
+        <p>Порт ${app.container_port}, путь ${K.esc(app.data_path)}, образ ${K.esc(image ? image.filename : app.image_id)}, окружение ${K.esc(env)}.</p>
+        ${app.runtime_status === "failed" ? `<p class="alert">Контейнер завершился при старте.</p>` : ""}
+        ${notice(state, "app")}
+        <div class="verbs">
+          <button type="button" class="btn primary" data-act="start">${state.pending === "start" ? "Запускаем" : "Старт"}</button>
+          <button type="button" class="btn" data-act="stop">${state.pending === "stop" ? "Останавливаем" : "Стоп"}</button>
+          <button type="button" class="btn" data-act="restart">${state.pending === "restart" ? "Перезапускаем" : "Перезапуск"}</button>
+          ${asking ? `<span>Удалить ${K.esc(app.slug)}? <button type="button" class="btn danger" data-act="delete-yes">Удалить</button> <button type="button" class="btn" data-act="cancel">Оставить</button></span>` : `<button type="button" class="btn danger" data-act="delete-ask">Удалить</button>`}
+        </div>
+        <form class="split" data-act="replace">
+          <label>Заменить образ <select data-replace>${options(state, app.image_id)}</select></label>
+          <button class="btn" type="submit">Заменить образ</button>
+        </form>
+        <p>Журнал, последние 200 строк</p>
+        <pre class="log">${K.esc(K.logText(app))}</pre>
+      </div>`;
+    }
+
+    function apps(state) {
+      const rows = state.apps.map((app) => {
+        const open = state.openId === app.id;
+        return `<button type="button" class="cols${open ? " open" : ""}" data-act="open" data-id="${app.id}" aria-expanded="${open ? "true" : "false"}">
+          <span>${K.esc(app.slug)}</span>
+          <span data-live="app-${app.id}">${K.esc(app.runtime_status)}</span>
+          <span>${K.esc(app.url)}</span>
+        </button>
+        ${open ? appBand(state, app) : ""}`;
+      }).join("");
+      const env = state.draft.env.map((pair, index) => `<div class="split">
+        <label>Имя переменной <input data-env="${index}" data-env-key="name" value="${K.esc(pair.name)}" autocomplete="off"></label>
+        <label>Значение <input data-env="${index}" data-env-key="value" value="${K.esc(pair.value)}" autocomplete="off"></label>
+      </div>`).join("");
+      return `<main class="sheet" id="content">
+        ${sheetHead(state, "Приложения")}
+        ${quotaBlock(state)}
+        ${notice(state, "apps")}
+        <div class="cols head"><span>Имя</span><span>Состояние</span><span>Адрес</span></div>
+        ${state.apps.length ? rows : `<p class="caption">Приложений нет.</p>`}
+        <form class="composer" data-act="create">
+          <p>Новая строка</p>
+          <label>Образ <select data-draft="imageId">${options(state, state.draft.imageId)}</select></label>
+          <div class="split">
+            <label>Имя страницы <input data-draft="slug" value="${K.esc(state.draft.slug)}" required autocomplete="off"></label>
+            <label>Порт <input data-draft="port" value="${K.esc(state.draft.port)}" inputmode="numeric" required></label>
+          </div>
+          <label>Путь данных <input data-draft="path" value="${K.esc(state.draft.path)}"></label>
+          ${env}
+          <button class="btn primary" type="submit">Создать</button>
+        </form>
+      </main>`;
+    }
+
+    function admin(state) {
+      return `<main class="sheet" id="content">
+        ${sheetHead(state, "Сотрудники")}
+        <div class="cols head"><span>Имя</span><span>Учётная запись</span><span>Квота</span></div>
+        <div class="cols"><span>Анна Ковалёва</span><span>a.kovaleva</span><span>${K.esc(K.quota(state)[0][1])}</span></div>
+        <div class="cols"><span>Борис Левин</span><span>b.levin</span><span>занято 1, предел 4</span></div>
+      </main>`;
+    }
+
+    function render(state) {
+      if (!state.authed) return login(state);
+      if (state.screen === "images") return images(state);
+      if (state.screen === "admin") return admin(state);
+      return apps(state);
+    }
+
+    K.mount(document.getElementById("root"), render);
+  </script>
+</body>
+</html>

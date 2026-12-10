@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Me } from "../api/types";
 import { RequireSession } from "./RequireSession";
-import { useCabinetSession } from "./useCabinetSession";
+import { CabinetSessionProvider, useCabinetSession } from "./useCabinetSession";
 
 const userMe: Me = {
   username: "alice",
@@ -77,7 +77,7 @@ describe("cabinet session", () => {
     const fetchMock = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) => pending);
     vi.stubGlobal("fetch", fetchMock);
 
-    const pendingHook = renderHook(() => useCabinetSession());
+    const pendingHook = renderHook(() => useCabinetSession(), { wrapper: CabinetSessionProvider });
     expect(pendingHook.result.current.ready).toBe(false);
     expect(pendingHook.result.current.isAdmin).toBe(false);
     expect(pendingHook.result.current.me).toBeNull();
@@ -97,7 +97,7 @@ describe("cabinet session", () => {
     pendingHook.unmount();
 
     fetchMock.mockResolvedValue(jsonResponse(200, userMe));
-    const userHook = renderHook(() => useCabinetSession());
+    const userHook = renderHook(() => useCabinetSession(), { wrapper: CabinetSessionProvider });
     await waitFor(() => {
       expect(userHook.result.current.ready).toBe(true);
     });
@@ -106,7 +106,7 @@ describe("cabinet session", () => {
     userHook.unmount();
 
     fetchMock.mockResolvedValue(jsonResponse(200, { ...userMe, is_admin: "true" }));
-    const stringFlag = renderHook(() => useCabinetSession());
+    const stringFlag = renderHook(() => useCabinetSession(), { wrapper: CabinetSessionProvider });
     await waitFor(() => {
       expect(stringFlag.result.current.ready).toBe(true);
     });
@@ -122,6 +122,7 @@ describe("cabinet session", () => {
     });
     render(
       <MemoryRouter initialEntries={["/images"]}>
+        <CabinetSessionProvider>
         <Path />
         <Routes>
           <Route path="/login" element={<h1>Вход</h1>} />
@@ -134,6 +135,7 @@ describe("cabinet session", () => {
             }
           />
         </Routes>
+        </CabinetSessionProvider>
       </MemoryRouter>,
     );
 

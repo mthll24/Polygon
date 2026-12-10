@@ -62,6 +62,28 @@ export type App = {
   url: string;
 };
 
+export type AppDatabase =
+  | { present: false }
+  | {
+      present: true;
+      engine: string;
+      path: string | null;
+      uri: string | null;
+      host: string | null;
+      port: number | null;
+      listen_port: number | null;
+      database: string | null;
+      username: string | null;
+      password: string | null;
+      download_path: string | null;
+    };
+
+export type DatabaseTunnel = {
+  token: string;
+  command: string;
+  expires_at: string;
+};
+
 export type CreateAppInput = {
   image_id: string;
   slug: string;

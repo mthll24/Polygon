@@ -9,6 +9,7 @@ import {
   putUserQuota,
   QUOTA_FIELDS,
   QUOTA_LABELS,
+  isQuotaByteField,
   roleText,
   type AdminFailure,
   type AdminUser,
@@ -16,7 +17,7 @@ import {
   type QuotaOverrides,
   type QuotaProfile,
 } from "./adminApi";
-import { positiveInt } from "./numbers";
+import { bytesToMegabyteInput, formatMegabyteAmount, megabytesToBytes, positiveInt } from "./numbers";
 
 const NUMBER_MESSAGE = "Число должно быть больше нуля";
 
@@ -35,7 +36,13 @@ function draftFromOverrides(overrides: QuotaOverrides): Draft {
   const draft = emptyDraft();
   for (const field of QUOTA_FIELDS) {
     const value = overrides[field];
-    draft[field] = value === null ? "" : String(value);
+    if (value === null) {
+      draft[field] = "";
+    } else if (isQuotaByteField(field)) {
+      draft[field] = bytesToMegabyteInput(value);
+    } else {
+      draft[field] = String(value);
+    }
   }
   return draft;
 }
@@ -53,7 +60,7 @@ function parseOverrides(draft: Draft): { values: QuotaOverrides | null; errors: 
     if (parsed === null) {
       errors[field] = NUMBER_MESSAGE;
     } else {
-      values[field] = parsed;
+      values[field] = isQuotaByteField(field) ? megabytesToBytes(parsed) : parsed;
     }
   }
   if (Object.keys(errors).length > 0) {
@@ -82,7 +89,7 @@ function shrinkMessage(details: unknown): string | null {
   if (used === null || requested === null) {
     return null;
   }
-  return `Занято ${used} байт. Запрошено ${requested} байт.`;
+  return `Занято ${formatMegabyteAmount(used)} Мбайт. Запрошено ${formatMegabyteAmount(requested)} Мбайт.`;
 }
 
 function failureNotice(failure: AdminFailure): string {
@@ -217,7 +224,6 @@ export function UserCardPage() {
     <section className="page" aria-label="Карточка пользователя">
       <RackHeading
         title={user === null ? "Пользователь" : user.username}
-        unit="U02"
         description="Персональная квота и профиль учётной записи."
         actions={<><RackButton code="←" onClick={() => navigate("/admin/users")}>К списку</RackButton><RackButton code="↻" disabled={busy} onClick={() => void onRefresh()}>Обновить</RackButton></>}
       />
@@ -225,7 +231,7 @@ export function UserCardPage() {
       {user !== null && profiles !== null ? (
         <>
           <section className="sheet rack-module">
-            <RackMeta unit="IDENTITY" serial={user.id} />
+            <RackMeta unit="ЗАПИСЬ" serial={user.id} />
             <dl className="facts">
               <div><dt>username</dt><dd>{user.username}</dd></div>
               <div><dt>display_name</dt><dd>{user.display_name}</dd></div>
@@ -233,16 +239,16 @@ export function UserCardPage() {
               <div><dt>profile_name</dt><dd>{user.profile_name}</dd></div>
             </dl>
             <div className="card-section">
-              <div className="section-head"><h2>Занятый диск</h2><span className="api-label">disk_bytes_used</span></div>
-              <p className="mono">Занято {user.disk_bytes_used} байт</p>
+              <div className="section-head"><h2>Занятый диск</h2></div>
+              <p className="mono">Занято {formatMegabyteAmount(user.disk_bytes_used)} Мбайт</p>
             </div>
           </section>
           <form className="sheet form-sheet rack-module" aria-label="Квота пользователя" onSubmit={(event) => void onSave(event)}>
-            <RackMeta unit="QUOTA" serial={user.id} revision="OVERRIDES" />
+            <RackMeta unit="КВОТА" serial={user.id} revision="ПЕРЕОПРЕДЕЛЕНИЯ" />
             <div className="card-section">
-              <div className="section-head"><h2>Профиль и девять переопределений</h2><span className="api-label">PUT /quota</span></div>
+              <div className="section-head"><h2>Профиль и девять переопределений</h2></div>
               <label className="field">
-                <span>Профиль <code>profile_id</code></span>
+                <span>Профиль</span>
                 <select value={profileId} onChange={(event) => setProfileId(event.target.value)}>
                   {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
                 </select>
@@ -253,15 +259,19 @@ export function UserCardPage() {
                 {QUOTA_FIELDS.map((field) => (
                   <div key={field} className="field-with-error">
                     <label className="field">
-                      <span>{QUOTA_LABELS[field]} <code>overrides.{field}</code></span>
+                      <span>{QUOTA_LABELS[field]}</span>
                       <input aria-label={QUOTA_LABELS[field]} type="text" value={draft[field]} onChange={(event) => setField(field, event.target.value)} inputMode="numeric" autoComplete="off" spellCheck={false} />
-                      {selectedProfile !== null ? <small className="field-hint">из профиля: {selectedProfile[field]}</small> : null}
+                      {selectedProfile !== null ? (
+                        <small className="field-hint">
+                          из профиля: {isQuotaByteField(field) ? bytesToMegabyteInput(selectedProfile[field]) : selectedProfile[field]}
+                        </small>
+                      ) : null}
                     </label>
                     {fieldErrors[field] !== undefined ? <p className="error-text">{fieldErrors[field]}</p> : null}
                   </div>
                 ))}
               </div>
-              <p className="form-footnote" style={{ marginTop: 14 }}>Пустое поле отправляется как null: применяется значение профиля. Числа — миллиядра и байты, только больше нуля.</p>
+              <p className="form-footnote" style={{ marginTop: 14 }}>Пустое поле отправляется как null: применяется значение профиля. Числа — миллиядра и мегабайты, только больше нуля.</p>
             </div>
             <div className="card-section">
               <div className="panel-actions"><RackButton code="PUT" variant="primary" type="submit" disabled={busy}>{busy ? "Сохранение…" : "Сохранить"}</RackButton></div>

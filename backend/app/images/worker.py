@@ -23,7 +23,7 @@ from app.quotas.models import Job
 from app.runtime.docker_api import LocalImageError, forget_local_image
 
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
-_MISSING_TAG = ("manifest unknown", "name unknown", "not found")
+_MISSING_TAG = ("manifest unknown", "name unknown", "not found", "may not exist")
 _ERROR_LIMIT = 4000
 
 

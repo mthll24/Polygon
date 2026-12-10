@@ -38,6 +38,7 @@ class Actor:
     user_id: UUID
     is_user: bool
     is_admin: bool
+    break_glass: bool
 
 
 def create_image(session_id: UUID | None, filename: str, size_bytes: int) -> Image:
@@ -45,7 +46,7 @@ def create_image(session_id: UUID | None, filename: str, size_bytes: int) -> Ima
 
     with bound_session() as db:
         actor = load_actor(session_id)
-        if not actor.is_user:
+        if not actor.is_user and not actor.break_glass:
             raise ImageFailed(403, "forbidden", FORBIDDEN_MESSAGE)
         user = db.scalar(_lock(select(User).where(User.id == actor.user_id), db))
         if user is None:
@@ -196,7 +197,12 @@ def load_actor(session_id: UUID | None) -> Actor:
     user = current_session().get(User, row.user_id)
     if user is None:
         raise ImageFailed(401, "unauthenticated", SESSION_MESSAGE)
-    return Actor(user_id=user.id, is_user=bool(row.is_user), is_admin=bool(row.is_admin))
+    return Actor(
+        user_id=user.id,
+        is_user=bool(row.is_user),
+        is_admin=bool(row.is_admin),
+        break_glass=user.ad_object_guid is None,
+    )
 
 
 def session_uuid(cookie: str | None) -> UUID | None:

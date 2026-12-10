@@ -80,7 +80,7 @@ def forget_reference(ref: str) -> None:
     try:
         remove(ref, force=False)
     except Exception as exc:
-        if is_image_busy(exc):
+        if is_image_busy(exc) or is_missing(exc):
             return
         raise LocalImageError(str(exc)) from exc
 

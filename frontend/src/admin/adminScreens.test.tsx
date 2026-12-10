@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiRequest } from "../api/client";
 import { cabinetRouter } from "../router";
+import { CabinetSessionProvider } from "../session/useCabinetSession";
 
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
@@ -21,7 +22,7 @@ type Call = {
 const USER_ID = "00000000-0000-4000-8000-000000000001";
 const PROFILE_ID = "00000000-0000-4000-8000-000000000002";
 const USER_URL = `/api/admin/users/${USER_ID}`;
-const SHRINK_TEXT = "Занято 100 байт. Запрошено 50 байт.";
+const SHRINK_TEXT = "Занято 0 Мбайт. Запрошено 0 Мбайт.";
 
 const FORBIDDEN_PATHS = [
   "/admin",
@@ -154,9 +155,95 @@ function bodyOf(init?: RequestInit): string | null {
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      {cabinetRouter()}
+      <CabinetSessionProvider>{cabinetRouter()}</CabinetSessionProvider>
     </MemoryRouter>,
   );
+}
+
+const TEAM_ID = "00000000-0000-4000-8000-000000000003";
+const APP_ID = "00000000-0000-4000-8000-000000000004";
+const IMAGE_ID = "00000000-0000-4000-8000-000000000005";
+
+function teamProfile(): unknown {
+  const profile = profileBody();
+  if (typeof profile !== "object" || profile === null) {
+    return profile;
+  }
+  return { ...profile, id: TEAM_ID, name: "team", is_default: false };
+}
+
+function adminApp(): unknown {
+  return {
+    id: APP_ID,
+    owner_username: "ivan",
+    slug: "demo",
+    desired_state: "running",
+    runtime_status: "running",
+  };
+}
+
+function adminImage(): unknown {
+  return {
+    id: IMAGE_ID,
+    owner_username: "ivan",
+    status: "ready",
+    digest: "sha256:abc",
+  };
+}
+
+function emptyResponse(status: number): Response {
+  return new Response(null, { status });
+}
+
+function isE821Call(call: Call): boolean {
+  const { method, url } = call;
+  if (method === "GET" && (url === "/api/admin/quota-profiles" || url === "/api/admin/users" || url === "/api/admin/apps" || url === "/api/admin/images")) {
+    return true;
+  }
+  if (method === "POST" && url === "/api/admin/quota-profiles") {
+    return true;
+  }
+  if (method === "PATCH" && /^\/api\/admin\/quota-profiles\/[^/]+$/.test(url)) {
+    return true;
+  }
+  if (method === "POST" && /^\/api\/admin\/quota-profiles\/[^/]+\/default$/.test(url)) {
+    return true;
+  }
+  if (method === "GET" && /^\/api\/admin\/users\/[^/]+$/.test(url)) {
+    return true;
+  }
+  if (method === "PUT" && /^\/api\/admin\/users\/[^/]+\/quota$/.test(url)) {
+    return true;
+  }
+  if (method === "POST" && /^\/api\/admin\/apps\/[^/]+\/stop$/.test(url)) {
+    return true;
+  }
+  if (method === "DELETE" && /^\/api\/admin\/apps\/[^/]+$/.test(url)) {
+    return true;
+  }
+  if (method === "DELETE" && /^\/api\/admin\/images\/[^/]+$/.test(url)) {
+    return true;
+  }
+  if (method === "GET" && /^\/api\/admin\/audit\?limit=50&offset=\d+$/.test(url)) {
+    return true;
+  }
+  return false;
+}
+
+function isCabinetFetch(url: string): boolean {
+  if (url === "/api/me" || url === "/api/session" || url.startsWith("/api/session/") || url.startsWith("/api/session?")) {
+    return true;
+  }
+  if (url === "/api/apps" || url.startsWith("/api/apps/") || url.startsWith("/api/apps?")) {
+    return true;
+  }
+  if (url === "/api/images" || url.startsWith("/api/images/") || url.startsWith("/api/images?")) {
+    return true;
+  }
+  if (url === "/api/tus" || url.startsWith("/api/tus/") || url.startsWith("/api/tus?")) {
+    return true;
+  }
+  return false;
 }
 
 function install(handler: (url: string, method: string, body: string | null) => Response): Call[] {
@@ -230,7 +317,7 @@ describe("admin screens", () => {
       return jsonResponse(500, envelope("unexpected", "не ждали"));
     });
     renderAt(`/admin/users/${USER_ID}`);
-    const disk = (await screen.findByLabelText("Диск, байт")) as HTMLInputElement;
+    const disk = (await screen.findByLabelText("Диск, Мбайт")) as HTMLInputElement;
     const getsBefore = calls.filter((call) => call.method === "GET" && call.url === USER_URL).length;
     fireEvent.change(disk, { target: { value: "50" } });
     fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
@@ -241,10 +328,10 @@ describe("admin screens", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Обновить" }));
     await waitFor(() => {
-      expect((screen.getByLabelText("Диск, байт") as HTMLInputElement).value).toBe("");
+      expect((screen.getByLabelText("Диск, Мбайт") as HTMLInputElement).value).toBe("");
     });
     expect(screen.queryByText(SHRINK_TEXT)).toBeNull();
-    expect(screen.queryByText(/Запрошено 50 байт/)).toBeNull();
+    expect(screen.queryByText(/Запрошено 0 Мбайт/)).toBeNull();
   });
 
   it("test_e8_20", async () => {
@@ -288,6 +375,114 @@ describe("admin screens", () => {
       renderAt(page.path);
       expect(await screen.findByRole("heading", { name: page.heading })).toBeTruthy();
       expect(document.querySelector('input[type="password"]')).toBeNull();
+    }
+  });
+
+  it("test_e8_21", async () => {
+    const calls = install((url, method) => {
+      if (method === "GET" && url === "/api/me") {
+        return jsonResponse(200, me(true));
+      }
+      if (method === "GET" && url === "/api/admin/quota-profiles") {
+        return jsonResponse(200, { items: [profileBody(), teamProfile()] });
+      }
+      if (method === "PATCH" && url.startsWith("/api/admin/quota-profiles/")) {
+        return emptyResponse(204);
+      }
+      if (method === "POST" && url.endsWith("/default")) {
+        return emptyResponse(204);
+      }
+      if (method === "GET" && url === "/api/admin/users") {
+        return jsonResponse(200, { items: [userBody()] });
+      }
+      if (method === "GET" && url === USER_URL) {
+        return jsonResponse(200, userBody());
+      }
+      if (method === "PUT" && url.endsWith("/quota")) {
+        return emptyResponse(204);
+      }
+      if (method === "GET" && url === "/api/admin/apps") {
+        return jsonResponse(200, { items: [adminApp()] });
+      }
+      if (method === "POST" && url.endsWith("/stop")) {
+        return emptyResponse(204);
+      }
+      if (method === "DELETE" && url.startsWith("/api/admin/apps/")) {
+        return emptyResponse(204);
+      }
+      if (method === "GET" && url === "/api/admin/images") {
+        return jsonResponse(200, { items: [adminImage()] });
+      }
+      if (method === "DELETE" && url.startsWith("/api/admin/images/")) {
+        return emptyResponse(204);
+      }
+      if (method === "GET" && url.startsWith("/api/admin/audit?")) {
+        return jsonResponse(200, { items: [auditItem()] });
+      }
+      return jsonResponse(500, envelope("unexpected", url));
+    });
+
+    renderAt("/admin/apps");
+    expect(await screen.findByRole("heading", { name: "Приложения" })).toBeTruthy();
+    await waitFor(() => {
+      expect(calls.some((call) => call.url === "/api/admin/apps")).toBe(true);
+    });
+    calls.length = 0;
+
+    const adminNav = () => within(screen.getByRole("navigation", { name: "Админка" }));
+    fireEvent.click(adminNav().getByRole("link", { name: "Квоты" }));
+    expect(await screen.findByRole("heading", { name: "Квоты" })).toBeTruthy();
+    const profileApps = screen.getByLabelText("default: Приложений");
+    fireEvent.change(profileApps, { target: { value: "6" } });
+    const profileBlock = profileApps.closest(".profile-quota");
+    if (!(profileBlock instanceof HTMLElement)) {
+      throw new Error("profile block is missing");
+    }
+    fireEvent.click(within(profileBlock).getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => {
+      expect(calls.some((call) => call.method === "PATCH")).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Сделать профилем по умолчанию" }));
+    await waitFor(() => {
+      expect(calls.some((call) => call.url.endsWith("/default"))).toBe(true);
+    });
+
+    fireEvent.click(adminNav().getByRole("link", { name: "Пользователи" }));
+    fireEvent.click(await screen.findByRole("link", { name: "ivan" }));
+    const userApps = await screen.findByLabelText("Приложений");
+    fireEvent.change(userApps, { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => {
+      expect(calls.some((call) => call.method === "PUT")).toBe(true);
+    });
+
+    fireEvent.click(adminNav().getByRole("link", { name: "Приложения" }));
+    const fleet = await screen.findByRole("region", { name: "Приложения" });
+    fireEvent.click(within(fleet).getByRole("button", { name: "Остановить" }));
+    await waitFor(() => {
+      expect(calls.some((call) => call.url.endsWith("/stop"))).toBe(true);
+    });
+    fireEvent.click(within(fleet).getByRole("button", { name: "Удалить" }));
+    const dialog = await screen.findByRole("dialog", { name: "Удаление приложения" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Удалить" }));
+    await waitFor(() => {
+      expect(calls.some((call) => call.method === "DELETE" && call.url.startsWith("/api/admin/apps/"))).toBe(true);
+    });
+
+    const images = screen.getByRole("region", { name: "Образы" });
+    fireEvent.click(within(images).getByRole("button", { name: "Удалить" }));
+    await waitFor(() => {
+      expect(calls.some((call) => call.method === "DELETE" && call.url.startsWith("/api/admin/images/"))).toBe(true);
+    });
+
+    fireEvent.click(adminNav().getByRole("link", { name: "Журнал" }));
+    expect(await screen.findByText("quota.assigned")).toBeTruthy();
+
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) {
+      expect(isE821Call(call), `${call.method} ${call.url}`).toBe(true);
+      expect(isCabinetFetch(call.url), call.url).toBe(false);
     }
   });
 });

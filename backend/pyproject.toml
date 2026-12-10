@@ -13,6 +13,7 @@ dependencies = [
     "ldap3",
     "argon2-cffi",
     "docker",
+    "websockets",
 ]
 
 [project.optional-dependencies]

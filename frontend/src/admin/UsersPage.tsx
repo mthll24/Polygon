@@ -1,20 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { RackHeading, RackMeta } from "../layout/Rack";
-import {  failureText,
+import { counted, RackHeading, RackMeta } from "../layout/Rack";
+import {
+  failureText,
   listUsers,
   QUOTA_FIELDS,
   QUOTA_LABELS,
+  isQuotaByteField,
   roleText,
   type AdminUser,
   type QuotaField,
 } from "./adminApi";
+import { bytesToMegabyteInput, formatMegabyteAmount } from "./numbers";
 
-function overrideText(value: number | null): string {
+function overrideText(field: QuotaField, value: number | null): string {
   if (value === null) {
     return "из профиля";
   }
-  return String(value);
+  return isQuotaByteField(field) ? bytesToMegabyteInput(value) : String(value);
 }
 
 function userPath(id: string): string {
@@ -46,15 +49,14 @@ export function UsersPage() {
 
   return (
     <section className="page" aria-label="Пользователи">
-      <RackHeading title="Пользователи" unit="U01" description="Пользователи AD, которые уже входили. Роли зафиксированы на момент последнего входа." />
+      <RackHeading title="Пользователи" description="Пользователи AD, которые уже входили. Роли зафиксированы на момент последнего входа." />
       {notice !== null ? <p className="notice" role="alert">{notice}</p> : null}
       {items !== null ? (
         <section className="sheet rack-module">
-          <RackMeta unit="DIRECTORY" serial="ADMIN USERS" revision={`${items.length} IDENTITIES`} />
+          <RackMeta unit="КАТАЛОГ" serial="ПОЛЬЗОВАТЕЛИ" revision={counted(items.length, ["учётная запись", "учётные записи", "учётных записей"])} />
           <div className="card-section">
             <div className="section-head">
               <h2>Учётные записи и переопределения</h2>
-              <span className="api-label">GET /api/admin/users</span>
             </div>
             <p className="muted">Пустое переопределение означает «из профиля». Откройте имя пользователя для редактирования квоты.</p>
           </div>
@@ -62,27 +64,27 @@ export function UsersPage() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th scope="col"><span className="api-label">username</span>Имя</th>
-                  <th scope="col"><span className="api-label">display_name</span>Отображаемое имя</th>
-                  <th scope="col"><span className="api-label">is_user / is_admin</span>Роли на момент последнего входа</th>
-                  <th scope="col"><span className="api-label">profile_name</span>Профиль</th>
+                  <th scope="col">Имя</th>
+                  <th scope="col">Отображаемое имя</th>
+                  <th scope="col">Роли на момент последнего входа</th>
+                  <th scope="col">Профиль</th>
                   {QUOTA_FIELDS.map((field: QuotaField) => (
-                    <th key={field} scope="col"><span className="api-label">overrides.{field}</span>{QUOTA_LABELS[field]}</th>
+                    <th key={field} scope="col">{QUOTA_LABELS[field]}</th>
                   ))}
-                  <th scope="col"><span className="api-label">disk_bytes_used</span>Занятый диск</th>
+                  <th scope="col">Занятый диск</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((user) => (
                   <tr key={user.id}>
                     <td data-label="Имя"><Link className="table-link" to={userPath(user.id)}>{user.username}</Link><span className="table-id">{user.id}</span></td>
-                    <td data-label="Отображаемое имя"><span className="api-label">display_name</span>{user.display_name}</td>
-                    <td data-label="Роли на момент последнего входа"><span className="api-label">is_user / is_admin</span>{roleText(user.is_user, user.is_admin)}</td>
-                    <td data-label="Профиль"><span className="api-label">profile_name</span><span className="mono">{user.profile_name}</span></td>
+                    <td data-label="Отображаемое имя">{user.display_name}</td>
+                    <td data-label="Роли на момент последнего входа">{roleText(user.is_user, user.is_admin)}</td>
+                    <td data-label="Профиль"><span className="mono">{user.profile_name}</span></td>
                     {QUOTA_FIELDS.map((field) => (
-                      <td key={field} data-label={QUOTA_LABELS[field]}><span className="api-label">overrides.{field}</span><span className="mono">{overrideText(user.overrides[field])}</span></td>
+                      <td key={field} data-label={QUOTA_LABELS[field]}><span className="mono">{overrideText(field, user.overrides[field])}</span></td>
                     ))}
-                    <td data-label="Занятый диск"><span className="api-label">disk_bytes_used</span><span className="mono">{user.disk_bytes_used} байт</span></td>
+                    <td data-label="Занятый диск"><span className="mono">{formatMegabyteAmount(user.disk_bytes_used)} Мбайт</span></td>
                   </tr>
                 ))}
               </tbody>

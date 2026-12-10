@@ -19,7 +19,6 @@ x-platform-env: &platform-env
   AD_USER_FILTER: ${AD_USER_FILTER}
   BREAK_GLASS_ENABLED: ${BREAK_GLASS_ENABLED}
   BREAK_GLASS_USERNAME: ${BREAK_GLASS_USERNAME}
-  BREAK_GLASS_PASSWORD_HASH: ${BREAK_GLASS_PASSWORD_HASH}
   REGISTRY_URL: ${REGISTRY_URL}
   REGISTRY_NAMESPACE: ${REGISTRY_NAMESPACE}
   SKOPEO_BIN: ${SKOPEO_BIN}
@@ -89,6 +88,7 @@ services:
       - "${VOLUMES_ROOT}:${VOLUMES_ROOT}"
       - "${UPLOADS_ROOT}:${UPLOADS_ROOT}"
       - "${NGINX_APPS_DIR}:${NGINX_APPS_DIR}"
+      - platform-run:/run/platform
     networks:
       - platform
     depends_on:
@@ -118,6 +118,8 @@ services:
       - "${UPLOADS_ROOT}:${UPLOADS_ROOT}"
       - "${NGINX_APPS_DIR}:${NGINX_APPS_DIR}"
       - "/var/run/docker.sock:/var/run/docker.sock"
+      - platform-run:/run/platform
+      - "./nginx/app.conf.template:/nginx/app.conf.template:ro"
     networks:
       - platform
       - apps
@@ -135,6 +137,7 @@ services:
     image: dump-nginx:local
     container_name: ${NGINX_CONTAINER_NAME}
     ports:
+      - "80:80"
       - "8080:80"
     environment:
       NGINX_APPS_DIR: ${NGINX_APPS_DIR}
@@ -163,3 +166,4 @@ networks:
 volumes:
   postgres-data:
   registry-data:
+  platform-run:

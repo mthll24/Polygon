@@ -798,6 +798,43 @@ def asgi(
     return status, reads["n"], payload
 
 
+def directory_admin_cookie(world: World) -> str:
+    """Сессия AD-администратора: objectGUID задан, ``is_user`` ложен."""
+
+    now = datetime.now(timezone.utc)
+    user_id = uuid4()
+    session_id = uuid4()
+    with Session(world.engine) as db:
+        db.add(
+            User(
+                id=user_id,
+                ad_object_guid=uuid4(),
+                username=f"ad-admin-{user_id.hex[:8]}",
+                display_name="AD admin",
+                is_user=False,
+                is_admin=True,
+                volume_path=f"/volumes/{user_id}",
+                created_at=now,
+                last_login_at=now,
+                quota_profile_id=world.profile_id,
+            )
+        )
+        db.flush()
+        db.add(
+            SessionRow(
+                id=session_id,
+                user_id=user_id,
+                is_user=False,
+                is_admin=True,
+                created_at=now,
+                expires_at=now + timedelta(hours=2),
+                revoked_at=None,
+            )
+        )
+        db.commit()
+    return str(session_id)
+
+
 def test_e4_01_create_requires_user_session(world: World) -> None:
     before = image_count(world)
     missing = call(world, "POST", "/api/images", who="none", body={"filename": "a.tar", "size_bytes": 4})
@@ -820,9 +857,18 @@ def test_e4_01_create_requires_user_session(world: World) -> None:
         body={"filename": "a.tar", "size_bytes": 4},
     )
     assert_error(wrong, 403, "forbidden", HEADER_MESSAGE)
-    admin = call(world, "POST", "/api/images", who="admin", body={"filename": "a.tar", "size_bytes": 4})
-    assert_error(admin, 403, "forbidden", FORBIDDEN_MESSAGE)
+    denied = world.client.post(
+        "/api/images",
+        json={"filename": "a.tar", "size_bytes": 4},
+        headers={"X-Requested-With": "platform"},
+        cookies={COOKIE_NAME: directory_admin_cookie(world)},
+    )
+    assert_error(denied, 403, "forbidden", FORBIDDEN_MESSAGE)
     assert image_count(world) == before
+    created = call(world, "POST", "/api/images", who="admin", body={"filename": "a.tar", "size_bytes": 4})
+    assert created.status_code == 201
+    assert created.json()["status"] == "uploading"
+    assert image_count(world) == before + 1
 
 
 def test_e4_02_size_and_filename_validation(world: World) -> None:

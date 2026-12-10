@@ -4,7 +4,9 @@ import { errorText } from "../api/errors";
 import {
   deleteApp,
   getApp,
+  getAppDatabase,
   getAppLogs,
+  openDatabaseTunnel,
   listImages,
   replaceAppImage,
   restartApp,
@@ -12,7 +14,7 @@ import {
   stopApp,
 } from "../api/resources";
 import type { ApiResult } from "../api/resources";
-import type { App, Image } from "../api/types";
+import type { App, AppDatabase, Image } from "../api/types";
 import { cabinetPaths } from "../paths";
 import { RackButton, RackMeta } from "../layout/Rack";
 import { needsPolling } from "./appPolling";
@@ -28,6 +30,50 @@ function imageLabel(image: Image): string {
   return image.id;
 }
 
+function pushFact(
+  facts: { label: string; value: string }[],
+  label: string,
+  value: string | null | undefined,
+): void {
+  if (typeof value === "string" && value !== "") {
+    facts.push({ label, value });
+  }
+}
+
+function serverEngine(engine: string): boolean {
+  return engine === "postgres" || engine === "mysql";
+}
+
+function downloadHref(pageUrl: string, downloadPath: string): string {
+  const base = pageUrl.endsWith("/") ? pageUrl.slice(0, -1) : pageUrl;
+  return `${base}${downloadPath}`;
+}
+
+function databaseFacts(database: AppDatabase & { present: true }): { label: string; value: string }[] {
+  const facts: { label: string; value: string }[] = [{ label: "Движок", value: database.engine }];
+  if (serverEngine(database.engine)) {
+    pushFact(facts, "База", database.database);
+    pushFact(facts, "Пользователь", database.username);
+    pushFact(facts, "Пароль", database.password);
+    return facts;
+  }
+  if (database.engine === "sqlite") {
+    pushFact(facts, "Файл", database.path);
+    pushFact(facts, "Строка подключения", database.uri);
+    return facts;
+  }
+  pushFact(facts, "Строка подключения", database.uri);
+  pushFact(facts, "Файл", database.path);
+  pushFact(facts, "Сервер", database.host);
+  if (database.port !== null) {
+    facts.push({ label: "Порт", value: String(database.port) });
+  }
+  pushFact(facts, "База", database.database);
+  pushFact(facts, "Пользователь", database.username);
+  pushFact(facts, "Пароль", database.password);
+  return facts;
+}
+
 export function AppPage() {
   const params = useParams();
   const id = params.id ?? "";
@@ -38,6 +84,7 @@ export function AppPage() {
   idRef.current = id;
   const aliveRef = useRef(true);
   const [app, setApp] = useState<App | null>(null);
+  const [database, setDatabase] = useState<AppDatabase | null>(null);
   const [logs, setLogs] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [logsError, setLogsError] = useState<string | null>(null);
@@ -47,6 +94,9 @@ export function AppPage() {
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [copyError, setCopyError] = useState(false);
+  const [tunnelCommand, setTunnelCommand] = useState<string | null>(null);
+  const [tunnelError, setTunnelError] = useState<string | null>(null);
+  const [tunnelBusy, setTunnelBusy] = useState(false);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -75,6 +125,28 @@ export function AppPage() {
         setError(null);
         setApp(appResult.data);
         setNow(Date.now());
+        if (appResult.data.runtime_status === "running") {
+          const databaseResult = await getAppDatabase(requestedId);
+          if (!aliveRef.current || idRef.current !== requestedId) {
+            return;
+          }
+          if (!databaseResult.ok) {
+            if (databaseResult.status === 401) {
+              navigateRef.current(cabinetPaths.login, { replace: true });
+              return;
+            }
+            setDatabase(null);
+            setTunnelCommand(null);
+          } else if (databaseResult.data.present) {
+            setDatabase(databaseResult.data);
+          } else {
+            setDatabase(null);
+            setTunnelCommand(null);
+          }
+        } else {
+          setDatabase(null);
+          setTunnelCommand(null);
+        }
       }
       if (!aliveRef.current || idRef.current !== requestedId) {
         return;
@@ -99,9 +171,12 @@ export function AppPage() {
 
   useEffect(() => {
     setApp(null);
+    setDatabase(null);
     setLogs("");
     setError(null);
     setLogsError(null);
+    setTunnelCommand(null);
+    setTunnelError(null);
     setLastActionAt(null);
     setNow(Date.now());
     void load();
@@ -134,6 +209,37 @@ export function AppPage() {
 
   const active = app !== null && needsPolling(app, lastActionAt, now);
   useTwoSecondPoll(active, load);
+
+  async function requestTunnel(): Promise<void> {
+    if (id === "") {
+      return;
+    }
+    setTunnelBusy(true);
+    setTunnelError(null);
+    try {
+      const result = await openDatabaseTunnel(id);
+      if (!aliveRef.current || idRef.current !== id) {
+        return;
+      }
+      if (!result.ok) {
+        if (result.status === 401) {
+          navigateRef.current(cabinetPaths.login, { replace: true });
+          return;
+        }
+        setTunnelError(errorText(result.status, result.body));
+        return;
+      }
+      setTunnelCommand(result.data.command);
+    } catch {
+      if (aliveRef.current) {
+        setTunnelError("Нет ответа от сервера");
+      }
+    } finally {
+      if (aliveRef.current) {
+        setTunnelBusy(false);
+      }
+    }
+  }
 
   async function mutate(action: () => Promise<ApiResult<unknown>>, follow: FollowUp): Promise<void> {
     if (id === "") {
@@ -221,9 +327,9 @@ export function AppPage() {
             <span className="unit-id">APP-{app.id.toUpperCase()}</span>
           </div>
           <div className="unit-specs">
-            <div className="unit-spec"><span className="api-label">desired_state</span><span className="value"><StatusBadge tone={desiredTone(app.desired_state)} value={app.desired_state} /></span></div>
-            <div className="unit-spec"><span className="api-label">container_port</span><span className="value">{app.container_port}</span></div>
-            <div className="unit-spec"><span className="api-label">data_path</span><span className="value">{app.data_path}</span></div>
+            <div className="unit-spec"><span className="api-label">Состояние</span><span className="value"><StatusBadge tone={desiredTone(app.desired_state)} value={app.desired_state} /></span></div>
+            <div className="unit-spec"><span className="api-label">Порт</span><span className="value">{app.container_port}</span></div>
+            <div className="unit-spec"><span className="api-label">Путь данных</span><span className="value">{app.data_path}</span></div>
           </div>
         </div>
         <div className="control-deck">
@@ -248,10 +354,10 @@ export function AppPage() {
         </dl>
         <div className="detail-split">
           <section className="detail-pane" aria-label="Замена образа">
-            <div className="section-head"><h2>Замена образа</h2><span className="api-label">PUT /image</span></div>
+            <div className="section-head"><h2>Замена образа</h2></div>
             <div className="image-selector">
               <label className="field">
-                <span>Новый образ <code>image_id · status = ready</code></span>
+                <span>Новый образ</span>
                 <select aria-label="Новый образ" value={nextImageId} onChange={(event) => setNextImageId(event.target.value)}>
                   <option value="">Выберите образ</option>
                   {readyImages.map((image) => <option key={image.id} value={image.id}>{imageLabel(image)}</option>)}
@@ -262,7 +368,7 @@ export function AppPage() {
             <p className="form-footnote" style={{ marginTop: 12 }}>Slug, адрес и каталог данных сохраняются.</p>
           </section>
           <section className="detail-pane" aria-label="Окружение">
-            <div className="section-head"><h2>Окружение</h2><span className="api-label">env · {app.env.length} VARS</span></div>
+            <div className="section-head"><h2>Окружение</h2><span className="meta">{app.env.length}</span></div>
             {app.env.length > 0 ? (
               <ul className="env-list">
                 {app.env.map((pair, index) => (
@@ -273,6 +379,33 @@ export function AppPage() {
           </section>
         </div>
       </section>
+      {database !== null && database.present ? (
+        <section className="sheet rack-module" aria-label="Подключение к базе">
+          <div className="section-head"><h2>Подключение к базе</h2></div>
+          <dl className="facts">
+            {databaseFacts(database).map((fact) => (
+              <div key={fact.label}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>
+            ))}
+          </dl>
+          {database.engine === "sqlite" && typeof database.download_path === "string" && database.download_path.startsWith("/") ? (
+            <p className="form-footnote">
+              <a className="addr" href={downloadHref(app.url, database.download_path)}>Скачать файл базы</a>
+              {" "}Это копия для IDE, не живой сервер.
+            </p>
+          ) : null}
+          {serverEngine(database.engine) && typeof database.listen_port === "number" ? (
+            <div>
+              <RackButton code="DB" disabled={tunnelBusy} onClick={() => void requestTunnel()}>Команда туннеля</RackButton>
+              {tunnelError !== null ? <p className="notice" role="alert">{tunnelError}</p> : null}
+              {tunnelCommand !== null ? <pre className="log" aria-label="Команда подключения">{tunnelCommand}</pre> : null}
+              <p className="form-footnote">
+                <a className="addr" href="/polygon-db.mjs" download>polygon-db.mjs</a>
+                {" "}После запуска команды в IDE указывают хост 127.0.0.1 и порт, который команда напечатала.
+              </p>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
       <section className="terminal rack-module" aria-label="Журнал">
         <div className="terminal-head">
           <h2><span className="terminal-tag">[STDOUT]</span> Журнал · tail=200</h2>

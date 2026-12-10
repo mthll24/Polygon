@@ -1,5 +1,5 @@
 import { apiJson, apiRequest, readResponseBody } from "./client";
-import type { App, CreateAppInput, Image, Me } from "./types";
+import type { App, AppDatabase, CreateAppInput, DatabaseTunnel, Image, Me } from "./types";
 
 export type ApiSuccess<T> = {
   ok: true;
@@ -123,6 +123,14 @@ export function createApp(body: CreateAppInput): Promise<ApiResult<App>> {
 
 export function getApp(id: string): Promise<ApiResult<App>> {
   return sendGet<App>(appItemPath(id));
+}
+
+export function getAppDatabase(id: string): Promise<ApiResult<AppDatabase>> {
+  return sendGet<AppDatabase>(appItemPath(id, "/database"));
+}
+
+export function openDatabaseTunnel(id: string): Promise<ApiResult<DatabaseTunnel>> {
+  return sendJson<DatabaseTunnel>(appItemPath(id, "/database/tunnel"), "POST", {});
 }
 
 export function startApp(id: string): Promise<ApiResult<null>> {

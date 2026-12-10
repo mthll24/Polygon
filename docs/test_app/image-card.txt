@@ -1,0 +1,5 @@
+container_port: 8080
+data_path: /data
+env:
+archive: dist/image.tar
+listen: 0.0.0.0:8080

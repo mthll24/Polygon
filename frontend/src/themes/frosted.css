@@ -1,0 +1,624 @@
+/* Frosted Dark Glass. Включается на <html data-theme="frosted">.
+   Без атрибута остаётся светлая тема Control Rack из cabinet.css. */
+
+html[data-theme="frosted"] {
+  color-scheme: dark;
+  --bg-canvas: #16222e;
+  --bg-surface: rgba(255, 255, 255, 0.06);
+  --bg-subtle: rgba(255, 255, 255, 0.09);
+  --bg-inverse: rgba(18, 25, 34, 0.72);
+  --bg-input: rgba(13, 18, 24, 0.45);
+  --bg-header: rgba(255, 255, 255, 0.08);
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #94a3b8;
+  --accent-signal: #2b90d9;
+  --accent-signal-hover: #38a1ec;
+  --accent-signal-bg: rgba(43, 144, 217, 0.16);
+  --border-hairline: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --line-row: rgba(255, 255, 255, 0.06);
+  --hover-row: rgba(255, 255, 255, 0.04);
+  --led-ready: #2ecc71;
+  --status-ok: #2ecc71;
+  --status-ok-bg: rgba(46, 204, 113, 0.16);
+  --status-warn: #f39c12;
+  --status-warn-bg: rgba(243, 156, 18, 0.16);
+  --status-danger: #e74c3c;
+  --status-danger-bg: rgba(231, 76, 60, 0.16);
+  --radius-sm: 6px;
+  --bg-page: linear-gradient(135deg, #16222e 0%, #1f2a38 45%, #2c2538 100%);
+  background: var(--bg-page);
+  min-height: 100%;
+}
+
+html[data-theme="frosted"] body {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+html[data-theme="frosted"] #root {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-theme="frosted"] :focus-visible {
+  outline-color: var(--accent-signal);
+}
+
+html[data-theme="frosted"] h1 {
+  letter-spacing: -0.02em;
+  text-transform: none;
+}
+
+html[data-theme="frosted"] .rack-heading h1,
+html[data-theme="frosted"] .forbidden h1,
+html[data-theme="frosted"] .unit-title-row h1 {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+html[data-theme="frosted"] .unit-title-row h1 {
+  font-family: var(--font-mono);
+  letter-spacing: -0.03em;
+}
+
+html[data-theme="frosted"] h2,
+html[data-theme="frosted"] h3 {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-primary);
+}
+
+html[data-theme="frosted"] .app-frame,
+html[data-theme="frosted"] .page,
+html[data-theme="frosted"] .stack {
+  gap: 20px;
+}
+
+html[data-theme="frosted"] .sheet,
+html[data-theme="frosted"] .quota-rack,
+html[data-theme="frosted"] .head,
+html[data-theme="frosted"] .login-layout,
+html[data-theme="frosted"] .inline-confirm,
+html[data-theme="frosted"] .forbidden-grid {
+  background: var(--bg-surface);
+  border: 0;
+  backdrop-filter: none;
+}
+
+html[data-theme="frosted"] .head {
+  border: 0;
+}
+
+html[data-theme="frosted"] .topbar,
+html[data-theme="frosted"] .quota,
+html[data-theme="frosted"] .quota > div,
+html[data-theme="frosted"] .facts,
+html[data-theme="frosted"] .facts > div {
+  background: transparent;
+}
+
+html[data-theme="frosted"] .head-actions,
+html[data-theme="frosted"] .nav-groups {
+  background: var(--bg-page);
+  background-attachment: fixed;
+}
+
+html[data-theme="frosted"] .head-chip,
+html[data-theme="frosted"] .head-actions .tabs a,
+html[data-theme="frosted"] .nav-groups .tabs a,
+html[data-theme="frosted"] .admin-tabs a {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+html[data-theme="frosted"] .nav-fill {
+  background: var(--accent-signal);
+}
+
+html[data-theme="frosted"] .sliding-tabs a[aria-current="page"] {
+  background: transparent;
+  border-bottom: 0;
+  color: #fff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  html[data-theme="frosted"] .head-chip:hover,
+  html[data-theme="frosted"] .sliding-tabs a:hover {
+    background: transparent;
+    outline: none;
+  }
+}
+
+html[data-theme="frosted"] .rack-meta,
+html[data-theme="frosted"] .data-table th,
+html[data-theme="frosted"] .terminal-head {
+  background: var(--bg-header);
+  color: var(--text-secondary);
+  border-color: var(--border-hairline);
+}
+
+html[data-theme="frosted"] .tabs a {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+html[data-theme="frosted"] .tabs a[aria-current="page"] {
+  background: transparent;
+  border-bottom: 0;
+  color: var(--text-primary);
+}
+
+html[data-theme="frosted"] .sliding-tabs a[aria-current="page"] {
+  background: transparent;
+  border-bottom: 0;
+  color: #fff;
+}
+
+html[data-theme="frosted"] .tabs .admin-link {
+  box-shadow: none;
+}
+
+html[data-theme="frosted"] .admin-tabs {
+  border: 0;
+}
+
+
+html[data-theme="frosted"] .btn {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border-hairline);
+  color: var(--text-primary);
+}
+
+html[data-theme="frosted"] .rack-button-code {
+  background: rgba(255, 255, 255, 0.06);
+  border-right-color: var(--border-hairline);
+  color: var(--text-secondary);
+}
+
+html[data-theme="frosted"] .btn.primary {
+  background: var(--accent-signal);
+  border-color: var(--accent-signal);
+  color: #fff;
+}
+
+html[data-theme="frosted"] .btn.primary .rack-button-code {
+  background: #1d6fa8;
+  border-color: #1d6fa8;
+  color: #fff;
+}
+
+html[data-theme="frosted"] .btn.danger {
+  background: var(--status-danger);
+  border-color: var(--status-danger);
+  color: #fff;
+}
+
+html[data-theme="frosted"] .btn.danger .rack-button-code {
+  background: #c0392b;
+  border-color: #c0392b;
+  color: #fff;
+}
+
+html[data-theme="frosted"] .control-deck .row-actions:first-child .btn:nth-child(2) {
+  background: transparent;
+  color: var(--status-danger);
+  border-color: rgba(231, 76, 60, 0.75);
+}
+
+html[data-theme="frosted"] .control-deck .row-actions:first-child .btn:nth-child(2) .rack-button-code {
+  background: var(--status-danger-bg);
+  border-color: rgba(231, 76, 60, 0.35);
+  color: var(--status-danger);
+}
+
+html[data-theme="frosted"] .field input,
+html[data-theme="frosted"] .field select,
+html[data-theme="frosted"] .field textarea,
+html[data-theme="frosted"] input.compact {
+  background: var(--bg-input);
+  border-color: var(--border-hairline);
+  border-radius: 4px;
+  color: var(--text-primary);
+}
+
+html[data-theme="frosted"] .field input:focus,
+html[data-theme="frosted"] .field select:focus,
+html[data-theme="frosted"] .field textarea:focus,
+html[data-theme="frosted"] input.compact:focus {
+  border-color: var(--accent-signal);
+  box-shadow: 0 0 0 3px rgba(43, 144, 217, 0.25) !important;
+}
+
+html[data-theme="frosted"] select option {
+  background: #1b2632;
+  color: var(--text-primary);
+}
+
+html[data-theme="frosted"] .badge {
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+}
+
+html[data-theme="frosted"] .lamp {
+  border-radius: 50%;
+}
+
+html[data-theme="frosted"] .badge.running,
+html[data-theme="frosted"] .badge.ready {
+  background: var(--status-ok-bg);
+  border-color: transparent;
+  color: var(--status-ok);
+}
+
+html[data-theme="frosted"] .badge.running .lamp,
+html[data-theme="frosted"] .badge.ready .lamp {
+  background: var(--status-ok);
+}
+
+html[data-theme="frosted"] .badge.pending {
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+}
+
+html[data-theme="frosted"] .badge.pending .lamp {
+  background: var(--status-warn);
+  animation: frosted-pulse 1.6s ease-in-out infinite;
+}
+
+html[data-theme="frosted"] .badge.stopped,
+html[data-theme="frosted"] .badge.failed {
+  background: var(--status-danger-bg);
+  border-color: transparent;
+  color: var(--status-danger);
+}
+
+html[data-theme="frosted"] .badge.stopped .lamp,
+html[data-theme="frosted"] .badge.failed .lamp {
+  background: var(--status-danger);
+}
+
+html[data-theme="frosted"] .quota-rack {
+  background: transparent;
+  border: 0;
+  backdrop-filter: none;
+}
+
+html[data-theme="frosted"] .quota > div {
+  background: var(--bg-surface);
+  border: 0;
+  backdrop-filter: none;
+}
+
+html[data-theme="frosted"] .quota > div::before {
+  background: var(--border-hairline);
+}
+
+html[data-theme="frosted"] .quota > div[data-load="low"]::before,
+html[data-theme="frosted"] .quota > div[data-load="low"].quota-key::before,
+html[data-theme="frosted"] .quota > div[data-load="low"] .segment-on {
+  background: var(--accent-signal);
+  fill: var(--accent-signal);
+  stroke: var(--accent-signal);
+}
+
+html[data-theme="frosted"] .quota > div[data-load="mid"]::before,
+html[data-theme="frosted"] .quota > div[data-load="mid"] .segment-on {
+  background: var(--status-warn);
+  fill: var(--status-warn);
+  stroke: var(--status-warn);
+}
+
+html[data-theme="frosted"] .quota > div[data-load="high"]::before,
+html[data-theme="frosted"] .quota > div[data-load="high"] .segment-on {
+  background: var(--status-danger);
+  fill: var(--status-danger);
+  stroke: var(--status-danger);
+}
+
+html[data-theme="frosted"] .segment-meter rect {
+  fill: rgba(255, 255, 255, 0.08);
+  stroke: transparent;
+}
+
+html[data-theme="frosted"] .quota-limit-tag {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+html[data-theme="frosted"] .data-table th,
+html[data-theme="frosted"] .data-table td {
+  border-right: 0;
+  border-bottom: 1px solid var(--line-row);
+}
+
+html[data-theme="frosted"] .data-table th {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+html[data-theme="frosted"] .data-table tbody tr:hover td {
+  background: transparent;
+}
+
+html[data-theme="frosted"] .app-row {
+  border-bottom-color: var(--line-row);
+}
+
+html[data-theme="frosted"] .app-row:hover {
+  background: transparent;
+}
+
+html[data-theme="frosted"] .slug,
+html[data-theme="frosted"] .app-row-title .slug {
+  text-transform: none;
+}
+
+html[data-theme="frosted"] .notice {
+  align-items: flex-start;
+  padding: 10px 12px;
+  background: var(--status-danger-bg);
+  border: 1px solid rgba(231, 76, 60, 0.35);
+  border-left: 4px solid var(--status-danger);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+
+html[data-theme="frosted"] .notice::before {
+  content: "!";
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--status-danger);
+  color: #2a1010;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+
+html[data-theme="frosted"] .empty {
+  margin: 12px;
+  padding: 28px 16px;
+  text-align: center;
+  font-family: var(--font-sans);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px dashed var(--border-hairline);
+  border-radius: var(--radius-sm);
+}
+
+html[data-theme="frosted"] .empty::before {
+  content: none;
+}
+
+html[data-theme="frosted"] .unit-hero,
+html[data-theme="frosted"] .control-deck,
+html[data-theme="frosted"] .unit-hero .rack-meta {
+  background: transparent;
+  color: var(--text-primary);
+  border-color: var(--border-hairline);
+}
+
+html[data-theme="frosted"] .unit-hero .barcode,
+html[data-theme="frosted"] .unit-id,
+html[data-theme="frosted"] .unit-spec .api-label,
+html[data-theme="frosted"] .terminal-head,
+html[data-theme="frosted"] .login-intro-body > p,
+html[data-theme="frosted"] .login-intro-body .api-label {
+  color: var(--text-secondary);
+}
+
+html[data-theme="frosted"] .unit-title-row .badge {
+  border-color: transparent;
+}
+
+html[data-theme="frosted"] .unit-url,
+html[data-theme="frosted"] .addr,
+html[data-theme="frosted"] .table-link {
+  color: var(--accent-signal);
+}
+
+html[data-theme="frosted"] .unit-specs,
+html[data-theme="frosted"] .unit-spec {
+  border-color: var(--border-hairline);
+}
+
+html[data-theme="frosted"] .control-deck .btn,
+html[data-theme="frosted"] .control-deck .rack-button-code {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border-hairline);
+  color: var(--text-primary);
+}
+
+html[data-theme="frosted"] .control-deck .btn.primary {
+  background: var(--accent-signal);
+  border-color: var(--accent-signal);
+  color: #fff;
+}
+
+html[data-theme="frosted"] .control-deck .btn.primary .rack-button-code {
+  background: #1d6fa8;
+  border-color: #1d6fa8;
+  color: #fff;
+}
+
+html[data-theme="frosted"] .control-deck .btn.danger {
+  background: var(--status-danger);
+  border-color: var(--status-danger);
+  color: #fff;
+}
+
+html[data-theme="frosted"] .control-deck .btn.danger .rack-button-code {
+  background: #c0392b;
+  border-color: #c0392b;
+  color: #fff;
+}
+
+html[data-theme="frosted"] .terminal,
+html[data-theme="frosted"] .log {
+  background: rgba(10, 14, 20, 0.65);
+  border: 0;
+  color: var(--text-primary);
+}
+
+html[data-theme="frosted"] .terminal-head h2 {
+  color: var(--text-primary);
+}
+
+html[data-theme="frosted"] .log {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+html[data-theme="frosted"] .drop-slot {
+  border-color: var(--border-hairline);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+html[data-theme="frosted"] .drop-slot-icon {
+  border-color: var(--border-hairline);
+  background: var(--bg-input);
+}
+
+html[data-theme="frosted"] .upload-percent {
+  color: var(--accent-signal);
+  font-weight: 600;
+}
+
+html[data-theme="frosted"] .env-list,
+html[data-theme="frosted"] .quota-editor .field {
+  border-color: var(--border-hairline);
+}
+
+html[data-theme="frosted"] .inline-confirm {
+  border: 0;
+}
+
+html[data-theme="frosted"] .login-layout {
+  background: transparent;
+  border: 0;
+  backdrop-filter: none;
+}
+
+html[data-theme="frosted"] .login-intro-bg {
+  background: transparent;
+}
+
+html[data-theme="frosted"] .login-form {
+  background: linear-gradient(180deg, rgb(255 255 255 / 6%) 0%, rgb(255 255 255 / 1.7%) 100%);
+  border: 0;
+  border-radius: 12px;
+  overflow: visible;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 32%) !important;
+  backdrop-filter: blur(10px) saturate(1.45);
+}
+
+html[data-theme="frosted"] .login-intro {
+  color: var(--text-primary);
+}
+
+html[data-theme="frosted"] .honey-glow-spin {
+  background: conic-gradient(
+    from var(--glow-angle),
+    #22d3ee 0deg,
+    #3b82f6 70deg,
+    #7c3aed 140deg,
+    #d946ef 210deg,
+    #fb923c 280deg,
+    #22d3ee 360deg
+  );
+}
+
+html[data-theme="frosted"] .login-panel {
+  background: transparent;
+}
+
+html[data-theme="frosted"] .login-layout > .rack-meta,
+html[data-theme="frosted"] .login-foot {
+  background: transparent;
+  backdrop-filter: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  html[data-theme="frosted"] .btn:hover {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--border-hairline);
+  }
+
+  html[data-theme="frosted"] .btn.primary:hover,
+  html[data-theme="frosted"] .control-deck .btn.primary:hover {
+    background: var(--accent-signal-hover);
+    border-color: var(--accent-signal-hover);
+    color: #fff;
+  }
+
+  html[data-theme="frosted"] .btn.danger:hover,
+  html[data-theme="frosted"] .control-deck .btn.danger:hover {
+    background: #ef5d4e;
+    border-color: #ef5d4e;
+    color: #fff;
+  }
+
+  html[data-theme="frosted"] .control-deck .btn:hover {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--border-hairline);
+    color: var(--text-primary);
+  }
+
+  html[data-theme="frosted"] .control-deck .row-actions:first-child .btn:nth-child(2):hover {
+    background: transparent;
+    border-color: var(--status-danger);
+    color: var(--status-danger);
+  }
+
+  html[data-theme="frosted"] .tabs a:hover {
+    background: transparent;
+    color: var(--text-primary);
+  }
+
+  html[data-theme="frosted"] .sliding-tabs a:hover,
+  html[data-theme="frosted"] .head-chip:hover {
+    background: transparent;
+    outline: none;
+    box-shadow: none;
+    color: var(--text-primary);
+  }
+
+  html[data-theme="frosted"] .addr:hover,
+  html[data-theme="frosted"] .unit-url:hover {
+    color: var(--accent-signal-hover);
+  }
+
+  html[data-theme="frosted"] .drop-slot:hover {
+    border-color: var(--accent-signal);
+    background: rgba(255, 255, 255, 0.03);
+  }
+}
+
+@keyframes frosted-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}

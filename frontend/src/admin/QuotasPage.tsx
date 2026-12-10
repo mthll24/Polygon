@@ -1,6 +1,6 @@
 import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
-import { RackButton, RackHeading, RackMeta } from "../layout/Rack";
+import { counted, RackButton, RackHeading, RackMeta } from "../layout/Rack";
 import {
   createQuotaProfile,
   failureText,
@@ -9,11 +9,12 @@ import {
   patchQuotaProfile,
   QUOTA_FIELDS,
   QUOTA_LABELS,
+  isQuotaByteField,
   type QuotaField,
   type QuotaNumbers,
   type QuotaProfile,
 } from "./adminApi";
-import { positiveInt } from "./numbers";
+import { bytesToMegabyteInput, megabytesToBytes, positiveInt } from "./numbers";
 
 const NUMBER_MESSAGE = "Число должно быть больше нуля";
 const NAME_MESSAGE = "Укажите имя профиля";
@@ -32,7 +33,7 @@ function emptyDraft(): Draft {
 function draftFromProfile(profile: QuotaProfile): Draft {
   const draft = emptyDraft();
   for (const field of QUOTA_FIELDS) {
-    draft[field] = String(profile[field]);
+    draft[field] = isQuotaByteField(field) ? bytesToMegabyteInput(profile[field]) : String(profile[field]);
   }
   return draft;
 }
@@ -45,7 +46,7 @@ function parseRequired(draft: Draft): { values: QuotaNumbers | null; errors: Fie
     if (parsed === null) {
       errors[field] = NUMBER_MESSAGE;
     } else {
-      values[field] = parsed;
+      values[field] = isQuotaByteField(field) ? megabytesToBytes(parsed) : parsed;
     }
   }
   if (Object.keys(errors).length > 0) {
@@ -220,63 +221,67 @@ export function QuotasPage() {
 
   return (
     <section className="page" aria-label="Квоты">
-      <RackHeading title="Квоты" unit="Q01" description="Профили лимитов. Новые значения применяются при следующем запуске контейнера; профили не удаляются." />
+      <RackHeading title="Квоты" description="Профили лимитов. Новые значения применяются при следующем запуске контейнера; профили не удаляются." />
       {notice !== null ? <p className="notice" role="alert">{notice}</p> : null}
       {items !== null ? (
         <section className="sheet rack-module">
-          <RackMeta unit="LIMITS" serial="QUOTA PROFILES" revision={`${items.length} PROFILES`} />
+          <RackMeta unit="ЛИМИТЫ" serial="ПРОФИЛИ КВОТ" revision={counted(items.length, ["профиль", "профиля", "профилей"])} />
           <div className="card-section">
-            <div className="section-head"><h2>Девять параметров профиля</h2><span className="api-label">GET + PATCH /quota-profiles</span></div>
-            <p className="muted">Значения указаны в миллиядрах и байтах. Имя профиля после создания не меняется.</p>
+            <div className="section-head"><h2>Девять параметров профиля</h2></div>
+            <p className="muted">Значения указаны в миллиядрах и мегабайтах. Имя профиля после создания не меняется.</p>
           </div>
-          <div className="scroll" tabIndex={0} role="region" aria-label="Профили квот: доступна горизонтальная прокрутка">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col"><span className="api-label">name / id</span>Имя</th>
-                  <th scope="col"><span className="api-label">is_default</span>По умолчанию</th>
-                  {QUOTA_FIELDS.map((field) => <th key={field} scope="col"><span className="api-label">{field}</span>{QUOTA_LABELS[field]}</th>)}
-                  <th scope="col"><span className="api-label">actions</span>Действия</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((profile) => {
-                  const draft = drafts[profile.id] ?? draftFromProfile(profile);
-                  const errors = rowErrors[profile.id] ?? {};
-                  return (
-                    <tr key={profile.id}>
-                      <td data-label="Имя"><span className="table-primary">{profile.name}</span><span className="table-id">{profile.id}</span></td>
-                      <td data-label="По умолчанию"><span className={`badge ${profile.is_default ? "ready" : "stopped"}`}><span className="lamp" aria-hidden="true" />{defaultMark(profile.is_default)}</span></td>
-                      {QUOTA_FIELDS.map((field) => (
-                        <td key={field} data-label={QUOTA_LABELS[field]}>
-                          <label className="field">
-                            <span className="api-label">{field}</span>
-                            <input type="text" className="compact" aria-label={`${profile.name}: ${QUOTA_LABELS[field]}`} value={draft[field]} onChange={(event) => setRowField(profile.id, field, event.target.value)} inputMode="numeric" autoComplete="off" spellCheck={false} />
-                          </label>
-                          {errors[field] !== undefined ? <p className="error-text">{errors[field]}</p> : null}
-                        </td>
-                      ))}
-                      <td data-label="Действия">
-                        <div className="row-actions">
-                          <RackButton code="SAVE" disabled={busy} onClick={() => void onSave(profile.id)}>Сохранить</RackButton>
-                          {profile.is_default ? null : <RackButton code="DEF" disabled={busy} onClick={() => void onMakeDefault(profile.id)}>Сделать профилем по умолчанию</RackButton>}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          {items.map((profile) => {
+            const draft = drafts[profile.id] ?? draftFromProfile(profile);
+            const errors = rowErrors[profile.id] ?? {};
+            return (
+              <div key={profile.id} className="card-section profile-quota" aria-label={profile.name}>
+                <div className="section-head">
+                  <h2>{profile.name}</h2>
+                  <span className={`badge ${profile.is_default ? "ready" : "stopped"}`}>
+                    <span className="lamp" aria-hidden="true" />
+                    {defaultMark(profile.is_default)}
+                  </span>
+                </div>
+                <span className="table-id">{profile.id}</span>
+                <div className="quota-editor">
+                  {QUOTA_FIELDS.map((field) => (
+                    <div key={field} className="field-with-error">
+                      <label className="field">
+                        <span>{QUOTA_LABELS[field]}</span>
+                        <input
+                          type="text"
+                          aria-label={`${profile.name}: ${QUOTA_LABELS[field]}`}
+                          value={draft[field]}
+                          onChange={(event) => setRowField(profile.id, field, event.target.value)}
+                          inputMode="numeric"
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                      </label>
+                      {errors[field] !== undefined ? <p className="error-text">{errors[field]}</p> : null}
+                    </div>
+                  ))}
+                </div>
+                <div className="row-actions">
+                  <RackButton code="SAVE" disabled={busy} onClick={() => void onSave(profile.id)}>Сохранить</RackButton>
+                  {profile.is_default ? null : (
+                    <RackButton code="DEF" disabled={busy} onClick={() => void onMakeDefault(profile.id)}>
+                      Сделать профилем по умолчанию
+                    </RackButton>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </section>
       ) : null}
       <form className="sheet form-sheet rack-module" aria-label="Новый профиль" onSubmit={(event) => void onCreate(event)}>
-        <RackMeta unit="NEW PROFILE" serial="QUOTA LIMITS" revision="SLOT OPEN" />
+        <RackMeta unit="НОВЫЙ ПРОФИЛЬ" serial="ЛИМИТЫ КВОТЫ" revision="СЛОТ СВОБОДЕН" />
         <div className="card-section">
-          <div className="section-head"><h2>Новый профиль</h2><span className="api-label">POST /api/admin/quota-profiles</span></div>
+          <div className="section-head"><h2>Новый профиль</h2></div>
           <div className="field-with-error">
             <label className="field">
-              <span>Имя <code>name</code></span>
+              <span>Имя</span>
               <input type="text" value={name} onChange={(event) => { setName(event.target.value); setNameError(null); }} autoComplete="off" spellCheck={false} />
             </label>
             {nameError !== null ? <p className="error-text">{nameError}</p> : null}
@@ -287,7 +292,7 @@ export function QuotasPage() {
             {QUOTA_FIELDS.map((field) => (
               <div key={field} className="field-with-error">
                 <label className="field">
-                  <span>{QUOTA_LABELS[field]} <code>{field}</code></span>
+                  <span>{QUOTA_LABELS[field]}</span>
                   <input type="text" value={createDraft[field]} onChange={(event) => setCreateField(field, event.target.value)} inputMode="numeric" autoComplete="off" spellCheck={false} />
                 </label>
                 {createErrors[field] !== undefined ? <p className="error-text">{createErrors[field]}</p> : null}

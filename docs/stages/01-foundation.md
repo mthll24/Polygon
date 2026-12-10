@@ -25,7 +25,7 @@
 | `nginx/nginx.conf` | Кабинет: статика `frontend/dist`, прокси `/api/` на API, неизвестный путь отдаёт `index.html` |
 | `.env.example` | Все имена раздела 6 контракта |
 
-Образы compose: `postgres:16`, `registry:2`, `nginx:1.27`. API и воркер собираются из `backend/Dockerfile`. Команда API: `uvicorn app.main:app --host 0.0.0.0 --port 8000`. Команда воркера: `python -m app.worker`.
+Образы compose: `postgres:16`, `registry:2`, `nginx:1.27`. API и воркер собираются из `backend/Dockerfile`. Команда API: `uvicorn app.main:app --host 0.0.0.0 --port 8000`. Команда воркера: `python -m app.worker`. В том же образе на `PATH` стоит `skopeo`: значение `SKOPEO_BIN` по умолчанию — это имя.
 
 Registry запускается с `REGISTRY_STORAGE_DELETE_ENABLED=true`: без этого удаление тега образа невозможно. Сервис `worker` запускается в единственном экземпляре: без `deploy.replicas` и без `--scale`.
 

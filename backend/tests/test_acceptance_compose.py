@@ -538,9 +538,29 @@ def test_s06_stop_keeps_data_and_503() -> None:
         api(stack, "DELETE", f"/api/apps/{app_id}", cookie=cookie)
 
 
+def wait_quota_applied(username: str) -> None:
+    user_id = _user_id(username)
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        status = psql(
+            "SELECT status FROM jobs "
+            f"WHERE kind = 'quota.apply' AND object_id = '{user_id}' "
+            "ORDER BY created_at DESC LIMIT 1"
+        )
+        if status == "succeeded":
+            return
+        if status == "failed":
+            detail = psql(
+                "SELECT coalesce(last_error, '') FROM jobs "
+                f"WHERE kind = 'quota.apply' AND object_id = '{user_id}' "
+                "ORDER BY created_at DESC LIMIT 1"
+            )
+            raise AssertionError(f"quota.apply failed: {detail}")
+        time.sleep(0.2)
+    raise AssertionError("quota.apply did not succeed")
+
+
 def test_s07_second_app_quota() -> None:
-    if os.environ.get("QUOTA_ENFORCEMENT") != "xfs" or shutil.which("xfs_quota") is None:
-        pytest.skip("platform/constraint/xfs-acceptance-deferred")
     stack = require_stack()
     if stack.env.get("QUOTA_ENFORCEMENT") != "xfs":
         pytest.skip("platform/constraint/xfs-acceptance-deferred")
@@ -592,6 +612,7 @@ def test_s07_second_app_quota() -> None:
         body["overrides"]["disk_bytes"] = requested
         updated = api(stack, "PUT", f"/api/admin/users/{_user_id(username)}/quota", cookie=admin, body=body)
         assert updated.status_code == 200, updated.text
+        wait_quota_applied(username)
         overflow = _run(
             [
                 "docker",

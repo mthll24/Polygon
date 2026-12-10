@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { RackButton, RackHeading, RackMeta } from "../layout/Rack";
+import { counted, RackButton, RackHeading, RackMeta } from "../layout/Rack";
 import {
   deleteAdminApp,
   deleteAdminImage,
@@ -151,25 +151,25 @@ export function AppsPage() {
 
   return (
     <section className="page" aria-label="Приложения и образы">
-      <RackHeading title="Приложения" unit="A01" description="Все узлы платформы: принудительная остановка и удаление. Запуск чужого приложения в админке недоступен." />
+      <RackHeading title="Приложения" description="Все приложения платформы: принудительная остановка и удаление. Запуск чужого приложения в админке недоступен." />
       <section aria-label="Приложения" className="stack">
         {appsNotice !== null ? <p className="notice" role="alert">{appsNotice}</p> : null}
         {apps !== null ? (
           <div className="sheet rack-module">
-            <RackMeta unit="FLEET" serial="ADMIN APPS" revision={`${apps.length} UNITS`} />
+            <RackMeta unit="ПАРК" serial="ВСЕ ПРИЛОЖЕНИЯ" revision={counted(apps.length, ["приложение", "приложения", "приложений"])} />
             <div className="card-section">
-              <div className="section-head"><h2>Приложения</h2><span className="api-label">GET /api/admin/apps</span></div>
+              <div className="section-head"><h2>Приложения</h2></div>
               <p className="muted">Переменные env и журналы контейнеров в административном списке не показываются.</p>
             </div>
             <div className="scroll" tabIndex={0} role="region" aria-label="Приложения: доступна горизонтальная прокрутка">
               <table className="data-table">
-                <thead><tr><th scope="col"><span className="api-label">owner_username</span>Владелец</th><th scope="col"><span className="api-label">slug / id</span>Slug</th><th scope="col"><span className="api-label">desired_state / runtime_status</span>Состояние</th><th scope="col"><span className="api-label">actions</span>Действия</th></tr></thead>
+                <thead><tr><th scope="col">Владелец</th><th scope="col">Slug</th><th scope="col">Состояние</th><th scope="col">Действия</th></tr></thead>
                 <tbody>
                   {apps.map((app) => (
                     <tr key={app.id}>
-                      <td data-label="Владелец"><span className="api-label">owner_username</span><span className="mono">{app.owner_username}</span></td>
+                      <td data-label="Владелец"><span className="mono">{app.owner_username}</span></td>
                       <td data-label="Slug"><span className="slug">{app.slug}</span><span className="table-id">{app.id}</span></td>
-                      <td data-label="Состояние"><span className="api-label">desired_state / runtime_status</span><span className="mono">{app.desired_state} {app.runtime_status}</span></td>
+                      <td data-label="Состояние"><span className="mono">{app.desired_state} {app.runtime_status}</span></td>
                       <td data-label="Действия">
                         <div className="row-actions">
                           <RackButton code="■" disabled={stoppingId === app.id} onClick={() => void onStop(app.id)}>Остановить</RackButton>
@@ -185,7 +185,7 @@ export function AppsPage() {
         ) : null}
         {pendingDelete !== null ? (
           <div className="sheet form-sheet inline-confirm" role="dialog" aria-label="Удаление приложения">
-            <RackMeta unit="CONFIRM" serial="CRITICAL ACTION" revision="LOCK 02" />
+            <RackMeta unit="ПОДТВЕРЖДЕНИЕ" serial="ОПАСНОЕ ДЕЙСТВИЕ" revision="БЛОК 02" />
             <div className="inline-confirm-body">
               <p>Удалить приложение {pendingDelete.slug}?</p>
               <div className="panel-actions">
@@ -200,19 +200,19 @@ export function AppsPage() {
         {imagesNotice !== null ? <p className="notice" role="alert">{imagesNotice}</p> : null}
         {images !== null ? (
           <div className="sheet rack-module">
-            <RackMeta unit="REGISTRY" serial="ADMIN IMAGES" revision={`${images.length} IMAGES`} />
+            <RackMeta unit="РЕЕСТР" serial="ВСЕ ОБРАЗЫ" revision={counted(images.length, ["образ", "образа", "образов"])} />
             <div className="card-section">
-              <div className="section-head"><h2>Образы всех владельцев</h2><span className="api-label">GET /api/admin/images</span></div>
+              <div className="section-head"><h2>Образы всех владельцев</h2></div>
               <p className="muted">Содержимое архивов не раскрывается. Образ, связанный с приложением, удалить нельзя.</p>
             </div>
             <div className="scroll" tabIndex={0} role="region" aria-label="Образы: доступна горизонтальная прокрутка">
               <table className="data-table">
-                <thead><tr><th scope="col"><span className="api-label">id</span>Идентификатор</th><th scope="col"><span className="api-label">owner_username</span>Владелец</th><th scope="col"><span className="api-label">status</span>Состояние</th><th scope="col"><span className="api-label">digest</span>Digest</th><th scope="col"><span className="api-label">action</span>Действия</th></tr></thead>
+                <thead><tr><th scope="col">Идентификатор</th><th scope="col">Владелец</th><th scope="col">Состояние</th><th scope="col">Digest</th><th scope="col">Действия</th></tr></thead>
                 <tbody>
                   {images.map((image) => (
                     <tr key={image.id}>
                       <td data-label="Идентификатор"><span className="table-id">{image.id}</span></td>
-                      <td data-label="Владелец"><span className="api-label">owner_username</span><span className="mono">{image.owner_username}</span></td>
+                      <td data-label="Владелец"><span className="mono">{image.owner_username}</span></td>
                       <td data-label="Состояние"><span className={`badge ${image.status === "ready" ? "ready" : image.status === "rejected" ? "failed" : "pending"}`}><span className="lamp" />{image.status}</span></td>
                       <td data-label="Digest"><code className="table-id">{image.digest ?? ""}</code></td>
                       <td data-label="Действия"><RackButton code="DEL" variant="danger" disabled={deletingImageId === image.id} onClick={() => void onDeleteImage(image.id)}>Удалить</RackButton></td>

@@ -85,6 +85,9 @@ def upsert_break_glass_user(username: str) -> User:
             db.flush()
             return existing
         user_id = uuid4()
+        profile_id = db.scalar(
+            select(QuotaProfile.id).where(QuotaProfile.is_default.is_(True)).limit(1)
+        )
         user = User(
             id=user_id,
             ad_object_guid=None,
@@ -93,6 +96,7 @@ def upsert_break_glass_user(username: str) -> User:
             is_user=False,
             is_admin=True,
             volume_path=volume_directory(user_id),
+            quota_profile_id=profile_id,
             created_at=now,
             last_login_at=now,
         )

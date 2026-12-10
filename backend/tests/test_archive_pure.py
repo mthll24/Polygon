@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from app.images.archive import MAX_JSON_BYTES, ArchiveError, inspect_archive
 from app.images.skopeo import copy_archive, delete_tag, read_digest, registry_destination
+from app.images.worker import _tag_absent
 
 from tests.support.image_archives import (
     docker_members,
@@ -353,6 +354,17 @@ def test_archive_index_deeper_than_two(tmp_path: Path) -> None:
     with pytest.raises(ArchiveError) as caught:
         inspect_archive(path, TARGET)
     assert caught.value.error_code == "invalid_archive"
+
+
+def test_skopeo_118_missing_tag_counts_as_absent() -> None:
+    stderr = (
+        'time="2026-12-10T03:32:18Z" level=fatal msg="Unable to delete '
+        "registry:5000/dump/f803ac00-b597-49cd-8a7a-a56c3694275f:imported. "
+        'Image may not exist or is not stored with a v2 Schema in a v2 registry"'
+    )
+    assert _tag_absent("", stderr) is True
+    assert _tag_absent("manifest unknown", "") is True
+    assert _tag_absent("", "denied by registry") is False
 
 
 def _blob(digest: str) -> str:

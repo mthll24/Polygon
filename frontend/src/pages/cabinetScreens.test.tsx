@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cabinetRouter } from "../router";
+import { CabinetSessionProvider } from "../session/useCabinetSession";
 import { AppPage } from "./AppPage";
 import { AppsPage } from "./AppsPage";
 import { ImagesPage } from "./ImagesPage";
@@ -108,8 +109,10 @@ function LocationText() {
 function renderRouter(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <LocationText />
-      {cabinetRouter()}
+      <CabinetSessionProvider>
+        <LocationText />
+        {cabinetRouter()}
+      </CabinetSessionProvider>
     </MemoryRouter>,
   );
 }
@@ -234,7 +237,7 @@ describe("cabinet screens", () => {
     expect(screen.getByRole("link", { name: "Образы" }).getAttribute("href")).toBe("/images");
     expect(screen.getByRole("link", { name: "Приложения" }).getAttribute("href")).toBe("/apps");
     expect(screen.getByText("Алиса")).toBeTruthy();
-    expect(screen.getByText("alice")).toBeTruthy();
+    expect(screen.queryByText("alice")).toBeNull();
     expect(screen.queryByText("Не то")).toBeNull();
     expect(adminCalls.some((call) => call.url.startsWith("/api/admin"))).toBe(false);
 
@@ -268,20 +271,21 @@ describe("cabinet screens", () => {
       return jsonResponse(404, envelope("not_found", "нет"));
     });
     renderRouter("/apps");
-    expect(await screen.findAllByText("занято 0 МБ, предел 0 МБ")).toHaveLength(3);
-    expect(await screen.findByText("занято 4, предел 11")).toBeTruthy();
-    expect(screen.getByText("занято 2, предел 9")).toBeTruthy();
-    expect(screen.getByText("занято 1, предел 3")).toBeTruthy();
-    expect(screen.getByText("занято 900, предел 2000")).toBeTruthy();
-    expect(screen.queryByText("занято 100, предел 200")).toBeNull();
-    expect(screen.queryByText("занято 6, предел 10")).toBeNull();
+    expect(await screen.findAllByText("использовано 0 МБ/0 МБ")).toHaveLength(3);
+    expect(await screen.findByText("использовано 4/11")).toBeTruthy();
+    expect(screen.getByText("использовано 2/9")).toBeTruthy();
+    expect(screen.getByText("использовано 1/3")).toBeTruthy();
+    expect(screen.getByText("использовано 900/2000")).toBeTruthy();
+    expect(screen.queryByText("использовано 100/200")).toBeNull();
+    expect(screen.queryByText("использовано 6/10")).toBeNull();
     expect(screen.getByText("предел 500")).toBeTruthy();
     expect(screen.getByText("предел 0 МБ")).toBeTruthy();
     expect(screen.queryByText("занято 500")).toBeNull();
     expect(screen.queryByText("занято 64")).toBeNull();
     const quota = screen.getByRole("region", { name: "Квота" });
     expect(quota.querySelector("input, textarea, select, button")).toBeNull();
-    expect(screen.getByText("alice")).toBeTruthy();
+    expect(screen.getByText("Алиса")).toBeTruthy();
+    expect(screen.queryByText("alice")).toBeNull();
     expect(screen.queryByText("Не то")).toBeNull();
   });
 
@@ -302,11 +306,11 @@ describe("cabinet screens", () => {
       return jsonResponse(200, []);
     });
     renderRouter("/apps");
-    expect(await screen.findByText("занято 50 МБ, предел 2048 МБ")).toBeTruthy();
-    expect(screen.getByText("занято 100 МБ, предел 10240 МБ")).toBeTruthy();
-    expect(screen.getByText("занято 412,5 МБ, предел 2048 МБ")).toBeTruthy();
+    expect(await screen.findByText("использовано 50 МБ/2048 МБ")).toBeTruthy();
+    expect(screen.getByText("использовано 100 МБ/10240 МБ")).toBeTruthy();
+    expect(screen.getByText("использовано 412,5 МБ/2048 МБ")).toBeTruthy();
     expect(screen.getByText("предел 1024 МБ")).toBeTruthy();
-    expect(screen.queryByText("занято 52428800, предел 2147483648")).toBeNull();
+    expect(screen.queryByText("использовано 52428800/2147483648")).toBeNull();
   });
 
   it("test_e7_11_form_fields", async () => {
@@ -618,6 +622,129 @@ describe("cabinet screens", () => {
     expect(await screen.findByText("Список приложений")).toBeTruthy();
     expect(calls.some((call) => call.method === "DELETE" && call.url === "/api/apps/app-1")).toBe(true);
     expect(screen.getByTestId("location").textContent).toBe("/apps");
+    expect(screen.queryByRole("region", { name: "Подключение к базе" })).toBeNull();
+  });
+
+  it("test_card_shows_database_requisites_when_the_app_publishes_them", async () => {
+    const card = {
+      id: "app-1",
+      image_id: "image-1",
+      slug: "rows",
+      container_port: 8080,
+      data_path: "/data",
+      env: [],
+      desired_state: "running",
+      runtime_status: "running",
+      url: "http://rows.apps-corp.example",
+    };
+    stubFetch((url, method) => {
+      if (url === "/api/apps/app-1/logs?tail=200" && method === "GET") {
+        return new Response("listening on 0.0.0.0:8080\n", { status: 200 });
+      }
+      if (url === "/api/apps/app-1/database" && method === "GET") {
+        return jsonResponse(200, {
+          present: true,
+          engine: "sqlite",
+          path: "/data/rows.sqlite",
+          uri: "sqlite:////data/rows.sqlite",
+          host: null,
+          port: null,
+          listen_port: null,
+          database: null,
+          username: null,
+          password: null,
+          download_path: "/database.sqlite",
+        });
+      }
+      if (url === "/api/apps/app-1" && method === "GET") {
+        return jsonResponse(200, card);
+      }
+      if (url === "/api/images" && method === "GET") {
+        return jsonResponse(200, []);
+      }
+      return jsonResponse(404, envelope("not_found", "нет"));
+    });
+    render(
+      <MemoryRouter initialEntries={["/apps/app-1"]}>
+        <Routes>
+          <Route path="/apps/:id" element={<AppPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("region", { name: "Подключение к базе" })).toBeTruthy();
+    expect(screen.getByText("sqlite")).toBeTruthy();
+    expect(screen.getByText("sqlite:////data/rows.sqlite")).toBeTruthy();
+    expect(screen.getByText("/data/rows.sqlite")).toBeTruthy();
+    expect(screen.queryByText("Пароль")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Команда туннеля" })).toBeNull();
+    const download = screen.getByRole("link", { name: "Скачать файл базы" });
+    expect(download.getAttribute("href")).toBe("http://rows.apps-corp.example/database.sqlite");
+    expect(screen.getByText(/копия для IDE/i)).toBeTruthy();
+  });
+
+  it("test_card_shows_tunnel_command_for_postgres", async () => {
+    const card = {
+      id: "app-1",
+      image_id: "image-1",
+      slug: "ledger",
+      container_port: 8080,
+      data_path: "/data",
+      env: [],
+      desired_state: "running",
+      runtime_status: "running",
+      url: "http://ledger.apps-corp.example",
+    };
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/apps/app-1/logs?tail=200" && method === "GET") {
+        return new Response("listening\n", { status: 200 });
+      }
+      if (url === "/api/apps/app-1/database" && method === "GET") {
+        return jsonResponse(200, {
+          present: true,
+          engine: "postgres",
+          path: null,
+          uri: null,
+          host: null,
+          port: null,
+          listen_port: 5432,
+          database: "appdb",
+          username: "app",
+          password: "secret",
+          download_path: null,
+        });
+      }
+      if (url === "/api/apps/app-1/database/tunnel" && method === "POST") {
+        return jsonResponse(200, {
+          token: "abc",
+          expires_at: "2026-12-09T12:00:00Z",
+          command: "node polygon-db.mjs --url http://cabinet.corp.example --app app-1 --token abc",
+        });
+      }
+      if (url === "/api/apps/app-1" && method === "GET") {
+        return jsonResponse(200, card);
+      }
+      if (url === "/api/images" && method === "GET") {
+        return jsonResponse(200, []);
+      }
+      return jsonResponse(404, envelope("not_found", "нет"));
+    });
+    render(
+      <MemoryRouter initialEntries={["/apps/app-1"]}>
+        <Routes>
+          <Route path="/apps/:id" element={<AppPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("region", { name: "Подключение к базе" })).toBeTruthy();
+    expect(screen.getByText("appdb")).toBeTruthy();
+    expect(screen.getByText("secret")).toBeTruthy();
+    expect(screen.queryByText("5432")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Команда туннеля" }));
+    expect(await screen.findByLabelText("Команда подключения")).toBeTruthy();
+    expect(screen.getByLabelText("Команда подключения").textContent).toBe(
+      "node polygon-db.mjs --url http://cabinet.corp.example --app app-1 --token abc",
+    );
+    expect(calls.some((call) => call.method === "POST" && call.url === "/api/apps/app-1/database/tunnel")).toBe(true);
   });
 
   it("test_e7_root_session_redirect", async () => {

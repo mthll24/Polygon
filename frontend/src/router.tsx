@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
 import { useEffect } from "react";
-import { Route, Routes, useNavigate } from "react-router";
+import { Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
+import { ForbiddenPage } from "./admin/ForbiddenPage";
 import { adminRouteElements } from "./admin/routes";
 import { CabinetLayout } from "./layout/CabinetLayout";
 import { AppPage } from "./pages/AppPage";
@@ -31,10 +31,18 @@ function RootGate() {
   );
 }
 
-function SessionScreen({ children }: { children: ReactNode }) {
+function SessionScreen() {
+  const session = useCabinetSession();
+  const location = useLocation();
+  const onAdmin = location.pathname === "/admin" || location.pathname.startsWith("/admin/");
+  if (session.ready && session.me !== null && onAdmin && !session.isAdmin) {
+    return <ForbiddenPage />;
+  }
   return (
     <RequireSession>
-      <CabinetLayout>{children}</CabinetLayout>
+      <CabinetLayout>
+        <Outlet />
+      </CabinetLayout>
     </RequireSession>
   );
 }
@@ -45,31 +53,12 @@ export function cabinetRouter() {
     <Routes>
       <Route path={cabinetPaths.root} element={<RootGate />} />
       <Route path={cabinetPaths.login} element={<LoginPage />} />
-      <Route
-        path={cabinetPaths.images}
-        element={
-          <SessionScreen>
-            <ImagesPage />
-          </SessionScreen>
-        }
-      />
-      <Route
-        path={cabinetPaths.apps}
-        element={
-          <SessionScreen>
-            <AppsPage />
-          </SessionScreen>
-        }
-      />
-      <Route
-        path={cabinetPaths.app}
-        element={
-          <SessionScreen>
-            <AppPage />
-          </SessionScreen>
-        }
-      />
-      {adminRouteElements}
+      <Route element={<SessionScreen />}>
+        <Route path={cabinetPaths.images} element={<ImagesPage />} />
+        <Route path={cabinetPaths.apps} element={<AppsPage />} />
+        <Route path={cabinetPaths.app} element={<AppPage />} />
+        {adminRouteElements}
+      </Route>
     </Routes>
   );
 }

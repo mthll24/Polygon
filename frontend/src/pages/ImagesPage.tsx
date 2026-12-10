@@ -5,8 +5,13 @@ import { ApiError, errorText } from "../api/errors";
 import { deleteImage, listImages } from "../api/resources";
 import type { Image } from "../api/types";
 import { cabinetPaths } from "../paths";
-import { RackButton, RackHeading, RackMeta, SegmentedMeter } from "../layout/Rack";
-import { imageListNeedsPolling } from "./images/imageListPolling";
+import { counted, RackButton, RackMeta, SegmentedMeter } from "../layout/Rack";
+import {
+  IMAGE_DELETE_WAIT_MS,
+  imageListNeedsPolling,
+  settlePendingDeletes,
+  type PendingImageDelete,
+} from "./images/imageListPolling";
 import { uploadImage } from "./images/uploadImage";
 import { useTwoSecondPoll } from "./poll";
 import { deleteAllowed, imageTone, showsImageError, StatusBadge } from "./statusTone";
@@ -41,12 +46,14 @@ export function ImagesPage() {
   navigateRef.current = navigate;
   const aliveRef = useRef(true);
   const fileRef = useRef<HTMLInputElement>(null);
+  const pendingDeletesRef = useRef<PendingImageDelete[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [images, setImages] = useState<Image[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [percent, setPercent] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [waitingForDelete, setWaitingForDelete] = useState(false);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -69,8 +76,11 @@ export function ImagesPage() {
         setError(errorText(result.status, result.body));
         return;
       }
-      setError(null);
       setImages(result.data);
+      const settled = settlePendingDeletes(result.data, pendingDeletesRef.current, Date.now());
+      pendingDeletesRef.current = settled.pending;
+      setWaitingForDelete(settled.pending.length > 0);
+      setError(settled.expired ? "Удаление образа не завершилось" : null);
     } catch {
       if (!aliveRef.current) {
         return;
@@ -83,7 +93,7 @@ export function ImagesPage() {
     void loadImages();
   }, [loadImages]);
 
-  const polling = images !== null && imageListNeedsPolling(images);
+  const polling = waitingForDelete || (images !== null && imageListNeedsPolling(images));
   useTwoSecondPoll(polling, loadImages);
 
   function onFileChange(event: ChangeEvent<HTMLInputElement>): void {
@@ -155,6 +165,11 @@ export function ImagesPage() {
         setError(errorText(result.status, result.body));
         return;
       }
+      pendingDeletesRef.current = [
+        ...pendingDeletesRef.current.filter((item) => item.id !== id),
+        { id, deadline: Date.now() + IMAGE_DELETE_WAIT_MS },
+      ];
+      setWaitingForDelete(true);
       await loadImages();
     } catch {
       if (!aliveRef.current) {
@@ -166,19 +181,12 @@ export function ImagesPage() {
 
   return (
     <section className="page">
-      <RackHeading
-        title="Образы"
-        unit="03"
-        description="Загрузка, проверка и хранение готовых Docker-образов."
-        actions={<RackButton code="←" onClick={() => navigate(cabinetPaths.apps)}>К приложениям</RackButton>}
-      />
       {error !== null ? <p className="notice" role="alert">{error}</p> : null}
       <form className="sheet rack-module" aria-label="Загрузка образа" onSubmit={(event) => void onUpload(event)}>
-        <RackMeta unit="INGEST" serial="TAR SLOT" revision="TUS 1.0.0" />
+        <RackMeta unit="ПРИЁМ" serial="загрузка образа" revision="TUS 1.0.0" />
         <div className="card-section">
           <div className="section-head">
             <h2>Приём образа</h2>
-            <span className="api-label">CHUNKS 16777216 B</span>
           </div>
           <p className="muted">Результат docker save: .tar, .tar.gz или .tgz. После передачи воркер проверит архив и опубликует его в registry.</p>
         </div>
@@ -207,24 +215,22 @@ export function ImagesPage() {
           <span className="drop-slot-icon" aria-hidden="true">↓</span>
           <span className="drop-slot-copy">
             <span className="drop-slot-title">Перетащите архив в слот</span>
-            <span className="drop-slot-sub">{selectedFile === null ? "PACKET TELEMETRY: IDLE · LINUX/AMD64 · DOCKER/OCI ARCHIVE" : `PACKET: ${selectedFile.name} · ${selectedFile.size} B`}</span>
+            <span className="drop-slot-sub">{selectedFile === null ? "Файл ещё не выбран" : `${selectedFile.name} · ${selectedFile.size} B`}</span>
           </span>
         </label>
         <div className="upload-console">
           <div className="upload-meter">
-            <span className="api-label">upload.percent / image.status</span>
-            {percent !== null ? <p className="upload-percent"><span className="num">{percent}</span>%</p> : <p className="upload-percent">—</p>}
+            {percent !== null ? <p className="upload-percent"><span className="num">{percent}</span>%</p> : null}
             <SegmentedMeter used={percent ?? 0} limit={100} />
           </div>
           <RackButton code="↑" variant="primary" type="submit" disabled={uploading}>{uploading ? "Передача…" : "Загрузить"}</RackButton>
         </div>
       </form>
       <section className="sheet rack-module" aria-label="Список образов">
-        <RackMeta unit="REGISTRY" serial="IMAGE STORAGE" revision={`${images?.length ?? 0} ITEMS`} />
+        <RackMeta unit="РЕЕСТР" serial="ХРАНЕНИЕ ОБРАЗОВ" revision={counted(images?.length ?? 0, ["образ", "образа", "образов"])} />
         <div className="card-section">
           <div className="section-head">
             <h2>Мои образы</h2>
-            <span className="api-label">GET /api/images</span>
           </div>
           <p className="muted">Только образы ready доступны при создании приложения.</p>
         </div>
@@ -234,10 +240,10 @@ export function ImagesPage() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th scope="col"><span className="api-label">filename / id</span>Имя</th>
-                  <th scope="col"><span className="api-label">status / error_message</span>Состояние</th>
-                  <th scope="col"><span className="api-label">size_bytes</span>Размер</th>
-                  <th scope="col"><span className="api-label">action</span>Действие</th>
+                  <th scope="col">Имя</th>
+                  <th scope="col">Состояние</th>
+                  <th scope="col">Размер</th>
+                  <th scope="col">Действие</th>
                 </tr>
               </thead>
               <tbody>
@@ -248,11 +254,11 @@ export function ImagesPage() {
                       <StatusBadge tone={imageTone(image.status)} value={image.status} />
                       {showsImageError(image.status) && image.error_message !== null ? <p className="error-text">{image.error_message}</p> : null}
                     </td>
-                    <td className="num" data-label="Размер"><span className="api-label">size_bytes</span>{image.size_bytes}</td>
+                    <td className="num" data-label="Размер">{image.size_bytes}</td>
                     <td data-label="Действие">
                       {deleteAllowed(image.status) ? (
                         <RackButton code="DEL" variant="danger" aria-label={`Удалить ${image.filename}`} onClick={() => void onDelete(image.id)}>Удалить</RackButton>
-                      ) : <span className="api-label">DELETE LOCKED</span>}
+                      ) : null}
                     </td>
                   </tr>
                 ))}

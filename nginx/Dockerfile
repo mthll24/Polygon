@@ -15,3 +15,4 @@ COPY nginx/apps/cabinet-body.directive /usr/share/dump/nginx-seed/cabinet-body.d
 COPY nginx/40-dump-routes.sh /docker-entrypoint.d/40-dump-routes.sh
 RUN chmod 755 /docker-entrypoint.d/40-dump-routes.sh
 COPY --from=frontend /src/dist/ /usr/share/nginx/html/
+COPY tools/polygon-db.mjs /usr/share/nginx/html/polygon-db.mjs

@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import docker.errors
 import psycopg
 import pytest
 from alembic import command
@@ -42,7 +43,7 @@ from app.quotas.schemas import DEFAULT_LIMITS
 from app.quotas.service import assign_default_profile
 from app.runtime.containers import container_name, image_reference
 from app.runtime.control import probe_control
-from app.runtime.docker_api import clear_docker_client, set_docker_client
+from app.runtime.docker_api import clear_docker_client, forget_reference, set_docker_client
 from app.runtime.logs import ContainerLogPort, read_container_logs, set_log_port
 from app.runtime.models import App
 from app.runtime.quota_job import handle_quota_apply
@@ -1080,6 +1081,18 @@ def test_e5_22_one_active_job_and_skip_locked(world: World) -> None:
     assert claim_next_job(("app.start",)) is None
 
 
+def test_break_glass_owner_creates_and_starts(world: World) -> None:
+    image_id = add_image(world, world.admin_id)
+    created = call(world, "POST", "/api/apps", who="admin", body=card(image_id, slug()))
+    assert created.status_code == 201
+    assert created.json()["desired_state"] == "stopped"
+    app_id = created.json()["id"]
+    started = call(world, "POST", f"/api/apps/{app_id}/start", who="admin")
+    assert started.status_code == 200
+    assert started.json()["desired_state"] == "running"
+    assert len(jobs_for(world, UUID(app_id), "app.start")) == 1
+
+
 def test_e5_23_admin_cannot_start_and_can_stop(world: World) -> None:
     image_id = add_image(world, world.member_id)
     app_id = create(world, image_id).json()["id"]
@@ -1466,6 +1479,23 @@ def test_e5_35_forget_local_image(world: World, monkeypatch: pytest.MonkeyPatch)
         digest=DIGEST,
     )
     assert (expected, False) in world.docker.images.removed
+
+
+def test_missing_local_image_does_not_fail_delete() -> None:
+    class Images:
+        def remove(self, ref: str, force: bool = False) -> None:
+            raise docker.errors.NotFound(
+                "404 Client Error for http+docker://localhost/v1.56/images/x"
+            )
+
+    class Client:
+        images = Images()
+
+    set_docker_client(Client())
+    try:
+        forget_reference("127.0.0.1:5000/dump/id@sha256:" + "ab" * 32)
+    finally:
+        clear_docker_client()
 
 
 def test_e5_36_janitor(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
