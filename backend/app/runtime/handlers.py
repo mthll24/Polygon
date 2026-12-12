@@ -35,7 +35,8 @@ from app.runtime.outcome import fail, succeed
 from app.runtime.paths import app_directory, remove_app_directory
 from app.runtime.probe import tcp_connector, wait_ready
 from app.runtime.routing import get_routing
-from app.runtime.supervisor import record_crash
+from app.runtime.supervisor import exit_info, record_crash
+from app.runtime.usage import assigned
 
 _START_KINDS = frozenset({"app.start", "app.restart", "app.replace_image"})
 
@@ -62,6 +63,7 @@ class _Plan:
 class _Outcome:
     probe: str
     exited: bool
+    diagnostic: tuple[int | None, str] = (None, "exit")
 
 
 class _ContainerExited(Exception):
@@ -287,6 +289,7 @@ def _begin_launch(job_id: UUID, action: str) -> _Plan | None:
             directory = app_directory(user, app.id)
         except (RuntimeError, PermanentFailure) as exc:
             raise PermanentFailure(str(exc)) from exc
+        app.cpu_millicores, app.memory_bytes = assigned(app, limits)
         app.runtime_status = "starting"
         app.updated_at = db_now(db)
         plan = _Plan(
@@ -299,8 +302,8 @@ def _begin_launch(job_id: UUID, action: str) -> _Plan | None:
             directory=directory,
             data_path=app.data_path,
             environment=_environment(app.env),
-            cpu=int(limits["cpu_millicores_per_app"]),
-            memory=int(limits["memory_bytes_per_app"]),
+            cpu=app.cpu_millicores,
+            memory=app.memory_bytes,
             via=_via(row.payload),
             actor_id=_actor(row.payload),
             action=action,
@@ -350,9 +353,9 @@ def _start_container(plan: _Plan) -> _Outcome:
             monotonic=probe_control.monotonic,
         )
     except _ContainerExited:
-        return _Outcome("", True)
+        return _Outcome("", True, exit_info(container))
     if _status(container) != "running":
-        return _Outcome(probe, True)
+        return _Outcome(probe, True, exit_info(container))
     return _Outcome(probe, False)
 
 
@@ -369,7 +372,7 @@ def _finish_launch(job_id: UUID, plan: _Plan, outcome: _Outcome) -> None:
             db.flush()
             fresh = db.get(App, plan.app_id)
             if fresh is not None:
-                record_crash(db, fresh, get_routing())
+                record_crash(db, fresh, get_routing(), diagnostic=outcome.diagnostic)
             db.commit()
             return
         if app is not None:
@@ -480,6 +483,9 @@ def _fail_job(job_id: UUID, exc: Exception, *, temporary: bool, card: bool) -> N
             app = db.get(App, row.object_id)
             if app is not None:
                 app.runtime_status = "failed"
+                app.failure_reason = "launch"
+                app.last_exit_code = None
+                app.failed_at = db_now(db)
                 app.updated_at = db_now(db)
                 audit.record(
                     db,

@@ -58,6 +58,7 @@ USED_KEYS = (
 )
 PROFILE_KEYS = {"id", "name", "is_default", *LIMIT_KEYS}
 USER_KEYS = {
+    "account_type",
     "id",
     "username",
     "display_name",
@@ -1222,7 +1223,7 @@ def test_e3_33(world: World) -> None:
         if user is None:
             raise AssertionError("member")
         size = directory_size(volume_path(user))
-    assert body["used"] == {"disk_bytes": size}
+    assert body["used"] == {key: size if key == "disk_bytes" else 0 for key in USED_KEYS}
     listed = hit(world, "GET", "/api/admin/users", header=None)
     assert listed.status_code == 200
     item = next(row for row in listed.json()["items"] if row["id"] == str(world.member_id))
@@ -1643,6 +1644,8 @@ def test_e3_49(postgres_server: None, monkeypatch: pytest.MonkeyPatch, tmp_path:
             if admin_row is None:
                 raise AssertionError("admin session")
             admin_session = admin_row.id
+        # Exercise the current API against the users migrated from the stage 3 schema.
+        upgrade(url, "head")
         with TestClient(_app()) as client:
             me = client.get("/api/me", cookies={COOKIE_NAME: str(session_id)})
             assert me.status_code == 200
@@ -1671,9 +1674,9 @@ def test_e3_50(world: World) -> None:
     card = hit(world, "GET", f"/api/admin/users/{world.member_id}", header=None)
     assert card.status_code == 200
     body = card.json()
-    assert set(body) == USER_KEYS | {"limits", "used"}
+    assert set(body) == USER_KEYS | {"limits", "used", "history", "applications", "account_type"}
     assert set(body["limits"]) == set(LIMIT_KEYS)
-    assert set(body["used"]) == {"disk_bytes"}
+    assert set(body["used"]) == set(USED_KEYS)
     assert body["disk_bytes_used"] == body["used"]["disk_bytes"]
 
 
@@ -1763,3 +1766,17 @@ def _insert_job(world: World, *, kind: str, status: str) -> None:
             ),
             {"id": uuid4(), "kind": kind, "status": status},
         )
+
+
+def test_audit_filters_before_pagination(world: World) -> None:
+    insert_login_audit(world.settings.database_url, world.member_id)
+    insert_login_audit(world.settings.database_url, world.admin_id)
+    params = {"actor": "ALIC", "event": "auth.login_succeeded", "limit": "1",
+              "since": "2000-01-01T00:00:00Z", "until": "2099-01-01T00:00:00Z"}
+    response = hit(world, "GET", "/api/admin/audit", header=None, params=params)
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert response.json()["items"][0]["actor_username"] == "alice"
+    for change in ({"actor": "%"}, {"event": "app.started"}, {"since": "2098-01-01T00:00:00Z"}):
+        assert hit(world, "GET", "/api/admin/audit", header=None, params=params | change).json()["total"] == 0
+    assert hit(world, "GET", "/api/admin/audit", header=None, params={"until": "invalid"}).status_code == 422

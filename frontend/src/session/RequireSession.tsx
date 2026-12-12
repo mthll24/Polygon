@@ -1,3 +1,5 @@
+import { Retry } from "../layout/Controls";
+import { useCabinetSessionActions } from "./useCabinetSession";
 import { useEffect } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
@@ -10,6 +12,7 @@ type RequireSessionProps = {
 
 export function RequireSession({ children }: RequireSessionProps) {
   const session = useCabinetSession();
+  const { reload } = useCabinetSessionActions();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -18,6 +21,12 @@ export function RequireSession({ children }: RequireSessionProps) {
     }
   }, [navigate, session.ready, session.status]);
 
+  if (session.ready && !session.me && session.status !== 401)
+    return (
+      <main className="shell system-page">
+        <Retry message={session.status ? "Ошибка сервера" : "Нет ответа от сервера"} retry={reload} />
+      </main>
+    );
   if (!session.ready || session.me === null) {
     return null;
   }

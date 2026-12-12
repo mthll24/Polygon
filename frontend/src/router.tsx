@@ -48,17 +48,49 @@ function SessionScreen() {
 }
 
 // «Платформа» остаётся на корне, пока сессия не известна, и на /login: E1-08 ищет этот заголовок.
+function PageTitle() {
+  const { pathname } = useLocation();
+  const names: Record<string, string> = {
+    "/login": "Вход",
+    "/apps": "Приложения",
+    "/images": "Мои образы",
+    "/admin/apps": "Все приложения",
+    "/admin/users": "Пользователи",
+    "/admin/quotas": "Квоты",
+    "/admin/audit": "Журнал",
+  };
+  const session = useCabinetSession();
+  useEffect(() => {
+    const name =
+      pathname.startsWith("/admin/") && session.me && !session.isAdmin
+        ? "Недостаточно прав"
+        : (names[pathname] ??
+          (pathname.startsWith("/apps/")
+            ? "Приложение"
+            : pathname.startsWith("/admin/users/")
+              ? "Пользователь"
+              : pathname === "/"
+                ? ""
+                : "Страница не найдена"));
+    document.title = name ? name + " — Полигон" : "Полигон";
+  }, [pathname, session.isAdmin, session.me]);
+  return null;
+}
 export function cabinetRouter() {
   return (
-    <Routes>
-      <Route path={cabinetPaths.root} element={<RootGate />} />
-      <Route path={cabinetPaths.login} element={<LoginPage />} />
-      <Route element={<SessionScreen />}>
-        <Route path={cabinetPaths.images} element={<ImagesPage />} />
-        <Route path={cabinetPaths.apps} element={<AppsPage />} />
-        <Route path={cabinetPaths.app} element={<AppPage />} />
-        {adminRouteElements}
-      </Route>
-    </Routes>
+    <>
+      <PageTitle />
+      <Routes>
+        <Route path={cabinetPaths.root} element={<RootGate />} />
+        <Route path={cabinetPaths.login} element={<LoginPage />} />
+        <Route element={<SessionScreen />}>
+          <Route path={cabinetPaths.images} element={<ImagesPage />} />
+          <Route path={cabinetPaths.apps} element={<AppsPage />} />
+          <Route path={cabinetPaths.app} element={<AppPage />} />
+          {adminRouteElements}
+        </Route>
+        <Route path="*" element={<ForbiddenPage missing />} />
+      </Routes>
+    </>
   );
 }

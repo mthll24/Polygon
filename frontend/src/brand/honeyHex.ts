@@ -1,5 +1,8 @@
 type HoneyPoint = { x: number; y: number };
 
+export const HONEY_FLAT = 56;
+export const HONEY_CORNER = 8;
+
 function unitToward(from: HoneyPoint, to: HoneyPoint): HoneyPoint {
   const dx = to.x - from.x;
   const dy = to.y - from.y;

@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import bound_session, current_session, db_now, is_postgresql
+from app.events import event
 from app.quotas.models import Job
 
 KIND_IMAGE_PUBLISH = "image.publish"
@@ -61,6 +62,7 @@ def enqueue_once(
         if raced is None:
             raise
         return raced
+    event("job.staged", job_id=job.id, kind=kind, object_id=object_id)
     return job
 
 

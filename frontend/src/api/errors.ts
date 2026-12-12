@@ -122,6 +122,9 @@ function loginOverride(surface: ErrorSurface, status: number): string | null {
 // surface "login" делает фразы 401, 403 и 503 сильнее error.message. Для кабинета остаётся message.
 export function errorText(status: number, body: unknown, surface: ErrorSurface = "cabinet"): string {
   const parsed = readErrorFields(body);
+  if (parsed?.code === "quota_exceeded" && /CPU|памяти|запущенных/.test(parsed.message)) {
+    return parsed.message;
+  }
   if (parsed !== null && isFixedCode(parsed.code)) {
     return fixedPhrase(parsed.code);
   }

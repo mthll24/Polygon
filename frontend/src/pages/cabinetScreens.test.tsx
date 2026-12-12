@@ -125,11 +125,60 @@ function requireCall(calls: Call[], method: string, url: string): Call {
   return call;
 }
 
+if(!HTMLDialogElement.prototype.showModal){
+  HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new Event("close"));};
+}
+
 describe("cabinet screens", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  it("switches actual metrics, browses history and confirms changed container settings", async () => {
+    const card = { id:"a", slug:"demo", container_port:8080, data_path:"/data", env:[], settings_version:3,
+      url:"http://demo.example", desired_state:"running", runtime_status:"running", cpu_millicores:500, memory_bytes:1048576 };
+    const sample = {at:"2026-12-01T12:00:00Z", cpu:.12, memory:1024, disk:4024, rx:20, tx:30};
+    const calls = stubFetch((url,method) => {
+      if(url==="/api/me") return jsonResponse(200,owner(false));
+      if(url==="/api/apps/a") return jsonResponse(200,card);
+      if(url==="/api/images") return jsonResponse(200,[]);
+      if(url.endsWith("/database")) return jsonResponse(200,{present:false});
+      if(url.includes("/logs?")) return new Response("ok");
+      if(url.includes("/monitoring?")) return jsonResponse(200,{
+        now:sample.at,seconds:900,step:10,latest:{...sample,health:"ok",latency_ms:12,http_status:200},
+        points:[{...sample,at:"2026-12-01T11:59:50Z",memory:512},sample],uptime:90,failures:0
+      });
+      if(url.endsWith("/settings") && method==="PATCH") return jsonResponse(200,card);
+      return jsonResponse(404,{});
+    });
+    renderRouter("/apps/a");
+    expect(await screen.findByText(/HTTP 200/)).toBeTruthy();
+    const limit = screen.getByRole("button", { name: "Текущий лимит · 0,5 ядра" });
+    const cpuHistory = screen.getByRole("slider", { name: "История · CPU" });
+    expect(Number(cpuHistory.querySelector(".plot-limit")?.getAttribute("y1"))).toBeCloseTo(9.09);
+    fireEvent.click(limit);
+    expect(cpuHistory.querySelector(".plot-limit")).toBeNull();
+    expect(limit.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: /Диск/ }));
+    expect(screen.queryByRole("button", { name: /Текущий лимит/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button",{name:/Память/}));
+    expect(screen.getByRole("button", { name: "Текущий лимит · 1 МиБ" })).toBeTruthy();
+    const history = screen.getByRole("slider",{name:/История · Память/});
+    expect(history.querySelector(".plot-limit")).toBeTruthy();
+    fireEvent.keyDown(history,{key:"ArrowLeft"});
+    expect(history.getAttribute("aria-valuetext")).toContain("512 Б");
+    fireEvent.click(screen.getByRole("button",{name:"Неделя"}));
+    await waitFor(()=>expect(calls.some(c=>c.url.endsWith("period=7d"))).toBe(true));
+    fireEvent.click(screen.getByText("Настройки"));
+    fireEvent.click(screen.getByRole("button", { name: "Изменить настройки" }));
+    fireEvent.change(screen.getByLabelText("Порт контейнера"),{target:{value:"9010"}});
+    expect(calls.some(c=>c.method==="PATCH")).toBe(false);
+    fireEvent.click(screen.getByText("Сохранить и пересоздать"));
+    await waitFor(()=>expect(JSON.parse(requireCall(calls,"PATCH","/api/apps/a/settings").body!))
+      .toEqual({settings_version:3,container_port:9010,restart_confirmed:true}));
   });
 
   it("test_e7_03_login_phrases", async () => {
@@ -157,6 +206,10 @@ describe("cabinet screens", () => {
       fireEvent.click(screen.getByRole("button", { name: "Войти" }));
 
       expect(await screen.findByText(item.phrase)).toBeTruthy();
+      expect(password.getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+      fireEvent.change(password, { target: { value: "updated" } });
+      expect(screen.getByRole("alert").textContent).toBe("");
+      expect(password.hasAttribute("aria-describedby")).toBe(false);
       expect(screen.queryByText("серверное сообщение")).toBeNull();
       expect(screen.getByTestId("location").textContent).toBe("/login");
       const post = requireCall(calls, "POST", "/api/session");
@@ -271,19 +324,22 @@ describe("cabinet screens", () => {
       return jsonResponse(404, envelope("not_found", "нет"));
     });
     renderRouter("/apps");
-    expect(await screen.findAllByText("использовано 0 МБ/0 МБ")).toHaveLength(3);
-    expect(await screen.findByText("использовано 4/11")).toBeTruthy();
-    expect(screen.getByText("использовано 2/9")).toBeTruthy();
-    expect(screen.getByText("использовано 1/3")).toBeTruthy();
-    expect(screen.getByText("использовано 900/2000")).toBeTruthy();
+    const rack=await screen.findByRole("region",{name:"Квота"});
+    expect(rack.textContent).toContain("0,9 ядра / 2 ядра");
+    expect(rack.textContent).toContain("1 / 3");
+    const expand=screen.getByRole("button",{name:/Все ресурсы/});
+    fireEvent.click(expand);
+    expect(expand.getAttribute("aria-expanded")).toBe("true");
+    expect(rack.textContent).toContain("4 / 11");
+    expect(rack.textContent).toContain("2 / 9");
     expect(screen.queryByText("использовано 100/200")).toBeNull();
     expect(screen.queryByText("использовано 6/10")).toBeNull();
-    expect(screen.getByText("предел 500")).toBeTruthy();
-    expect(screen.getByText("предел 0 МБ")).toBeTruthy();
+    expect(screen.queryByText("предел 500")).toBeNull();
+    expect(screen.queryByText("предел 0 МБ")).toBeNull();
     expect(screen.queryByText("занято 500")).toBeNull();
     expect(screen.queryByText("занято 64")).toBeNull();
     const quota = screen.getByRole("region", { name: "Квота" });
-    expect(quota.querySelector("input, textarea, select, button")).toBeNull();
+    expect(quota.querySelector("input, textarea, select")).toBeNull();
     expect(screen.getByText("Алиса")).toBeTruthy();
     expect(screen.queryByText("alice")).toBeNull();
     expect(screen.queryByText("Не то")).toBeNull();
@@ -306,11 +362,47 @@ describe("cabinet screens", () => {
       return jsonResponse(200, []);
     });
     renderRouter("/apps");
-    expect(await screen.findByText("использовано 50 МБ/2048 МБ")).toBeTruthy();
-    expect(screen.getByText("использовано 100 МБ/10240 МБ")).toBeTruthy();
-    expect(screen.getByText("использовано 412,5 МБ/2048 МБ")).toBeTruthy();
-    expect(screen.getByText("предел 1024 МБ")).toBeTruthy();
+    const rack=await screen.findByRole("region",{name:"Квота"});
+    expect(rack.textContent).toContain("50 МиБ / 2 ГиБ");
+    expect(rack.textContent).toContain("100 МиБ / 10 ГиБ");
+    expect(rack.textContent).toContain("412,5 МиБ");
+    expect(rack.textContent).toContain("До 2 ГиБ на файл");
+    expect(screen.queryByText("предел 1024 МБ")).toBeNull();
     expect(screen.queryByText("использовано 52428800/2147483648")).toBeNull();
+  });
+
+  it("показывает персональные пределы и отправляет независимые лимиты приложения", async () => {
+    const MiB = 1024 * 1024;
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, { ...owner(false), quota: {
+        limits: { ...quotaLimits, memory_bytes_per_app: 80 * MiB, memory_bytes_total: 200 * MiB },
+        used: { ...quotaUsed, cpu_millicores: 1700, memory_bytes: 25 * MiB },
+      } });
+      if (url === "/api/images") return jsonResponse(200, [imageRecord("ready", "ready", "demo.tar", null)]);
+      if (url === "/api/apps" && method === "GET") return jsonResponse(200, []);
+      if (url === "/api/apps" && method === "POST") return jsonResponse(201, { id: "demo" });
+      return jsonResponse(404, {});
+    });
+    render(<MemoryRouter initialEntries={["/apps"]}><CabinetSessionProvider><Routes>
+      <Route path="/apps" element={<AppsPage />} /><Route path="/apps/:id" element={<p>Готово</p>} />
+    </Routes></CabinetSessionProvider></MemoryRouter>);
+    const dialog = screen.getByRole("dialog", { hidden: true }) as HTMLDialogElement;
+    dialog.showModal = () => { dialog.open = true; };
+    fireEvent.click(screen.getByRole("button", {name: "Создать приложение"}));
+    const cpu = await screen.findByRole("slider", {name: "CPU"});
+    const memory = screen.getByRole("slider", {name: "Память"});
+    expect(cpu.getAttribute("max")).toBe("300");
+    expect(memory.getAttribute("max")).toBe(String(80 * MiB));
+    fireEvent.change(cpu, {target: {value: "150"}});
+    fireEvent.change(memory, {target: {value: String(32 * MiB)}});
+    fireEvent.change(screen.getByLabelText("Образ"), {target: {value: "ready"}});
+    fireEvent.change(screen.getByLabelText("slug"), {target: {value: "demo"}});
+    fireEvent.change(screen.getByLabelText("Порт"), {target: {value: "8080"}});
+    fireEvent.click(screen.getByRole("button", {name: /^Создать$/}));
+    await screen.findByText("Готово");
+    expect(JSON.parse(requireCall(calls, "POST", "/api/apps").body!)).toMatchObject({
+      cpu_millicores: 150, memory_bytes: 32 * MiB,
+    });
   });
 
   it("test_e7_11_form_fields", async () => {
@@ -340,30 +432,35 @@ describe("cabinet screens", () => {
       return jsonResponse(404, envelope("not_found", "нет"));
     });
     render(
-      <MemoryRouter initialEntries={["/apps"]}>
+      <MemoryRouter initialEntries={["/apps"]}><CabinetSessionProvider>
         <LocationText />
         <Routes>
           <Route path="/apps" element={<AppsPage />} />
           <Route path="/apps/:id" element={<p>Карточка</p>} />
         </Routes>
-      </MemoryRouter>,
+      </CabinetSessionProvider></MemoryRouter>,
     );
 
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const dialog = screen.getByRole("dialog", { hidden: true }) as HTMLDialogElement;
+    // jsdom does not put dialogs in the top layer.
+    dialog.showModal = () => { dialog.open = true; };
+    fireEvent.click(screen.getByRole("button", { name: "Создать приложение" }));
+    expect(screen.getByRole("dialog", { name: "Новое приложение" })).toBe(dialog);
+
+    fireEvent.click(await screen.findByText("Дополнительные настройки"));
     const dataPath = screen.getByLabelText("data_path") as HTMLInputElement;
     expect(dataPath.value).toBe("/data");
     expect(await screen.findByRole("option", { name: "ledger.tar" })).toBeTruthy();
     expect(screen.queryByRole("option", { name: "pending.tar" })).toBeNull();
 
     const form = screen.getByRole("form", { name: "Новое приложение" });
-    const forbiddenNames = ["cpu", "memory", "disk", "cpu_millicores", "memory_bytes", "disk_bytes"];
+    const forbiddenNames = ["disk", "disk_bytes"];
     for (const name of forbiddenNames) {
       expect(form.querySelector(`[name="${name}"]`)).toBeNull();
     }
     const formText = form.textContent?.toLowerCase() ?? "";
-    expect(formText.includes("cpu")).toBe(false);
-    expect(formText.includes("memory")).toBe(false);
     expect(formText.includes("disk")).toBe(false);
-    expect(formText.includes("памят")).toBe(false);
     expect(formText.includes("диск")).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "Добавить" }));
@@ -408,11 +505,11 @@ describe("cabinet screens", () => {
     });
     render(
       <MemoryRouter>
-        <ImagesPage />
+        <CabinetSessionProvider><ImagesPage /></CabinetSessionProvider>
       </MemoryRouter>,
     );
     const imagesEmpty = await screen.findByText("Образов нет");
-    expect(imagesEmpty.classList.contains("empty")).toBe(true);
+    expect(screen.getByText("Загрузить первый образ")).toBeTruthy();
     expect(imagesEmpty.getAttribute("role")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     cleanup();
@@ -425,12 +522,12 @@ describe("cabinet screens", () => {
       return jsonResponse(404, envelope("not_found", "нет"));
     });
     render(
-      <MemoryRouter>
+      <MemoryRouter><CabinetSessionProvider>
         <AppsPage />
-      </MemoryRouter>,
+      </CabinetSessionProvider></MemoryRouter>,
     );
     const appsEmpty = await screen.findByText("Приложений нет");
-    expect(appsEmpty.classList.contains("empty")).toBe(true);
+    expect(screen.getByText("Загрузить первый образ")).toBeTruthy();
     expect(appsEmpty.getAttribute("role")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     cleanup();
@@ -439,7 +536,7 @@ describe("cabinet screens", () => {
     stubFetch(() => jsonResponse(500, envelope("unavailable", "Сбой")));
     render(
       <MemoryRouter>
-        <ImagesPage />
+        <CabinetSessionProvider><ImagesPage /></CabinetSessionProvider>
       </MemoryRouter>,
     );
     expect(await screen.findByRole("alert")).toBeTruthy();
@@ -465,24 +562,54 @@ describe("cabinet screens", () => {
     });
     render(
       <MemoryRouter>
-        <ImagesPage />
+        <CabinetSessionProvider><ImagesPage /></CabinetSessionProvider>
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText("uploading")).toBeTruthy();
-    expect(screen.getByText("validating")).toBeTruthy();
-    expect(screen.getByText("publishing")).toBeTruthy();
-    expect(screen.getByText("ready")).toBeTruthy();
-    expect(screen.getByText("rejected")).toBeTruthy();
+    expect(await screen.findByText("Загружается")).toBeTruthy();
+    expect(screen.getByText("Проверяется")).toBeTruthy();
+    expect(screen.getByText("Публикуется")).toBeTruthy();
+    expect(screen.getByText("Готов")).toBeTruthy();
+    expect(screen.getByText("Отклонён")).toBeTruthy();
     expect(screen.getByText("битый архив")).toBeTruthy();
     expect(screen.queryByText("скрыто")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Действия d.tar"));
+    fireEvent.click(screen.getByLabelText("Действия e.tar"));
     expect(screen.getAllByRole("button", { name: /^Удалить/ })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Удалить a.tar" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Удалить d.tar" }));
+    expect(calls.some(c=>c.method==="DELETE")).toBe(false);
+    fireEvent.click(screen.getByText("Подтвердить удаление"));
     expect(await screen.findByText("Образ используется приложением")).toBeTruthy();
     expect(screen.queryByText("сервер")).toBeNull();
     expect(calls.some((call) => call.method === "DELETE" && call.url === "/api/images/ready-id")).toBe(true);
+  });
+
+  it("edits and clears an existing image description", async () => {
+    const image = imageRecord("ready-id", "ready", "demo.tar", null);
+    const calls = stubFetch((url, method, body) => {
+      if (url === "/api/images" && method === "GET") return jsonResponse(200, [image]);
+      if (url === "/api/images/ready-id" && method === "PATCH") {
+        return jsonResponse(200, { ...image, ...JSON.parse(body!) });
+      }
+      return jsonResponse(404, envelope("not_found", "нет"));
+    });
+    render(
+      <MemoryRouter>
+        <CabinetSessionProvider><ImagesPage /></CabinetSessionProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByText("Добавить описание"));
+    fireEvent.change(screen.getByRole("textbox", {name: "Описание"}), {target: {value: "  Сборка 2  "}});
+    fireEvent.click(screen.getByText("Сохранить"));
+    fireEvent.click(await screen.findByRole("button", {name: "Изменить описание demo.tar"}));
+    expect(screen.getByDisplayValue("Сборка 2")).toBeTruthy();
+    fireEvent.change(screen.getByDisplayValue("Сборка 2"), {target: {value: ""}});
+    fireEvent.click(screen.getByText("Сохранить"));
+    expect(await screen.findByText("Добавить описание")).toBeTruthy();
+    expect(calls.filter(c => c.method === "PATCH").map(c => JSON.parse(c.body!)))
+      .toEqual([{ description: "Сборка 2" }, { description: "" }]);
   });
 
   it("test_e7_08_upload_shows_percent", async () => {
@@ -492,17 +619,33 @@ describe("cabinet screens", () => {
       }
       return jsonResponse(404, envelope("not_found", "нет"));
     });
+    let finishUpload!: () => void;
+    const transfer = new Promise<void>(resolve => { finishUpload = resolve; });
     vi.mocked(uploadImage).mockImplementation(async (_file, onPercent) => {
       onPercent(40);
-      await Promise.resolve();
+      await transfer;
       onPercent(100);
     });
     render(
       <MemoryRouter>
-        <ImagesPage />
+        <CabinetSessionProvider><ImagesPage /></CabinetSessionProvider>
       </MemoryRouter>,
     );
-    const input = (await screen.findByLabelText("Файл")) as HTMLInputElement;
+    await screen.findByText("Образов нет");
+    expect(screen.queryByRole("form", { name: "Загрузка образа" })).toBeNull();
+    const dialog = screen.getByRole("dialog", { hidden: true }) as HTMLDialogElement;
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; fireEvent(dialog, new Event("close")); };
+    const open = screen.getByRole("button", { name: "Загрузить образ" });
+    fireEvent.click(open);
+    expect(screen.getByRole("dialog", { name: "Загрузка образа" })).toBe(dialog);
+    fireEvent.click(screen.getByRole("button", { name: "Загрузить" }));
+    expect((screen.getByRole("button",{name:"Загрузить"}) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Закрыть" }));
+    expect(dialog.open).toBe(false);
+    fireEvent.click(open);
+    expect(screen.queryByRole("alert")).toBeNull();
+    const input = screen.getByLabelText("Файл") as HTMLInputElement;
     const file = new File(["abc"], "app.tar", { type: "application/x-tar" });
     Object.defineProperty(input, "files", {
       configurable: true,
@@ -513,9 +656,18 @@ describe("cabinet screens", () => {
       },
     });
     fireEvent.change(input);
+    fireEvent.change(screen.getByRole("textbox", {name: "Описание"}), {target: {value: "Релиз"}});
     fireEvent.submit(screen.getByRole("form", { name: "Загрузка образа" }));
-    expect(await screen.findByText("100")).toBeTruthy();
+    expect(uploadImage).toHaveBeenCalledWith(file, expect.any(Function), "Релиз");
+    expect(await screen.findByText("40")).toBeTruthy();
+    expect(dialog.open).toBe(true);
+    finishUpload();
+    await waitFor(() => expect(dialog.open).toBe(false));
     expect(uploadImage).toHaveBeenCalledTimes(1);
+    fireEvent.click(open);
+    expect(screen.getByText(/Перетащите архив сюда/)).toBeTruthy();
+    expect(screen.queryByDisplayValue("Релиз")).toBeNull();
+    expect(screen.queryByText("100")).toBeNull();
   });
 
   it("test_e7_14_card_url_env_and_actions", async () => {
@@ -547,6 +699,8 @@ describe("cabinet screens", () => {
         (url === "/api/apps/app-1/start" || url === "/api/apps/app-1/stop" || url === "/api/apps/app-1/restart") &&
         method === "POST"
       ) {
+        card.desired_state=url.endsWith("/stop")?"stopped":"running";
+        card.runtime_status=url.endsWith("/stop")?"exited":"running";
         return emptyResponse(200);
       }
       if (url === "/api/images" && method === "GET") {
@@ -558,58 +712,46 @@ describe("cabinet screens", () => {
       return jsonResponse(404, envelope("not_found", "нет"));
     });
     render(
-      <MemoryRouter initialEntries={["/apps/app-1"]}>
+      <MemoryRouter initialEntries={["/apps/app-1"]}><CabinetSessionProvider>
         <LocationText />
         <Routes>
           <Route path="/apps/:id" element={<AppPage />} />
           <Route path="/apps" element={<p>Список приложений</p>} />
           <Route path="/login" element={<h1>Платформа</h1>} />
         </Routes>
-      </MemoryRouter>,
+      </CabinetSessionProvider></MemoryRouter>,
     );
 
-    const link = await screen.findByRole("link", { name: "http://published.example/open" });
+    const link = await screen.findByRole("link", { name: "http://published.example/open ↗" });
     expect(link.getAttribute("href")).toBe("http://published.example/open");
     expect(screen.getByRole("heading", { name: "ledger" })).toBeTruthy();
-    expect(screen.getByText("stopped")).toBeTruthy();
-    expect(screen.getByText("pending")).toBeTruthy();
-    expect(screen.getByText("8080")).toBeTruthy();
+    expect(screen.getByText("Остановлено")).toBeTruthy();
+    expect(screen.queryByRole("button",{name:"Остановить"})).toBeNull();
+    expect(screen.getByText(/stderr line/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Настройки"));
+    expect(screen.getByText(/Порт · 8080/)).toBeTruthy();
     expect(screen.getByText("/data")).toBeTruthy();
-    expect(screen.getByText("image-1")).toBeTruthy();
+    expect(screen.queryByText("s3cret")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Показать TOKEN"));
     const secret = screen.getByText("s3cret");
     expect(secret.tagName).not.toBe("INPUT");
     expect(secret.closest("input")).toBeNull();
-    expect(screen.getByText(/stderr line/)).toBeTruthy();
     expect(calls.some((call) => call.method === "GET" && call.url === "/api/apps/app-1/logs?tail=200")).toBe(true);
     expect(calls.some((call) => call.url.includes("/start"))).toBe(false);
     expect(calls.every((call) => call.url.startsWith("/api/"))).toBe(true);
     expect(await screen.findByRole("option", { name: "ledger.tar" })).toBeTruthy();
     expect(screen.queryByRole("option", { name: "bad.tar" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Старт" }));
+    fireEvent.click(screen.getByRole("button", { name: "Запустить" }));
     await waitFor(() => {
       expect(calls.some((call) => call.method === "POST" && call.url === "/api/apps/app-1/start")).toBe(true);
     });
-    await waitFor(() => {
-      expect((screen.getByRole("button", { name: "Старт" }) as HTMLButtonElement).disabled).toBe(false);
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Стоп" }));
-    await waitFor(() => {
-      expect(calls.some((call) => call.method === "POST" && call.url === "/api/apps/app-1/stop")).toBe(true);
-    });
-    await waitFor(() => {
-      expect((screen.getByRole("button", { name: "Старт" }) as HTMLButtonElement).disabled).toBe(false);
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Перезапуск" }));
-    await waitFor(() => {
-      expect(calls.some((call) => call.method === "POST" && call.url === "/api/apps/app-1/restart")).toBe(true);
-    });
-    await waitFor(() => {
-      expect((screen.getByRole("button", { name: "Старт" }) as HTMLButtonElement).disabled).toBe(false);
-    });
-
+    fireEvent.click(await screen.findByRole("button",{name:"Перезапустить"}));
+    await waitFor(()=>expect(calls.some(c=>c.url.endsWith("/restart") && c.method==="POST")).toBe(true));
+    await waitFor(()=>expect((screen.getByRole("button",{name:"Остановить"}) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button",{name:"Остановить"}));
+    await screen.findByRole("button",{name:"Запустить"});
+    expect(calls.some(c=>c.url.endsWith("/stop") && c.method==="POST")).toBe(true);
     fireEvent.change(screen.getByLabelText("Новый образ"), { target: { value: "image-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Заменить образ" }));
     await waitFor(() => {
@@ -618,7 +760,9 @@ describe("cabinet screens", () => {
     const put = requireCall(calls, "PUT", "/api/apps/app-1/image");
     expect(JSON.parse(put.body ?? "")).toEqual({ image_id: "image-1" });
 
-    fireEvent.click(screen.getByRole("button", { name: "Удалить" }));
+    fireEvent.click(screen.getByRole("button",{name:"Удалить ledger"}));
+    expect(calls.some(c=>c.method==="DELETE")).toBe(false);
+    fireEvent.click(screen.getByText("Подтвердить удаление"));
     expect(await screen.findByText("Список приложений")).toBeTruthy();
     expect(calls.some((call) => call.method === "DELETE" && call.url === "/api/apps/app-1")).toBe(true);
     expect(screen.getByTestId("location").textContent).toBe("/apps");
@@ -626,6 +770,7 @@ describe("cabinet screens", () => {
   });
 
   it("test_card_shows_database_requisites_when_the_app_publishes_them", async () => {
+    let reachable = false;
     const card = {
       id: "app-1",
       image_id: "image-1",
@@ -642,6 +787,7 @@ describe("cabinet screens", () => {
         return new Response("listening on 0.0.0.0:8080\n", { status: 200 });
       }
       if (url === "/api/apps/app-1/database" && method === "GET") {
+        if (!reachable) return jsonResponse(502, envelope("app_unavailable", "Нет ответа"));
         return jsonResponse(200, {
           present: true,
           engine: "sqlite",
@@ -665,20 +811,25 @@ describe("cabinet screens", () => {
       return jsonResponse(404, envelope("not_found", "нет"));
     });
     render(
-      <MemoryRouter initialEntries={["/apps/app-1"]}>
+      <MemoryRouter initialEntries={["/apps/app-1"]}><CabinetSessionProvider>
         <Routes>
           <Route path="/apps/:id" element={<AppPage />} />
         </Routes>
-      </MemoryRouter>,
+      </CabinetSessionProvider></MemoryRouter>,
     );
+    fireEvent.click(await screen.findByRole("button",{name:"База данных"}));
+    expect(await screen.findByText(/отвечает на порту 8080/)).toBeTruthy();
+    reachable = true;
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
     expect(await screen.findByRole("region", { name: "Подключение к базе" })).toBeTruthy();
     expect(screen.getByText("sqlite")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Показать Строка подключения"));
     expect(screen.getByText("sqlite:////data/rows.sqlite")).toBeTruthy();
     expect(screen.getByText("/data/rows.sqlite")).toBeTruthy();
     expect(screen.queryByText("Пароль")).toBeNull();
     expect(screen.queryByRole("button", { name: "Команда туннеля" })).toBeNull();
     const download = screen.getByRole("link", { name: "Скачать файл базы" });
-    expect(download.getAttribute("href")).toBe("http://rows.apps-corp.example/database.sqlite");
+    expect(download.getAttribute("href")).toBe("/api/apps/app-1/database/download");
     expect(screen.getByText(/копия для IDE/i)).toBeTruthy();
   });
 
@@ -729,21 +880,22 @@ describe("cabinet screens", () => {
       return jsonResponse(404, envelope("not_found", "нет"));
     });
     render(
-      <MemoryRouter initialEntries={["/apps/app-1"]}>
+      <MemoryRouter initialEntries={["/apps/app-1"]}><CabinetSessionProvider>
         <Routes>
           <Route path="/apps/:id" element={<AppPage />} />
         </Routes>
-      </MemoryRouter>,
+      </CabinetSessionProvider></MemoryRouter>,
     );
+    fireEvent.click(await screen.findByRole("button",{name:"База данных"}));
     expect(await screen.findByRole("region", { name: "Подключение к базе" })).toBeTruthy();
     expect(screen.getByText("appdb")).toBeTruthy();
+    expect(screen.queryByText("secret")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Показать Пароль"));
     expect(screen.getByText("secret")).toBeTruthy();
     expect(screen.queryByText("5432")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Команда туннеля" }));
-    expect(await screen.findByLabelText("Команда подключения")).toBeTruthy();
-    expect(screen.getByLabelText("Команда подключения").textContent).toBe(
-      "node polygon-db.mjs --url http://cabinet.corp.example --app app-1 --token abc",
-    );
+    fireEvent.click(await screen.findByLabelText("Показать Команда подключения"));
+    expect(screen.getByText("node polygon-db.mjs --url http://cabinet.corp.example --app app-1 --token abc")).toBeTruthy();
     expect(calls.some((call) => call.method === "POST" && call.url === "/api/apps/app-1/database/tunnel")).toBe(true);
   });
 

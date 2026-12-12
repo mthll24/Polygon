@@ -5,11 +5,12 @@ from __future__ import annotations
 import os
 import re
 import shutil
+from datetime import timedelta
 from pathlib import PurePosixPath
 from typing import NoReturn
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -18,17 +19,18 @@ from app.auth.models import Session as SessionRow
 from app.auth.models import User
 from app.auth.sessions import resolve
 from app.config import load_settings
-from app.db import bound_session, db_now, is_postgresql
+from app.db import bound_session, current_session, db_now
 from app.images.models import Image
-from app.jobs import enqueue_once
+from app.jobs import KIND_IMAGE_DELETE, enqueue_once
 from app.quotas.effective import effective_limits
 from app.quotas.models import Job
 from app.quotas.paths import volume_path
 from app.quotas.service import format_created_at
 from app.runtime.containers import container_name
 from app.runtime.logs import get_log_port
-from app.runtime.models import App
+from app.runtime.models import App, AppSample
 from app.runtime.paths import app_directory, ensure_app_directory
+from app.runtime.usage import RESOURCE_FIELDS, allocation_usage, assigned, holds_resources
 
 NOT_FOUND_MESSAGE = "Не найдено"
 SLUG_INVALID_MESSAGE = "Некорректный адрес"
@@ -91,7 +93,7 @@ class AppFailed(Exception):
 def create_app(session_id: UUID | None, payload: object) -> dict[str, object]:
     """Строка и каталог. Контейнер и ``RoutingPort`` не вызываются."""
 
-    if not isinstance(payload, dict) or set(payload) != _CREATE_KEYS:
+    if not isinstance(payload, dict) or set(payload).difference(RESOURCE_FIELDS) != _CREATE_KEYS:
         _validation("body")
     image_id = _uuid_field(payload.get("image_id"), "image_id")
     created_dir = False
@@ -99,7 +101,8 @@ def create_app(session_id: UUID | None, payload: object) -> dict[str, object]:
     try:
         with bound_session() as db:
             user, _row = _user(db, session_id)
-            image = _own_image(db, user, image_id)
+            _lock_user(db, user.id)
+            image = _assignable_image(db, user, image_id)
             if image.status != "ready":
                 _not_ready()
             slug = _slug(payload.get("slug"))
@@ -111,12 +114,12 @@ def create_app(session_id: UUID | None, payload: object) -> dict[str, object]:
             root = volume_path(user)
             if not os.path.isdir(root):
                 _conflict()
-            _lock_user(db, user.id)
-            if _slug_taken(db, slug):
-                raise AppFailed(409, "slug_taken", SLUG_TAKEN_MESSAGE)
             limits = effective_limits(user)
             if _app_count(db, user.id) >= int(limits["max_apps"]):
                 raise AppFailed(409, "quota_exceeded", QUOTA_MESSAGE)
+            cpu, memory = _resources(payload, limits)
+            if any(key in payload for key in RESOURCE_FIELDS):
+                _check_pool(user, limits, cpu, memory)
             now = db_now(db)
             app = App(
                 id=uuid4(),
@@ -126,6 +129,8 @@ def create_app(session_id: UUID | None, payload: object) -> dict[str, object]:
                 container_port=port,
                 data_path=data_path,
                 env=env,
+                cpu_millicores=cpu,
+                memory_bytes=memory,
                 desired_state="stopped",
                 runtime_status="pending",
                 restart_failures=0,
@@ -163,18 +168,37 @@ def create_app(session_id: UUID | None, payload: object) -> dict[str, object]:
         raise
 
 
+def _with_health(db: Session, apps: list[App], user: User) -> list[dict[str, object]]:
+    running = [app.id for app in apps if app.runtime_status == "running"]
+    checks = {}
+    if running:
+        rows = db.execute(
+            select(AppSample.app_id, AppSample.health)
+            .join(App, App.id == AppSample.app_id)
+            .where(
+                AppSample.app_id.in_(running),
+                AppSample.at >= db_now(db) - timedelta(seconds=40),
+                AppSample.at >= App.running_since,
+                AppSample.version == App.settings_version,
+            )
+            .order_by(AppSample.at)
+        )
+        checks = {row.app_id: row.health for row in rows}
+    return [dict(app_payload(app, user.username), health=checks.get(app.id)) for app in apps]
+
+
 def list_apps(session_id: UUID | None) -> list[dict[str, object]]:
     with bound_session() as db:
         user, _row = _user(db, session_id)
         rows = db.scalars(_owned(user.id)).all()
-        return [app_payload(row, user.username) for row in rows]
+        return _with_health(db, list(rows), user)
 
 
 def get_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
     with bound_session() as db:
         user, _row = _user(db, session_id)
         app = _own_app(db, user, _app_id(app_id))
-        return app_payload(app, user.username)
+        return _with_health(db, [app], user)[0]
 
 
 def start_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
@@ -192,8 +216,11 @@ def start_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
             return app_payload(app, user.username)
         from_stopped = app.desired_state == "stopped"
         from_exited = app.runtime_status == "exited"
-        if from_stopped and not _launch_fits(db, user, app):
-            raise AppFailed(409, "quota_exceeded", QUOTA_MESSAGE)
+        if from_stopped:
+            if app.runtime_status in {"starting", "running", "stopping"} or _active_job(db, "app.stop", app.id):
+                _conflict()
+            limits = effective_limits(user)
+            _check_pool(user, limits, *assigned(app, limits), starting=True)
         now = db_now(db)
         if from_stopped:
             app.desired_state = "running"
@@ -218,6 +245,7 @@ def start_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
 def stop_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
     with bound_session() as db:
         user, _row = _user(db, session_id)
+        _lock_user(db, user.id)
         app = _own_app(db, user, _app_id(app_id))
         _mark_stop(db, app, user.id, "owner")
         audit.record(
@@ -236,7 +264,10 @@ def stop_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
 def restart_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
     with bound_session() as db:
         user, _row = _user(db, session_id)
+        _lock_user(db, user.id)
         app = _own_app(db, user, _app_id(app_id))
+        if app.pending_cpu is not None:
+            _conflict()
         if app.desired_state != "running":
             _conflict()
         image = _own_image(db, user, app.image_id)
@@ -269,11 +300,18 @@ def replace_app_image(
     image_id = _uuid_field(payload.get("image_id"), "image_id")
     with bound_session() as db:
         user, _row = _user(db, session_id)
+        _lock_user(db, user.id)
         app = _own_app(db, user, _app_id(app_id))
-        image = _own_image(db, user, image_id)
-        if image.status != "ready":
-            _not_ready()
-        if image.id != app.image_id:
+        if app.pending_cpu is not None:
+            _conflict()
+        if image_id != app.image_id:
+            if app.runtime_status in {"starting", "stopping"} or db.scalar(
+                select(Job.id).where(Job.object_id == app.id, Job.status.in_(_ACTIVE)).limit(1)
+            ):
+                _conflict()
+            image = _assignable_image(db, user, image_id)
+            if image.status != "ready":
+                _not_ready()
             app.image_id = image.id
             app.updated_at = db_now(db)
             enqueue_once("app.replace_image", app.id, _task(user.id, "owner"))
@@ -285,6 +323,7 @@ def replace_app_image(
 def delete_app(session_id: UUID | None, app_id: str) -> None:
     with bound_session() as db:
         user, _row = _user(db, session_id)
+        _lock_user(db, user.id)
         app = _own_app(db, user, _app_id(app_id))
         _queue_delete(db, app, user.id, "owner")
         db.commit()
@@ -353,7 +392,14 @@ def app_payload(app: App, username: str, *, owner: bool = False) -> dict[str, ob
         "slug": app.slug,
         "container_port": int(app.container_port),
         "data_path": app.data_path,
-        "env": env,
+        "env": [] if owner else env,
+        "health_path": app.health_path,
+        "auto_restart": app.auto_restart,
+        "settings_version": app.settings_version,
+        "cpu_millicores": app.cpu_millicores,
+        "memory_bytes": app.memory_bytes,
+        "resources_pending": app.pending_cpu is not None,
+        "resource_error": app.resource_error,
         "desired_state": app.desired_state,
         "runtime_status": app.runtime_status,
         "url": app_url(app.slug),
@@ -371,37 +417,99 @@ def app_url(slug: str) -> str:
 
 
 def _mark_stop(db: Session, app: App, actor_id: UUID, via: str) -> None:
+    db.refresh(app, with_for_update=True)
     app.desired_state = "stopped"
     app.updated_at = db_now(db)
     enqueue_once("app.stop", app.id, _task(actor_id, via))
 
 
 def _queue_delete(db: Session, app: App, actor_id: UUID, via: str) -> None:
+    db.refresh(app, with_for_update=True)
     app.desired_state = "stopped"
     app.updated_at = db_now(db)
     if not _active_job(db, "app.delete", app.id):
         enqueue_once("app.delete", app.id, _task(actor_id, via))
 
 
-def _launch_fits(db: Session, user: User, app: App) -> bool:
-    limits = effective_limits(user)
-    count = _running_count(db, user.id)
-    if app.desired_state != "running":
-        count += 1
-    if count > int(limits["max_running_apps"]):
-        return False
-    if count * int(limits["cpu_millicores_per_app"]) > int(limits["cpu_millicores_total"]):
-        return False
-    if count * int(limits["memory_bytes_per_app"]) > int(limits["memory_bytes_total"]):
-        return False
-    return True
+def _resources(payload: dict, limits: dict[str, int]) -> tuple[int, int]:
+    values = []
+    for key, minimum in zip(RESOURCE_FIELDS, (10, 6 * 1024 * 1024)):
+        ceiling = min(limits[key + "_per_app"], limits[key + "_total"])
+        value = payload.get(key, ceiling)
+        if type(value) is not int or value <= 0 or (key in payload and value < minimum):
+            _validation(key)
+        if value > ceiling:
+            raise AppFailed(
+                409,
+                "quota_exceeded",
+                "Превышен лимит CPU" if key == "cpu_millicores" else "Превышен лимит памяти",
+            )
+        values.append(value)
+    return values[0], values[1]
+
+
+def _check_pool(
+    user: User,
+    limits: dict[str, int],
+    cpu: int,
+    memory: int,
+    current: tuple[int, int] = (0, 0),
+    *,
+    starting: bool = False,
+) -> None:
+    db = current_session()
+    if db.scalar(
+        select(App.id)
+        .where(App.user_id == user.id, holds_resources(), App.cpu_millicores.is_(None))
+        .limit(1)
+    ):
+        raise AppFailed(409, "conflict", "Воркер уточняет лимиты работающих контейнеров")
+    usage = allocation_usage(user, limits)
+    if starting and usage["running_apps"] >= limits["max_running_apps"]:
+        raise AppFailed(409, "quota_exceeded", "Исчерпан лимит запущенных приложений")
+    for key, requested, previous, label in zip(
+        RESOURCE_FIELDS, (cpu, memory), current, ("CPU", "памяти")
+    ):
+        if requested > min(
+            limits[key + "_per_app"], limits[key + "_total"] - usage[key] + previous
+        ):
+            raise AppFailed(409, "quota_exceeded", f"Недостаточно {label} для приложения")
+
+
+def resize_app(session_id: UUID | None, app_id: str, payload: object) -> dict[str, object]:
+    if not isinstance(payload, dict) or set(payload) != set(RESOURCE_FIELDS):
+        _validation("resources")
+    with bound_session() as db:
+        user, _ = _user(db, session_id)
+        _lock_user(db, user.id)
+        app = _own_app(db, user, _app_id(app_id))
+        if app.pending_cpu is not None or any(
+            _active_job(db, kind, app.id)
+            for kind in ("app.start", "app.stop", "app.delete", "app.restart", "app.replace_image")
+        ):
+            _conflict()
+        limits = effective_limits(user)
+        cpu, memory = _resources(payload, limits)
+        app.resource_error = None
+        if app.desired_state == "running":
+            if app.runtime_status != "running" or app.cpu_millicores is None:
+                _conflict()
+            _check_pool(user, limits, cpu, memory, assigned(app, limits))
+            app.pending_cpu, app.pending_memory = cpu, memory
+        else:
+            _check_pool(user, limits, cpu, memory)
+            app.cpu_millicores, app.memory_bytes = cpu, memory
+        db.commit()
+        return app_payload(app, user.username)
 
 
 def _lock_user(db: Session, user_id: UUID) -> None:
-    if not is_postgresql(db):
-        return
-    key = int.from_bytes(UUID(str(user_id)).bytes[:8], byteorder="big", signed=True)
-    db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+    db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
 
 
 def _user(db: Session, session_id: UUID | None) -> tuple[User, SessionRow]:
@@ -421,6 +529,24 @@ def _admin(db: Session, session_id: UUID | None) -> tuple[User, SessionRow]:
     if not bool(row.is_admin):
         raise AppFailed(403, "forbidden", FORBIDDEN_MESSAGE)
     return user, row
+
+
+def _assignable_image(db: Session, user: User, image_id: UUID) -> Image:
+    # Same lock as request_delete. Check the committed deletion intent in a
+    # separate statement after acquiring it, even if cleanup partially failed.
+    image = db.scalar(
+        select(Image).where(Image.id == image_id, Image.owner_id == user.id).with_for_update()
+    )
+    if image is None:
+        raise AppFailed(404, "not_found", NOT_FOUND_MESSAGE)
+    if db.scalar(
+        select(Job.id).where(
+            Job.kind == KIND_IMAGE_DELETE, Job.object_id == image.id,
+            Job.status.in_((*_ACTIVE, "failed")),
+        ).limit(1)
+    ):
+        _not_ready()
+    return image
 
 
 def _own_image(db: Session, user: User, image_id: UUID) -> Image:
@@ -454,17 +580,6 @@ def _owned(user_id: UUID):
 
 def _app_count(db: Session, user_id: UUID) -> int:
     return int(db.scalar(select(func.count()).select_from(App).where(App.user_id == user_id)) or 0)
-
-
-def _running_count(db: Session, user_id: UUID) -> int:
-    return int(
-        db.scalar(
-            select(func.count())
-            .select_from(App)
-            .where(App.user_id == user_id, App.desired_state == "running")
-        )
-        or 0
-    )
 
 
 def _slug_taken(db: Session, slug: str) -> bool:

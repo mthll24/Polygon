@@ -95,7 +95,7 @@ function emptyOverrides(): Record<string, null> {
   return overrides;
 }
 
-function profileBody(): unknown {
+function profileBody() {
   return {
     id: PROFILE_ID,
     name: "default",
@@ -112,7 +112,7 @@ function profileBody(): unknown {
   };
 }
 
-function userBody(): unknown {
+function userBody() {
   return {
     id: USER_ID,
     username: "ivan",
@@ -257,6 +257,11 @@ function install(handler: (url: string, method: string, body: string | null) => 
   return calls;
 }
 
+if(!HTMLDialogElement.prototype.showModal){
+  HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new Event("close"));};
+}
+
 describe("admin screens", () => {
   afterEach(() => {
     cleanup();
@@ -274,7 +279,7 @@ describe("admin screens", () => {
       renderAt(path);
       expect(await screen.findByRole("heading", { name: "Недостаточно прав" })).toBeTruthy();
       expect(screen.getAllByRole("heading")).toHaveLength(1);
-      expect(screen.queryByRole("link")).toBeNull();
+      expect(screen.getByRole("link",{name:"Вернуться в кабинет"}).getAttribute("href")).toBe("/apps");
       expect(screen.queryByRole("table")).toBeNull();
       expect(calls.some((call) => call.url.startsWith("/api/admin"))).toBe(false);
       cleanup();
@@ -292,9 +297,86 @@ describe("admin screens", () => {
       return jsonResponse(500, envelope("unexpected", "не ждали"));
     });
     renderAt("/admin/quotas");
+    fireEvent.click(await screen.findByRole("button", { name: "Новый профиль" }));
     fireEvent.click(await screen.findByRole("button", { name: "Создать" }));
     expect(await screen.findByText("Укажите имя профиля")).toBeTruthy();
     expect(calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
+  it("показывает долю занятого ресурса и остаток персональной квоты", async () => {
+    const mib = 1024 * 1024;
+    install((url) => {
+      if (url === "/api/me") return jsonResponse(200, me(true));
+      if (url === "/api/admin/quota-profiles") return jsonResponse(200, { items: [profileBody()] });
+      if (url === USER_URL) return jsonResponse(200, {
+        ...userBody(),
+        limits: { ...profileBody(), cpu_millicores_total: 3000, disk_bytes: 10 * mib },
+        used: { cpu_millicores: 750, memory_bytes: 0, disk_bytes: 11 * mib, apps: 1, images: 0 },
+      });
+      return jsonResponse(404, {});
+    });
+    renderAt(`/admin/users/${USER_ID}`);
+    const cpu = await screen.findByRole("group", { name: "CPU, ядра" });
+    const memory = screen.getByRole("group", { name: "Память, МиБ" });
+    const disk = screen.getByRole("group", { name: "Диск, МиБ" });
+    expect(within(cpu).getByText("25%")).toBeTruthy();
+    expect(cpu.dataset.load).toBe("low");
+    expect(cpu.textContent).toContain("Осталось 2,25");
+    expect(memory.textContent).toContain("Осталось 2048");
+    expect(within(memory).getByText("0%")).toBeTruthy();
+    expect(disk.textContent).toContain("Занято 11");
+    expect(disk.textContent).toContain("Осталось 0");
+    expect(within(disk).getByText("110%")).toBeTruthy();
+    expect(disk.dataset.load).toBe("high");
+  });
+
+  it.each([
+    [375, "38%", "low"],
+    [699, "69%", "low"],
+    [700, "70%", "mid"],
+    [899, "89%", "mid"],
+    [900, "90%", "high"],
+  ] as const)("выбирает диапазон цвета при расходе %i из 1000", async (used, percent, band) => {
+    install(url => {
+      if (url === "/api/me") return jsonResponse(200, me(true));
+      if (url === "/api/admin/quota-profiles") return jsonResponse(200, { items: [profileBody()] });
+      if (url === USER_URL) return jsonResponse(200, {
+        ...userBody(),
+        limits: { ...profileBody(), cpu_millicores_total: 1000 },
+        used: { cpu_millicores: used, memory_bytes: 0, disk_bytes: 0, apps: 1, images: 0 },
+      });
+      return jsonResponse(404, {});
+    });
+    renderAt(`/admin/users/${USER_ID}`);
+    const cpu = await screen.findByRole("group", { name: "CPU, ядра" });
+    expect(cpu.dataset.load).toBe(band);
+    expect(within(cpu).getByText(percent)).toBeTruthy();
+  });
+
+  it("удаляет локальную запись только после подтверждения и возвращает к списку", async () => {
+    const calls = install((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, me(true));
+      if (url === "/api/admin/quota-profiles") return jsonResponse(200, { items: [profileBody()] });
+      if (url === USER_URL && method === "GET") return jsonResponse(200, { ...userBody(), account_type: "local" });
+      if (url === USER_URL && method === "DELETE") return jsonResponse(200, { id: USER_ID });
+      if (url === "/api/admin/users") return jsonResponse(200, { items: [] });
+      return jsonResponse(404, {});
+    });
+    renderAt("/admin/users/" + USER_ID);
+    fireEvent.click(await screen.findByText("Безопасность"));
+    const button = await screen.findByRole("button", { name: "Удалить учётную запись" });
+    const dialog = document.querySelector("dialog")!;
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; };
+    fireEvent.click(button);
+    expect(screen.getByRole("dialog", { name: /ivan/ })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Отмена" }));
+    expect(dialog.open).toBe(false);
+    expect(calls.some(call => call.method === "DELETE")).toBe(false);
+    fireEvent.click(button);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Удалить" }));
+    expect(await screen.findByRole("heading", { name: "Пользователи" })).toBeTruthy();
+    expect(calls.filter(call => call.method === "DELETE").map(call => call.url)).toEqual([USER_URL]);
   });
 
   it("test_e8_13", async () => {
@@ -317,7 +399,9 @@ describe("admin screens", () => {
       return jsonResponse(500, envelope("unexpected", "не ждали"));
     });
     renderAt(`/admin/users/${USER_ID}`);
-    const disk = (await screen.findByLabelText("Диск, Мбайт")) as HTMLInputElement;
+    fireEvent.click(await screen.findByRole("button",{name:"Квоты"}));
+    fireEvent.click(screen.getByLabelText("Диск, МиБ — индивидуально"));
+    const disk = (await screen.findByLabelText("Диск, МиБ")) as HTMLInputElement;
     const getsBefore = calls.filter((call) => call.method === "GET" && call.url === USER_URL).length;
     fireEvent.change(disk, { target: { value: "50" } });
     fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
@@ -328,7 +412,7 @@ describe("admin screens", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Обновить" }));
     await waitFor(() => {
-      expect((screen.getByLabelText("Диск, Мбайт") as HTMLInputElement).value).toBe("");
+      expect(screen.queryByLabelText("Диск, МиБ")).toBeNull();
     });
     expect(screen.queryByText(SHRINK_TEXT)).toBeNull();
     expect(screen.queryByText(/Запрошено 0 Мбайт/)).toBeNull();
@@ -358,7 +442,7 @@ describe("admin screens", () => {
     });
 
     renderAt("/admin/audit");
-    expect(await screen.findByText("quota.assigned")).toBeTruthy();
+    expect(await screen.findByText(/Изменение квоты/,{selector:"summary span"})).toBeTruthy();
     const auditText = document.body.textContent ?? "";
     expect(auditText).toContain("reason");
     expect(auditText).not.toContain("pw-sentinel-e8");
@@ -368,7 +452,7 @@ describe("admin screens", () => {
     const pages = [
       { path: "/admin/users", heading: "Пользователи" },
       { path: "/admin/quotas", heading: "Квоты" },
-      { path: "/admin/apps", heading: "Приложения" },
+      { path: "/admin/apps", heading: "Приложения и образы" },
     ];
     for (const page of pages) {
       cleanup();
@@ -423,7 +507,7 @@ describe("admin screens", () => {
     });
 
     renderAt("/admin/apps");
-    expect(await screen.findByRole("heading", { name: "Приложения" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Приложения и образы" })).toBeTruthy();
     await waitFor(() => {
       expect(calls.some((call) => call.url === "/api/admin/apps")).toBe(true);
     });
@@ -432,6 +516,7 @@ describe("admin screens", () => {
     const adminNav = () => within(screen.getByRole("navigation", { name: "Админка" }));
     fireEvent.click(adminNav().getByRole("link", { name: "Квоты" }));
     expect(await screen.findByRole("heading", { name: "Квоты" })).toBeTruthy();
+    fireEvent.click(await screen.findByLabelText("Изменить default"));
     const profileApps = screen.getByLabelText("default: Приложений");
     fireEvent.change(profileApps, { target: { value: "6" } });
     const profileBlock = profileApps.closest(".profile-quota");
@@ -443,13 +528,16 @@ describe("admin screens", () => {
       expect(calls.some((call) => call.method === "PATCH")).toBe(true);
     });
 
+    fireEvent.click(await screen.findByLabelText("Изменить team"));
     fireEvent.click(screen.getByRole("button", { name: "Сделать профилем по умолчанию" }));
     await waitFor(() => {
       expect(calls.some((call) => call.url.endsWith("/default"))).toBe(true);
     });
 
     fireEvent.click(adminNav().getByRole("link", { name: "Пользователи" }));
-    fireEvent.click(await screen.findByRole("link", { name: "ivan" }));
+    fireEvent.click(await screen.findByRole("link", { name: /ivan/ }));
+    fireEvent.click(await screen.findByRole("button",{name:"Квоты"}));
+    fireEvent.click(screen.getByLabelText("Приложений — индивидуально"));
     const userApps = await screen.findByLabelText("Приложений");
     fireEvent.change(userApps, { target: { value: "2" } });
     fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
@@ -459,25 +547,27 @@ describe("admin screens", () => {
 
     fireEvent.click(adminNav().getByRole("link", { name: "Приложения" }));
     const fleet = await screen.findByRole("region", { name: "Приложения" });
-    fireEvent.click(within(fleet).getByRole("button", { name: "Остановить" }));
+    fireEvent.click(await within(fleet).findByRole("button", { name: "Остановить" }));
     await waitFor(() => {
       expect(calls.some((call) => call.url.endsWith("/stop"))).toBe(true);
     });
-    fireEvent.click(within(fleet).getByRole("button", { name: "Удалить" }));
-    const dialog = await screen.findByRole("dialog", { name: "Удаление приложения" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Удалить" }));
+    fireEvent.click(within(fleet).getByRole("button", { name: /^Удалить/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Удалить приложение?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Подтвердить удаление" }));
     await waitFor(() => {
       expect(calls.some((call) => call.method === "DELETE" && call.url.startsWith("/api/admin/apps/"))).toBe(true);
     });
 
+    fireEvent.click(screen.getByRole("button",{name:"Образы"}));
     const images = screen.getByRole("region", { name: "Образы" });
-    fireEvent.click(within(images).getByRole("button", { name: "Удалить" }));
+    fireEvent.click(within(images).getByRole("button", { name: /^Удалить/ }));
+    fireEvent.click(screen.getByText("Подтвердить удаление"));
     await waitFor(() => {
       expect(calls.some((call) => call.method === "DELETE" && call.url.startsWith("/api/admin/images/"))).toBe(true);
     });
 
     fireEvent.click(adminNav().getByRole("link", { name: "Журнал" }));
-    expect(await screen.findByText("quota.assigned")).toBeTruthy();
+    expect(await screen.findByText(/Изменение квоты/,{selector:"summary span"})).toBeTruthy();
 
     expect(calls.length).toBeGreaterThan(0);
     for (const call of calls) {

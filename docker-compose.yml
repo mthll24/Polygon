@@ -112,6 +112,13 @@ services:
       dockerfile: Dockerfile
     image: dump-backend:local
     command: python -m app.worker
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker_health"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+      start_period: 30s
     environment: *platform-env
     volumes:
       - "${VOLUMES_ROOT}:${VOLUMES_ROOT}"

@@ -12,7 +12,7 @@ from collections.abc import Callable
 from uuid import UUID
 
 from app.config import load_settings
-from app.runtime.service import get_app
+from app.runtime.service import AppFailed, get_app
 
 _PATH = "/api/database"
 _TIMEOUT_SECONDS = 2
@@ -37,7 +37,11 @@ def read_app_database(
     slug = card.get("slug")
     if not isinstance(slug, str) or slug == "":
         return {"present": False}
-    raw = (fetch or fetch_database_document)(slug)
+    return _document(slug, fetch or fetch_database_document)
+
+
+def _document(slug: str, fetch: FetchDocument) -> dict[str, object]:
+    raw = fetch(slug)
     if raw is None:
         return {"present": False}
     try:
@@ -50,37 +54,64 @@ def read_app_database(
     return parsed
 
 
-def fetch_database_document(slug: str) -> bytes | None:
-    """GET ``/api/database`` у приложения ``slug``. Ошибка сети — отсутствие базы."""
-
+def _request(slug: str, path: str, timeout: int) -> http.client.HTTPResponse:
+    """Только свой маршрут nginx, без cookies браузера и переходов по редиректам."""
     settings = load_settings()
     name = settings.nginx_container_name.strip()
     domain = settings.apps_domain.strip()
     if name == "" or domain == "":
-        return None
-    connection = http.client.HTTPConnection(name, 80, timeout=_TIMEOUT_SECONDS)
+        raise AppFailed(502, "app_unavailable", "Маршрут приложения недоступен")
+    connection = http.client.HTTPConnection(name, 80, timeout=timeout)
     try:
         connection.request(
             "GET",
-            _PATH,
+            path,
             headers={
                 "Host": f"{slug}.{domain}",
-                "Accept": "application/json",
+                "Accept": "application/json" if path == _PATH else "*/*",
                 "Connection": "close",
             },
         )
-        response = connection.getresponse()
-        if response.status != 200:
-            response.read(_MAX_BYTES + 1)
-            return None
-        body = response.read(_MAX_BYTES + 1)
-    except OSError:
-        return None
-    finally:
+        return connection.getresponse()
+    except (OSError, http.client.HTTPException) as exc:
         connection.close()
+        raise AppFailed(502, "app_unavailable", "Приложение не отвечает") from exc
+
+
+def fetch_database_document(slug: str) -> bytes | None:
+    try:
+        with _request(slug, _PATH, _TIMEOUT_SECONDS) as response:
+            if response.status >= 500:
+                raise AppFailed(502, "app_unavailable", "Приложение не вернуло параметры базы")
+            if response.status != 200:
+                return None
+            body = response.read(_MAX_BYTES + 1)
+    except (OSError, http.client.HTTPException) as exc:
+        raise AppFailed(502, "app_unavailable", "Приложение не отвечает") from exc
     if len(body) > _MAX_BYTES:
         return None
     return body
+
+
+def open_sqlite_snapshot(session_id: UUID | None, app_id: str) -> tuple[bytes, http.client.HTTPResponse]:
+    """Путь берём из проверенного документа работающего приложения владельца."""
+    card = get_app(session_id, app_id)
+    if card["runtime_status"] != "running":
+        raise AppFailed(409, "conflict", "Сначала запустите приложение")
+    slug = str(card["slug"])
+    document = _document(slug, fetch_database_document)
+    path = document.get("download_path")
+    if document.get("engine") != "sqlite" or not isinstance(path, str):
+        raise AppFailed(404, "not_found", "Приложение не публикует снимок SQLite")
+    response = _request(slug, path, 30)
+    try:
+        prefix = response.read(16) if response.status == 200 else b""
+    except (OSError, http.client.HTTPException):
+        prefix = b""
+    if prefix != b"SQLite format 3\x00":
+        response.close()
+        raise AppFailed(502, "snapshot_unavailable", "Не удалось получить снимок SQLite")
+    return prefix, response
 
 
 def parse_database_document(payload: object) -> dict[str, object] | None:

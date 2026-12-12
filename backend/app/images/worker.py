@@ -16,11 +16,14 @@ from app.images.archive import ERROR_MESSAGES, ArchiveError, inspect_archive
 from app.images.models import Image
 from app.images.paths import prepare_skopeo_tmp, upload_path
 from app.images.schemas import PUBLISH_FAILED_MESSAGE, UPLOAD_TOO_LARGE_MESSAGE
+from app.images.service import lock_image
 from app.images.skopeo import copy_archive, delete_tag, read_digest
+from app.images.usage import image_in_use
 from app.jobs import MAX_ATTEMPTS
 from app.quotas.effective import effective_limits
 from app.quotas.models import Job
 from app.runtime.docker_api import LocalImageError, forget_local_image
+from app.runtime.outcome import fail
 
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 _MISSING_TAG = ("manifest unknown", "name unknown", "not found", "may not exist")
@@ -124,9 +127,12 @@ def _delete(db: Session, job: Job) -> None:
     if job.object_id is None:
         _succeed(db, job)
         return
-    image = db.get(Image, job.object_id)
+    image = lock_image(db, job.object_id)
     if image is None:
         _succeed(db, job)
+        return
+    if image_in_use(image.id):
+        fail(db, job, "image_in_use", temporary=False)
         return
     prepare_skopeo_tmp()
     try:

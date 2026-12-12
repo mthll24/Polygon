@@ -1,113 +1,176 @@
-import { useEffect, useRef, useState } from "react";
-import { RackButton, RackHeading, RackMeta } from "../layout/Rack";
+import { useEffect, useState } from "react";
+import { RackButton } from "../layout/Rack";
 import { failureText, listAudit, type AuditEvent } from "./adminApi";
 import { redactDetails } from "./redactDetails";
 
 export const AUDIT_PAGE_SIZE = 50;
 
-type PageTurn = "back" | "next";
+import { Empty, Retry } from "../layout/Controls";
 
-function turnedOffset(offset: number, turn: PageTurn): number {
-  switch (turn) {
-    case "back":
-      return offset - AUDIT_PAGE_SIZE;
-    case "next":
-      return offset + AUDIT_PAGE_SIZE;
-    default: {
-      const unexpected: never = turn;
-      return unexpected;
-    }
-  }
+const actions: Record<string, string> = {
+  "auth.login_succeeded": "Вход в кабинет",
+  "auth.login_failed": "Ошибка входа",
+  "auth.logout": "Выход из кабинета",
+  "app.created": "Создание приложения",
+  "app.settings_updated": "Изменение настроек приложения",
+  "app.deleted": "Удаление приложения",
+  "app.start_requested": "Запрос запуска",
+  "app.stop_requested": "Запрос остановки",
+  "app.restart_requested": "Запрос перезапуска",
+  "app.failed": "Ошибка приложения",
+  "app.started": "Запуск приложения",
+  "app.stopped": "Остановка приложения",
+  "app.image_replaced": "Замена образа",
+  "image.created": "Загрузка образа",
+  "image.description_updated": "Изменение описания образа",
+  "image.ready": "Публикация образа",
+  "image.rejected": "Отклонение образа",
+  "image.deleted": "Удаление образа",
+  "admin.app_stopped": "Принудительная остановка",
+  "admin.app_deleted": "Удаление приложения администратором",
+  "admin.image_deleted": "Удаление образа администратором",
+  "quota.assigned": "Изменение квоты",
+  "quota.inherited": "Наследование квоты",
+  "quota.profile_created": "Создание профиля",
+  "quota.profile_updated": "Изменение профиля",
+  "account.local_created": "Создание пользователя",
+  "account.local_deleted": "Удаление пользователя",
+  "account.password_changed": "Смена пароля",
+  "account.role_changed": "Изменение роли",
+};
+
+function describe(item: AuditEvent) {
+  const d = redactDetails(item.details) as Record<string, unknown> | null;
+  const target = d?.slug ?? d?.filename ?? d?.username ?? d?.name ?? item.object_id;
+  const from = d?.previous as Record<string, number> | undefined;
+  const to = d?.limits as Record<string, number> | undefined;
+  const changes =
+    from && to
+      ? QUOTA_FIELDS.filter((k) => from[k] !== to[k]).map(
+          (k) => QUOTA_LABELS[k] + " · " + fieldValue(k, from[k]!) + " → " + fieldValue(k, to[k]!),
+        )
+      : [];
+  return [typeof target === "string" ? target : null, ...changes].filter(Boolean).join(" · ");
 }
-
-function detailsText(details: unknown): string {
-  const text = JSON.stringify(redactDetails(details));
-  if (text === undefined) {
-    return "";
-  }
-  return text;
+import { QUOTA_FIELDS, QUOTA_LABELS, isQuotaByteField, type QuotaField } from "./adminApi";
+function fieldValue(k: QuotaField, n: number) {
+  return isQuotaByteField(k) ? n / 1048576 : n;
 }
 
 export function AuditPage() {
-  const aliveRef = useRef(true);
-  const loadingRef = useRef(false);
   const [offset, setOffset] = useState(0);
-  const [items, setItems] = useState<AuditEvent[] | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [page, setPage] = useState<{ items: AuditEvent[]; total: number | null } | null>(null);
+  const [error, setError] = useState("");
+  const [invalid, setInvalid] = useState("");
   useEffect(() => {
-    aliveRef.current = true;
     let active = true;
-    loadingRef.current = true;
-    setLoading(true);
-    void listAudit(offset).then((result) => {
-      if (!active || !aliveRef.current) {
-        return;
-      }
-      loadingRef.current = false;
-      setLoading(false);
-      if (!result.ok) {
-        setNotice(failureText(result));
-        return;
-      }
-      setNotice(null);
-      setItems(result.data);
+    setPage(null);
+    setError("");
+    void listAudit(offset, filters).then((result) => {
+      if (!active) return;
+      if (result.ok) setPage(result.data);
+      else setError(failureText(result));
     });
     return () => {
       active = false;
-      aliveRef.current = false;
     };
-  }, [offset]);
-
-  function turn(direction: PageTurn): void {
-    if (loadingRef.current) {
+  }, [offset, filters]);
+  function apply(form: HTMLFormElement) {
+    const data = new FormData(form);
+    const next: Record<string, string> = {};
+    for (const key of ["event", "actor", "since", "until"]) {
+      const value = String(data.get(key) || "").trim();
+      if (!value) continue;
+      if (key === "since" || key === "until") {
+        const local = new Date(value + "T00:00:00");
+        if (key === "until") local.setDate(local.getDate() + 1);
+        next[key] = local.toISOString();
+      } else next[key] = value;
+    }
+    if (next.since && next.until && next.since >= next.until) {
+      setInvalid("Проверьте даты периода");
       return;
     }
-    loadingRef.current = true;
-    setLoading(true);
-    setOffset((current) => turnedOffset(current, direction));
+    setInvalid("");
+    setOffset(0);
+    setFilters(next);
   }
-
-  const showNext = items !== null && items.length === AUDIT_PAGE_SIZE;
-
   return (
     <section className="page" aria-label="Журнал">
-      <RackHeading title="Журнал" description="События API и воркера. Новые записи сверху; секретные поля удаляются из details перед показом." />
-      {notice !== null ? <p className="notice" role="alert">{notice}</p> : null}
-      {items !== null ? (
-        <section className="sheet rack-module">
-          <RackMeta unit="АУДИТ" serial="ЖУРНАЛ ДЕЙСТВИЙ" revision={`СМЕЩЕНИЕ ${offset}`} />
-          <div className="card-section">
-            <div className="section-head"><h2>События</h2></div>
-            <p className="muted">Фиксированный размер страницы — 50. Порядок ответа не изменяется на клиенте.</p>
-          </div>
-          <div className="scroll" tabIndex={0} role="region" aria-label="Журнал: доступна горизонтальная прокрутка">
-            <table className="data-table">
-              <thead><tr><th scope="col">Время</th><th scope="col">Актёр</th><th scope="col">Действие</th><th scope="col">Тип объекта</th><th scope="col">Идентификатор</th><th scope="col">Подробности</th></tr></thead>
-              <tbody>
-                {items.map((event, index) => (
-                  <tr key={`${event.created_at}-${event.action}-${event.object_id ?? "none"}-${index}`}>
-                    <td data-label="Время"><span className="mono">{event.created_at}</span></td>
-                    <td data-label="Актёр"><span className="mono">{event.actor_username ?? ""}</span></td>
-                    <td data-label="Действие"><code>{event.action}</code></td>
-                    <td data-label="Тип объекта"><span className="mono">{event.object_type}</span></td>
-                    <td data-label="Идентификатор"><span className="table-id">{event.object_id ?? ""}</span></td>
-                    <td className="details" data-label="Подробности">{detailsText(event.details)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      <h1>Журнал действий</h1>
+      <form
+        className="toolbar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          apply(e.currentTarget);
+        }}
+        onReset={() => {
+          setInvalid("");
+          setOffset(0);
+          setFilters({});
+        }}
+      >
+        <label>
+          С <input type="date" name="since" />
+        </label>
+        <label>
+          По <input type="date" name="until" />
+        </label>
+        <input type="search" placeholder="Логин пользователя" aria-label="Логин пользователя" name="actor" />
+        <select name="event" aria-label="Тип события">
+          <option value="">Все события</option>
+          {Object.entries(actions).map(([key, value]) => (
+            <option key={key} value={key}>
+              {value}
+            </option>
+          ))}
+        </select>
+        <button className="btn primary">Применить</button>
+        <button className="btn" type="reset">
+          Сбросить
+        </button>
+      </form>
+      {invalid && <p role="alert">{invalid}</p>}
+      {error && <Retry message={error} retry={() => setFilters({ ...filters })} />}
+      {page && (
+        <section className="sheet timeline">
+          {!page.items.length && <Empty title="Событий нет" />}
+          {page.items.map((item, i) => (
+            <details key={offset + i}>
+              <summary>
+                <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString("ru-RU")}</time>
+                <strong>{item.actor_username || "Система"}</strong>
+                <span>
+                  {actions[item.action] ?? item.action}
+                  <small>{describe(item)}</small>
+                </span>
+              </summary>
+              <pre>{JSON.stringify({ ...item, details: redactDetails(item.details) }, null, 2)}</pre>
+            </details>
+          ))}
           <div className="pagination">
-            <span className="pagination-status">{offset} · {items.length}</span>
-            <div className="panel-actions">
-              {offset > 0 ? <RackButton code="←" disabled={loading} onClick={() => turn("back")}>Назад</RackButton> : null}
-              {showNext ? <RackButton code="→" disabled={loading} onClick={() => turn("next")}>Дальше</RackButton> : null}
-            </div>
+            {!!page.items.length && (
+              <span>
+                Показаны записи {offset + 1}–{offset + page.items.length}
+                {page.total !== null && " из " + page.total}
+              </span>
+            )}
+            {offset > 0 && (
+              <RackButton code="←" onClick={() => setOffset(offset - AUDIT_PAGE_SIZE)}>
+                Назад
+              </RackButton>
+            )}
+            {(page.total === null
+              ? page.items.length === AUDIT_PAGE_SIZE
+              : page.total > offset + page.items.length) && (
+              <button className="btn" onClick={() => setOffset(offset + AUDIT_PAGE_SIZE)}>
+                Дальше
+              </button>
+            )}
           </div>
         </section>
-      ) : null}
+      )}
     </section>
   );
 }

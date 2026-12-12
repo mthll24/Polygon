@@ -41,14 +41,18 @@ class Actor:
     break_glass: bool
 
 
-def create_image(session_id: UUID | None, filename: str, size_bytes: int) -> Image:
+def create_image(
+    session_id: UUID | None, filename: str, size_bytes: int, description: str = ""
+) -> Image:
     """Строка ``uploading``, пустой файл и журнал ``image.created``."""
 
     with bound_session() as db:
         actor = load_actor(session_id)
         if not actor.is_user and not actor.break_glass:
             raise ImageFailed(403, "forbidden", FORBIDDEN_MESSAGE)
-        user = db.scalar(_lock(select(User).where(User.id == actor.user_id), db))
+        user = db.scalar(_lock(select(User).where(
+            User.id == actor.user_id, User.deleted_at.is_(None)
+        ), db))
         if user is None:
             raise ImageFailed(401, "unauthenticated", SESSION_MESSAGE)
         limits = effective_limits(user)
@@ -64,6 +68,7 @@ def create_image(session_id: UUID | None, filename: str, size_bytes: int) -> Ima
             id=uuid4(),
             owner_id=user.id,
             filename=filename,
+            description=description,
             status="uploading",
             size_bytes=size_bytes,
             upload_offset=0,
@@ -119,6 +124,29 @@ def get_image(session_id: UUID | None, image_id: UUID) -> dict[str, object]:
         return image_payload(row)
 
 
+def update_description(session_id: UUID | None, image_id: UUID, description: str) -> dict[str, object]:
+    with bound_session() as db:
+        actor = load_actor(session_id)
+        row = lock_image(db, image_id)
+        if row is None or row.owner_id != actor.user_id:
+            raise ImageFailed(404, "not_found", NOT_FOUND_MESSAGE)
+        if row.description != description:
+            row.description = description
+            # Janitor uses updated_at to detect stalled uploads and publishing.
+            if row.status in {"ready", "rejected"}:
+                row.updated_at = db_now(db)
+            audit.record(
+                db,
+                actor_id=actor.user_id,
+                action="image.description_updated",
+                object_type="image",
+                object_id=row.id,
+                details={"filename": row.filename},
+            )
+            db.commit()
+        return image_payload(row)
+
+
 def list_admin_images(session_id: UUID | None) -> dict[str, object]:
     with bound_session() as db:
         actor = load_actor(session_id)
@@ -140,7 +168,9 @@ def request_delete(session_id: UUID | None, image_id: UUID, *, admin: bool) -> U
         actor = load_actor(session_id)
         if admin and not actor.is_admin:
             raise ImageFailed(403, "forbidden", FORBIDDEN_MESSAGE)
-        row = _owned(db, actor, image_id, admin=admin)
+        row = lock_image(db, image_id)
+        if row is None or (not admin and row.owner_id != actor.user_id):
+            raise ImageFailed(404, "not_found", NOT_FOUND_MESSAGE)
         if row.status not in {"ready", "rejected"}:
             raise ImageFailed(409, "conflict", CONFLICT_MESSAGE)
         if image_in_use(row.id):
@@ -201,7 +231,7 @@ def load_actor(session_id: UUID | None) -> Actor:
         user_id=user.id,
         is_user=bool(row.is_user),
         is_admin=bool(row.is_admin),
-        break_glass=user.ad_object_guid is None,
+        break_glass=user.account_type == "emergency",
     )
 
 

@@ -1,12 +1,23 @@
+import { useStartFeedback } from "./useStartFeedback";
+import { LifecycleButton } from "./LifecycleButton";
+import { IconButton, bytes, cpu, Empty, Sections, Retry } from "../layout/Controls";
+import { Link, useLocation } from "react-router";
+import { usePoll, POLL_INTERVAL_MS } from "./poll";
+import { startApp, stopApp } from "../api/resources";
+import { AppStatus, lifecycle } from "./statusTone";
+import { useCabinetSession, useCabinetSessionActions } from "../session/useCabinetSession";
+import { AppResources, selectedResources } from "./AppResources";
+import type { Resources } from "../api/types";
 import type { FormEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { errorText } from "../api/errors";
 import { createApp, listApps, listImages } from "../api/resources";
 import type { App, AppEnv, Image } from "../api/types";
+import { useCabinetBotOperation } from "../brand/CabinetBot";
 import { cabinetAppPath, cabinetPaths } from "../paths";
-import { counted, RackButton, RackMeta } from "../layout/Rack";
-import { imageIsReady, runtimeTone, StatusBadge } from "./statusTone";
+import { RackButton } from "../layout/Rack";
+import { imageIsReady } from "./statusTone";
 
 const MAX_ENV_PAIRS = 64;
 const DEFAULT_DATA_PATH = "/data";
@@ -43,11 +54,27 @@ function imageLabel(image: Image): string {
 }
 
 export function AppsPage() {
+  const { me } = useCabinetSession();
+  const { reload } = useCabinetSessionActions();
+  const [draft, setDraft] = useState<Partial<Resources>>({});
+
+  const startBotOperation = useCabinetBotOperation();
   const navigate = useNavigate();
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
   const aliveRef = useRef(true);
   const nextEnvId = useRef(0);
+  const createDialogRef = useRef<HTMLDialogElement>(null);
+  const createButtonRef = useRef<HTMLButtonElement>(null);
+  const imageSelectRef = useRef<HTMLSelectElement>(null);
+  const [filter, setFilter] = useState("Все");
+  const [search, setSearch] = useState("");
+  const [template, setTemplate] = useState("");
+  const [failedId, setFailedId] = useState("");
+  const [busy, setBusy] = useState("");
+  const [checked, setChecked] = useState(false);
+  const fromImage = useLocation().state?.imageId;
+  const opened = useRef(false);
   const [apps, setApps] = useState<App[] | null>(null);
   const [images, setImages] = useState<Image[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
@@ -81,13 +108,14 @@ export function AppsPage() {
       } else {
         setListError(null);
         setApps(appsResult.data);
+        setTemplate(appsResult.template ?? "");
       }
       if (!imagesResult.ok) {
         if (imagesResult.status === 401) {
           navigateRef.current(cabinetPaths.login, { replace: true });
           return;
         }
-        setFormError(errorText(imagesResult.status, imagesResult.body));
+        setListError(errorText(imagesResult.status, imagesResult.body));
         return;
       }
       setImages(imagesResult.data);
@@ -102,6 +130,69 @@ export function AppsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  function openForm() {
+    setChecked(false);
+    setFormError(null);
+    void reload();
+    createDialogRef.current?.showModal();
+    imageSelectRef.current?.focus();
+  }
+  useEffect(() => {
+    if (!opened.current && fromImage && images) {
+      opened.current = true;
+      if (images.some((i) => i.id === fromImage && i.status === "ready")) setImageId(fromImage);
+      openForm();
+      navigate(cabinetPaths.apps, { replace: true, state: null });
+    }
+  }, [images, fromImage]);
+  const watchStart = useStartFeedback(apps);
+  const transitioning = apps?.some(
+      (a) =>
+        ["starting", "stopping"].includes(a.runtime_status) ||
+        (a.desired_state === "running" && ["pending", "exited"].includes(a.runtime_status)) ||
+        (a.desired_state === "stopped" && a.runtime_status === "running"),
+    );
+  usePoll(!busy && !!(transitioning || apps?.some(a => a.runtime_status === "running")),
+    load, transitioning ? POLL_INTERVAL_MS : 10000);
+  async function toggle(app: App) {
+    if (busy) return;
+    const start = lifecycle(app).canStart;
+    const finish = startBotOperation();
+    setBusy(app.id);
+    setFailedId("");
+    try {
+      const result = await (start ? startApp : stopApp)(app.id);
+      if (!aliveRef.current) return;
+      if (!result.ok) {
+        setFailedId(app.id);
+        setListError(errorText(result.status, result.body));
+        finish("error");
+        if (result.status === 401) navigate(cabinetPaths.login, { replace: true });
+      } else {
+        if (start) watchStart(app.id);
+        finish();
+        await load();
+      }
+      void reload();
+    } catch {
+      if (aliveRef.current) {
+        finish("error");
+        setFailedId(app.id);
+        setListError("Нет ответа от сервера");
+      }
+    } finally {
+      finish();
+      if (aliveRef.current) setBusy("");
+    }
+  }
+  const port = readPort(portText);
+  const validPort = port !== null && port > 0 && port <= 65535;
+  const validSlug = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i.test(slug);
+  const validPath = dataPath.startsWith("/") && dataPath.length > 1 && !dataPath.split("/").includes("..");
+  const invalidEnv = envPayload(envRows).some(
+    (row, i, all) => !/^[_A-Z][_A-Z0-9]*$/.test(row.name) || all.findIndex((r) => r.name === row.name) !== i,
+  );
 
   function addEnv(): void {
     nextEnvId.current += 1;
@@ -127,15 +218,20 @@ export function AppsPage() {
 
   async function onCreate(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    const port = readPort(portText);
-    if (port === null) {
-      setFormError("Порт не задан");
+    if (creating) {
+      return;
+    }
+    setChecked(true);
+    if (!validPort || !validSlug || !validPath || invalidEnv || !imageId) {
+      setFormError(null);
       return;
     }
     setCreating(true);
     setFormError(null);
+    const finishBotOperation = startBotOperation();
     try {
       const created = await createApp({
+        ...(me ? selectedResources(me.quota, draft) : {}),
         image_id: imageId,
         slug,
         container_port: port,
@@ -150,20 +246,27 @@ export function AppsPage() {
           navigate(cabinetPaths.login, { replace: true });
           return;
         }
+        finishBotOperation("error");
+        if (created.status === 409) void reload();
         setFormError(errorText(created.status, created.body));
         return;
       }
       if (created.data.id === "") {
+        finishBotOperation("error");
         setFormError("Нет ответа от сервера");
         return;
       }
+      finishBotOperation("success");
+      void reload();
       navigate(cabinetAppPath(created.data.id));
     } catch {
       if (!aliveRef.current) {
         return;
       }
+      finishBotOperation("error");
       setFormError("Нет ответа от сервера");
     } finally {
+      finishBotOperation();
       if (aliveRef.current) {
         setCreating(false);
       }
@@ -172,102 +275,267 @@ export function AppsPage() {
 
   const readyImages = (images ?? []).filter((image) => imageIsReady(image.status));
 
+  const filtered = (apps ?? []).filter(
+    (a) =>
+      (filter === "Все" ||
+        (filter === "Запущенные" ? a.runtime_status === "running" : lifecycle(a).status === "stopped")) &&
+      (a.slug + " " + a.url).toLowerCase().includes(search.toLowerCase().trim()),
+  );
   return (
     <section className="page">
-      {listError !== null ? <p className="notice" role="alert">{listError}</p> : null}
-      <div className="apps-layout">
-        <section className="sheet rack-module" aria-label="Список приложений">
-          <RackMeta unit="ПРИЛОЖЕНИЯ" serial="АКТИВНЫЕ ПРИЛОЖЕНИЯ" revision={counted(apps?.length ?? 0, ["приложение", "приложения", "приложений"], true)} />
-          {listError === null && apps !== null && apps.length === 0 ? <p className="empty">Приложений нет</p> : null}
-          {apps !== null && apps.length > 0 ? (
-            <div className="apps-list">
-              {apps.map((app, index) => (
-                <article key={app.id} className="app-row">
-                  <span className="app-row-index">{String(index + 1).padStart(2, "0")}</span>
+      <div className="section-head">
+        <h1>
+          Приложения <small>{apps?.length}</small>
+        </h1>
+        <IconButton code="+" label="Создать приложение" ref={createButtonRef} aria-haspopup="dialog" onClick={openForm} />
+      </div>
+      {apps && apps.length > 0 && (
+        <div className="toolbar">
+          <Sections items={["Все", "Запущенные", "Остановленные"]} current={filter} select={setFilter} />
+          <input
+            type="search"
+            placeholder="Поиск приложений"
+            aria-label="Поиск приложений"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+      )}
+      {apps && (
+        <section className="sheet" aria-label="Список приложений">
+          {!apps.length ? (
+            <Empty title="Приложений нет">
+              {readyImages.length ? (
+                <button className="btn" onClick={openForm}>
+                  Создать первое приложение
+                </button>
+              ) : (
+                <Link className="addr" to={cabinetPaths.images}>
+                  {images?.length ? "Проверить образы" : "Загрузить первый образ"}
+                </Link>
+              )}
+            </Empty>
+          ) : !filtered.length ? (
+            <Empty title="Приложения не найдены">
+              <button
+                className="btn"
+                onClick={() => {
+                  setSearch("");
+                  setFilter("Все");
+                }}
+              >
+                Сбросить фильтры
+              </button>
+            </Empty>
+          ) : (
+            filtered.map((app) => {
+              const state = lifecycle(app);
+              const { requested, running } = state;
+              return (
+                <article key={app.id} className="service-row">
                   <div>
-                    <div className="app-row-title">
-                      <a
-                        className="slug"
-                        href={cabinetAppPath(app.id)}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          navigate(cabinetAppPath(app.id));
-                        }}
-                      >
+                    <div className="row-actions">
+                      <Link to={cabinetAppPath(app.id)} className="service-name">
                         {app.slug}
-                      </a>
-                      <StatusBadge tone={runtimeTone(app.runtime_status)} value={app.runtime_status} />
+                      </Link>
+                      <AppStatus app={app} />
                     </div>
-                    <div className="app-row-meta">
-                      <div><a className="addr" href={app.url}>{app.url}</a></div>
-                      <div><span className="app-row-facts">{app.id}</span></div>
-                      <span className="app-row-facts">порт {app.container_port} · {app.data_path}</span>
-                    </div>
+                    <a className="addr" href={app.url} target="_blank" rel="noreferrer">
+                      {app.url} ↗
+                    </a>
                   </div>
-                  <RackButton code="→" onClick={() => navigate(cabinetAppPath(app.id))}>Открыть</RackButton>
+                  <div>
+                    <small>{requested || running ? "Выделено" : "Настроено"} · CPU</small>
+                    <b>{app.cpu_millicores == null ? "—" : cpu(app.cpu_millicores)}</b>
+                  </div>
+                  <div>
+                    <small>Память</small>
+                    <b>{app.memory_bytes == null ? "—" : bytes(app.memory_bytes)}</b>
+                  </div>
+                  <div>
+                    <LifecycleButton
+                      state={state}
+                      busy={busy === app.id}
+                      disabled={!!busy}
+                      failed={failedId === app.id}
+                      onClick={() => void toggle(app)}
+                    />
+                  </div>
                 </article>
-              ))}
-            </div>
-          ) : null}
+              );
+            })
+          )}
         </section>
-        <form className="sheet form-sheet rack-module" aria-label="Новое приложение" onSubmit={(event) => void onCreate(event)}>
-          <RackMeta unit="ЗАПУСК" serial="НОВОЕ ПРИЛОЖЕНИЕ" revision="СЛОТ СВОБОДЕН" />
-          <div className="card-section">
+      )}
+      {listError && <Retry message={listError} retry={load} />}
+      <dialog
+        ref={createDialogRef}
+        className="app-create-dialog"
+        aria-labelledby="app-create-title"
+        aria-describedby="app-create-description"
+        onClose={() => createButtonRef.current?.focus({ preventScroll: true })}
+        onCancel={(event) => {
+          if (creating) event.preventDefault();
+        }}
+      >
+        <form className="form-sheet" aria-labelledby="app-create-title" onSubmit={(event) => void onCreate(event)}>
+          <div className="card-section app-create-header">
             <div className="section-head">
-              <h2>Новое приложение</h2>
+              <h2 id="app-create-title">Новое приложение</h2>
+              <button
+                type="button"
+                className="btn app-dialog-icon"
+                aria-label="Закрыть"
+                disabled={creating}
+                onClick={() => createDialogRef.current?.close()}
+              >
+                <span aria-hidden="true">×</span>
+              </button>
             </div>
-            <p className="muted">Создание не запускает контейнер: сначала stopped / pending.</p>
+            <p id="app-create-description" className="muted">
+              После создания приложение можно будет запустить из его карточки.
+            </p>
           </div>
           <div className="form-body">
-            <label className="field">
-              <span>Образ</span>
-              <select aria-label="Образ" name="image_id" value={imageId} onChange={(event) => setImageId(event.target.value)}>
-                <option value="">Выберите образ</option>
-                {readyImages.map((image) => <option key={image.id} value={image.id}>{imageLabel(image)}</option>)}
-              </select>
-            </label>
-            <label className="field">
-              <span>Имя страницы</span>
-              <input aria-label="slug" name="slug" value={slug} onChange={(event) => setSlug(event.target.value)} autoComplete="off" spellCheck={false} placeholder="billing-service" />
-            </label>
-            <div className="split">
-              <label className="field">
-                <span>Порт</span>
-                <input aria-label="Порт" name="container_port" value={portText} onChange={(event) => setPortText(event.target.value)} inputMode="numeric" autoComplete="off" spellCheck={false} placeholder="8080" />
-              </label>
-              <label className="field">
-                <span>Путь данных</span>
-                <input aria-label="data_path" name="data_path" value={dataPath} onChange={(event) => setDataPath(event.target.value)} autoComplete="off" spellCheck={false} />
-              </label>
-            </div>
-            <fieldset className="env-set">
-              <legend>Переменные окружения</legend>
-              <div className="env-count">
-                <span className="meta"><span className="num">{envRows.length}</span> / <span className="num">{MAX_ENV_PAIRS}</span></span>
-                <span className="meta">Значения видны владельцу</span>
-              </div>
-              {envRows.map((row) => (
-                <div key={row.id} className="env-row">
+            {!readyImages.length ? (
+              <Empty title="Нет готовых образов">
+                <Link to={cabinetPaths.images} className="addr">
+                  Загрузить образ
+                </Link>
+              </Empty>
+            ) : (
+              <>
+                <label className="field">
+                  <span>Образ</span>
+                  <select
+                    ref={imageSelectRef}
+                    aria-label="Образ"
+                    name="image_id"
+                    value={imageId}
+                    onChange={(event) => setImageId(event.target.value)}
+                  >
+                    <option value="">Выберите образ</option>
+                    {readyImages.map((image) => (
+                      <option key={image.id} value={image.id}>
+                        {imageLabel(image)}
+                      </option>
+                    ))}
+                  </select>
+                  {checked && !imageId && <small role="alert">Выберите готовый образ</small>}
+                </label>
+                <label className="field">
+                  <span>Название приложения</span>
+                  <input
+                    aria-label="slug"
+                    name="slug"
+                    value={slug}
+                    onChange={(event) => setSlug(event.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="billing-service"
+                  />
+                  {validSlug && template && <small>{template.replace("{slug}", slug.toLowerCase())}</small>}
+                  {checked && !validSlug && (
+                    <small role="alert">
+                      Введите от 1 до 63 латинских букв или цифр. Дефис допустим внутри имени.
+                    </small>
+                  )}
+                </label>
+
+                <label className="field">
+                  <span>Порт</span>
+                  <input
+                    aria-label="Порт"
+                    name="container_port"
+                    value={portText}
+                    onChange={(event) => setPortText(event.target.value)}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="8080"
+                  />
+                  {checked && !validPort && <small role="alert">Укажите порт от 1 до 65535</small>}
+                </label>
+                {me && <AppResources quota={me.quota} draft={draft} onChange={setDraft} />}
+                <details className="advanced" open={(checked && (!validPath || invalidEnv)) || undefined}>
+                  <summary>Дополнительные настройки</summary>
                   <label className="field">
-                    <span>Переменная</span>
-                    <input aria-label="Переменная" type="text" value={row.name} onChange={(event) => changeEnv(row.id, "name", event.target.value)} autoComplete="off" spellCheck={false} />
+                    <span>Путь данных</span>
+                    <input
+                      aria-label="data_path"
+                      name="data_path"
+                      value={dataPath}
+                      onChange={(event) => setDataPath(event.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
                   </label>
-                  <label className="field">
-                    <span>Значение</span>
-                    <input aria-label="Значение" type="text" value={row.value} onChange={(event) => changeEnv(row.id, "value", event.target.value)} autoComplete="off" spellCheck={false} />
-                  </label>
-                  <RackButton code="−" className="ghost" onClick={() => removeEnv(row.id)}>Убрать</RackButton>
+                  {checked && !validPath && <small role="alert">Укажите абсолютный путь, например /data</small>}
+                  <fieldset className="env-set">
+                    <legend>Переменные окружения</legend>
+                    <div className="env-count">
+                      <span className="meta">
+                        <span className="num">{envRows.length}</span> /{" "}
+                        <span className="num">{MAX_ENV_PAIRS}</span>
+                      </span>
+                      <span className="meta">Значения видны владельцу</span>
+                    </div>
+                    {envRows.map((row) => (
+                      <div key={row.id} className="env-row">
+                        <label className="field">
+                          <span>Переменная</span>
+                          <input
+                            aria-label="Переменная"
+                            type="text"
+                            value={row.name}
+                            onChange={(event) => changeEnv(row.id, "name", event.target.value)}
+                            autoComplete="off"
+                            spellCheck={false}
+                          />
+                        </label>
+                        <label className="field">
+                          <span>Значение</span>
+                          <input
+                            aria-label="Значение"
+                            type="text"
+                            value={row.value}
+                            onChange={(event) => changeEnv(row.id, "value", event.target.value)}
+                            autoComplete="off"
+                            spellCheck={false}
+                          />
+                        </label>
+                        <RackButton code="−" className="ghost" onClick={() => removeEnv(row.id)}>
+                          Убрать
+                        </RackButton>
+                      </div>
+                    ))}
+                    <div>
+                      <RackButton code="+" onClick={addEnv} disabled={envRows.length >= MAX_ENV_PAIRS}>
+                        Добавить
+                      </RackButton>
+                    </div>
+                  </fieldset>
+                  {checked && invalidEnv && (
+                    <small role="alert">
+                      Используйте уникальные имена из заглавных латинских букв, цифр и _. Не начинайте с цифры.
+                    </small>
+                  )}
+                </details>
+                {formError !== null ? (
+                  <p className="notice" role="alert">
+                    {formError}
+                  </p>
+                ) : null}
+                <div className="panel-actions">
+                  <RackButton code="+" variant="primary" type="submit" disabled={creating}>
+                    {creating ? "Создание…" : "Создать"}
+                  </RackButton>
                 </div>
-              ))}
-              <div><RackButton code="+" onClick={addEnv} disabled={envRows.length >= MAX_ENV_PAIRS}>Добавить</RackButton></div>
-            </fieldset>
-            {formError !== null ? <p className="notice" role="alert">{formError}</p> : null}
-            <div className="panel-actions">
-              <RackButton code="+" variant="primary" type="submit" disabled={creating}>{creating ? "Создание…" : "Создать"}</RackButton>
-            </div>
+              </>
+            )}
           </div>
         </form>
-      </div>
+      </dialog>
     </section>
   );
 }

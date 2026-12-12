@@ -1,0 +1,170 @@
+.cabinet-hex {
+  --hex-scale: 0.6;
+  position: relative;
+  width: calc(68px * var(--hex-scale));
+  height: calc(60px * var(--hex-scale));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+}
+
+.cabinet-hex .bot-artwork {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(var(--hex-scale));
+  pointer-events: none;
+}
+
+.cabinet-hex .bot-face {
+  transform-origin: 34px 23.5px;
+}
+
+.cabinet-hex .bot-highlight,
+.cabinet-hex .bot-smile-eyes {
+  opacity: 0;
+}
+
+.cabinet-hex .bot-highlight::before {
+  background: conic-gradient(transparent 0deg 260deg, var(--bot-tint, #96e9ff) 335deg, transparent 360deg);
+}
+
+.cabinet-hex .bot-smile-eyes {
+  fill: none;
+  stroke: var(--cyan-highlight);
+  stroke-width: 3.7px;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 2px var(--cyan-accent));
+}
+
+.cabinet-hex[data-expression="working"] .eye-lid {
+  transform: scaleY(0.72);
+}
+
+.cabinet-hex[data-expression="success"] {
+  --bot-tint: #6df7df;
+}
+
+.cabinet-hex[data-expression="success"] .terminal-eye {
+  opacity: 0;
+}
+
+.cabinet-hex[data-expression="success"] .bot-smile-eyes {
+  opacity: 1;
+}
+
+.cabinet-hex[data-expression="error"] .terminal-eye:first-child .eye-lid {
+  transform: rotate(-9deg) scaleY(0.52);
+}
+
+.cabinet-hex[data-expression="error"] .bot-highlight::before {
+  background: #ffbe68;
+}
+
+.cabinet-hex[data-expression="wink"] .bot-highlight::before {
+  background: #96e9ff;
+}
+
+.cabinet-hex:is([data-expression="working"], [data-expression="success"], [data-expression="error"], [data-expression="wink"]) .bot-highlight {
+  opacity: 0.75;
+}
+
+.cabinet-hex[data-expression="drowsy"] .eye-lid {
+  transform: translateY(1.8px) scaleY(0.5);
+}
+
+.cabinet-hex[data-expression="sleeping"] .eye-lid {
+  transform: translateY(2px) scaleY(0.12);
+}
+
+.cabinet-hex[data-expression="sleeping"] .hexagon-contour {
+  opacity: 0.36;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cabinet-hex .eye-lid,
+  .cabinet-hex .bot-face {
+    transition: transform 170ms var(--ease-out);
+  }
+
+  .cabinet-hex .hexagon-contour,
+  .cabinet-hex .terminal-eye,
+  .cabinet-hex .bot-smile-eyes,
+  .cabinet-hex .bot-highlight {
+    transition: opacity 170ms var(--ease-out);
+  }
+
+  .cabinet-hex[data-expression="greeting"] .eye-lid {
+    animation: bot-greet var(--bot-reaction-duration) ease-in-out;
+  }
+
+  .cabinet-hex[data-expression="blink"] .eye-lid {
+    animation: bot-blink var(--bot-reaction-duration) ease-in-out;
+  }
+
+  .cabinet-hex[data-expression="wink"] .terminal-eye:first-child .eye-lid {
+    animation: bot-blink var(--bot-reaction-duration) ease-in-out;
+  }
+
+  .cabinet-hex[data-expression="look"] .bot-face {
+    transform: translateY(3.5px);
+  }
+
+  .cabinet-hex[data-expression="working"] .bot-highlight::before {
+    animation: launch-rotate-gradient 2.4s linear infinite;
+  }
+
+  .cabinet-hex[data-expression="success"] .bot-highlight::before {
+    animation: launch-rotate-gradient var(--bot-reaction-duration) var(--ease-out);
+  }
+
+  .cabinet-hex[data-expression="wake"] .eye-lid {
+    animation: bot-wake 360ms var(--ease-out) both;
+  }
+
+  .cabinet-hex[data-expression="wake"] .terminal-eye + .terminal-eye .eye-lid {
+    animation-delay: 115ms;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .cabinet-hex[data-expression="idle"]:hover .bot-face {
+    transform: translate(var(--bot-look-x, 0px), var(--bot-look-y, 0px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cabinet-hex[data-expression="greeting"] .eye-lid {
+    transform: scale(1.12);
+  }
+
+  .cabinet-hex[data-expression="wink"] .terminal-eye:first-child .eye-lid {
+    transform: scaleY(0.15);
+  }
+}
+
+.cabinet-hex[data-paused] .bot-artwork *,
+.cabinet-hex[data-paused] .hexagon-ink::before,
+.cabinet-hex[data-expression="sleeping"] .hexagon-aura,
+.cabinet-hex[data-expression="sleeping"] .hexagon-layer .hexagon-ink::before {
+  animation-play-state: paused;
+}
+
+@keyframes bot-greet {
+  0%, 100% { transform: scale(1); }
+  27% { transform: scale(1.15); }
+  53% { transform: scaleY(0.1); }
+  72% { transform: scaleY(1); }
+}
+
+@keyframes bot-blink {
+  0%, 75%, 100% { transform: scaleY(1); }
+  27%, 38% { transform: scaleY(0.1); }
+}
+
+@keyframes bot-wake {
+  0% { transform: translateY(2px) scaleY(0.12); }
+  64% { transform: scaleY(1.12); }
+  100% { transform: scaleY(1); }
+}

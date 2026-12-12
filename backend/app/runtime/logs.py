@@ -10,6 +10,7 @@ from threading import Event
 
 from app.config import load_settings
 from app.runtime.docker_api import is_missing
+from app.worker_health import progress
 
 LOG_SOCKET_PATH = "/run/platform/logs.sock"
 _READ_LIMIT = 1_048_576
@@ -118,6 +119,7 @@ def serve_logs(
         server.listen(8)
         server.settimeout(0.2)
         while not stop.is_set():
+            progress.beat("logs")
             try:
                 connection, _address = server.accept()
             except (TimeoutError, socket.timeout):
@@ -153,6 +155,7 @@ def _serve_tcp_marker(
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(f"tcp:{port}\n")
         while not stop.is_set():
+            progress.beat("logs")
             try:
                 connection, _address = server.accept()
             except (TimeoutError, socket.timeout):

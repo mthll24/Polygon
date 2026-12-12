@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="form-action 'none'; connect-src 'none'">
+  <title>Полигон · Варианты заголовка</title>
+  <style>
+    @font-face {
+      font-family: Inter;
+      font-weight: 400 600;
+      font-display: swap;
+      src: url("../frontend/src/assets/fonts/inter-cyrillic.woff2") format("woff2");
+    }
+
+    @font-face {
+      font-family: "JetBrains Mono";
+      font-weight: 400 700;
+      font-display: swap;
+      src: url("../frontend/src/assets/fonts/jetbrains-mono-cyrillic.woff2") format("woff2");
+    }
+
+    :root {
+      color-scheme: dark;
+      color: #f1f5f9;
+      font: 13px/1.45 Inter, "Segoe UI", sans-serif;
+      --page: radial-gradient(circle at 8% 0%, rgb(43 144 217 / 22%), transparent 46%),
+        radial-gradient(circle at 100% 12%, rgb(92 78 140 / 28%), transparent 42%),
+        linear-gradient(135deg, #16222e 0%, #1f2a38 45%, #2c2538 100%);
+      --ease-out: cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    button, input { font: inherit; }
+    body { margin: 0; background: var(--page); }
+
+    .login-preview {
+      position: relative;
+      display: grid;
+      place-items: center;
+      min-height: 100dvh;
+      padding: 24px 16px 76px;
+      isolation: isolate;
+    }
+
+    .honeycomb {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: -1;
+      pointer-events: none;
+      mask-image: radial-gradient(circle closest-side, #000 0%, rgb(0 0 0 / 60%) 48%, transparent 100%);
+    }
+
+    .honeycomb-accents {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: -1;
+      width: 100%;
+      height: 100%;
+    }
+
+    .honeycomb-accent {
+      opacity: 0.6;
+      filter: drop-shadow(0 0 5px rgb(116 203 255 / 35%));
+    }
+
+    .login-card {
+      display: grid;
+      justify-items: center;
+      gap: 16px;
+      width: min(100%, 440px);
+      padding: 32px min(7vw, 32px);
+      border-radius: 12px;
+      background: linear-gradient(180deg, rgb(255 255 255 / 6%), rgb(255 255 255 / 1.7%));
+      box-shadow: 0 16px 40px rgb(0 0 0 / 32%);
+      backdrop-filter: blur(10px) saturate(1.45);
+    }
+
+    .login-heading { display: grid; text-align: center; gap: 14px; }
+    .login-heading h1 { margin: 0; line-height: 1.1; font-weight: 600; }
+    .login-heading p { margin: 0; color: #a0afc3; }
+    .login-field, .login-action { position: relative; width: min(100%, var(--content-width, 213px)); }
+    .login-field svg {
+      position: absolute;
+      top: 50%;
+      left: 11px;
+      translate: 0 -50%;
+      width: 16px;
+      height: 16px;
+      color: #cbd5e1;
+      pointer-events: none;
+    }
+
+    .login-field input {
+      width: 100%;
+      min-height: 36px;
+      padding: 7px 10px 7px 38px;
+      border: 1px solid rgb(190 213 241 / 17%);
+      border-radius: 4px;
+      background: rgb(134 170 218 / 12%);
+      color: #f1f5f9;
+      font: 12px/1.45 Consolas, monospace;
+    }
+
+    .login-field input::placeholder { color: #a0afc3; opacity: 1; }
+    .login-field input:focus { border-color: #4d9ace; outline: 2px solid rgb(77 154 206 / 28%); }
+
+    .login-action { display: grid; justify-items: center; min-height: 38px; }
+
+    .sign-in {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 38px;
+      padding: 0 17px;
+      border: 1px solid transparent;
+      color: #f1f5f9;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out),
+        box-shadow 160ms var(--ease-out), transform 160ms var(--ease-out);
+    }
+
+    .sign-in:active { transform: scale(0.98); }
+    .sign-in:focus-visible { outline: 2px solid #9cd9ff; outline-offset: 3px; }
+    .sign-in[aria-disabled="true"] { cursor: wait; }
+
+    .sign-in--glass {
+      width: 100%;
+      border-color: #5a7e9b;
+      border-radius: 4px;
+      background: #3b5874;
+      box-shadow: inset 0 1px rgb(203 230 249 / 14%);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .sign-in--glass:enabled:hover { border-color: #7ca8c8; background: #476b8a; }
+    }
+
+    .preview-status {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 50%;
+      translate: -50% 0;
+      color: #a5c2d6;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .sign-in { transition: none; }
+      .sign-in:active { transform: none; }
+    }
+
+
+    .login-heading {
+      width: min(100%, var(--content-width, 213px));
+      grid-template-rows: 59px auto;
+      gap: 17px;
+    }
+
+    .login-heading p { white-space: nowrap; }
+    .login-wordmark {
+      position: relative;
+      isolation: isolate;
+      align-self: center;
+      white-space: nowrap;
+    }
+
+    .login-wordmark--pulse {
+      font-size: 53px;
+      letter-spacing: -0.02em;
+      color: #e7f2ff;
+    }
+
+    .pulse-bloom {
+      position: absolute;
+      inset: -16px 0;
+      z-index: -1;
+      opacity: 0;
+      background: radial-gradient(ellipse at 50% 50%, rgb(78 186 246 / 33%), transparent 69%);
+    }
+
+    .pulse-sheen {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      background: linear-gradient(103deg, transparent 34%, #74d7ff 44%, #fff 49%, #bdebff 54%, transparent 66%);
+      background-size: 250% 100%;
+      background-position: 100% 0;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .login-wordmark--mark {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 1px;
+      font-size: 40px;
+      letter-spacing: .035em;
+      color: #edf3fc;
+    }
+
+    .wordmark-hex {
+      flex: none;
+      width: 33px;
+      height: 34px;
+      color: #94dcf5;
+      filter: drop-shadow(0 0 5px rgb(105 203 240 / 47%));
+    }
+
+    .login-wordmark--assembly {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 41px;
+      letter-spacing: .024em;
+      color: #dcecfb;
+    }
+
+    .assembly-parts {
+      display: inline-grid;
+      position: relative;
+    }
+
+    .assembly-parts > span { grid-area: 1 / 1; }
+    .assembly-parts > span:first-child { clip-path: inset(0 0 44%); }
+    .assembly-parts > span:last-child { clip-path: inset(54% 0 0); }
+
+    @keyframes headline-pass {
+      0% { opacity: 0; background-position: 100% 0; }
+      18%, 76% { opacity: 1; }
+      100% { opacity: 0; background-position: 0 0; }
+    }
+
+    @keyframes headline-bloom {
+      0% { opacity: 0; transform: translateX(-20%) scaleX(.66); }
+      42% { opacity: 1; }
+      100% { opacity: 0; transform: translateX(20%) scaleX(.86); }
+    }
+
+    @keyframes headline-part {
+      from { opacity: 0; transform: translate(var(--part-offset), var(--part-rise)); }
+      to { opacity: 1; transform: translate(0); }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .pulse-bloom { animation: headline-bloom 760ms var(--ease-out) 70ms both; }
+      .pulse-sheen { animation: headline-pass 740ms ease-in-out 70ms both; }
+      .assembly-parts > span {
+        --part-offset: -7px;
+        --part-rise: -5px;
+        animation: headline-part 225ms var(--ease-out) var(--letter-delay) both;
+      }
+      .assembly-parts > span:last-child {
+        --part-offset: 7px;
+        --part-rise: 5px;
+        animation-delay: calc(var(--letter-delay) + 90ms);
+      }
+    }
+
+
+.proto-picker {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(10, 10, 10, 0.82);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+    0 8px 24px rgba(0, 0, 0, 0.24),
+    0 2px 6px rgba(0, 0, 0, 0.12);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.proto-picker-highlight {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* The slide is enabled only after first paint (data-ready), so load doesn't animate. */
+.proto-picker[data-ready] .proto-picker-highlight {
+  transition:
+    transform 250ms cubic-bezier(0.23, 1, 0.32, 1),
+    width 250ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .proto-picker[data-ready] .proto-picker-highlight { transition: none; }
+}
+
+.proto-picker-item {
+  position: relative; /* sits above the highlight */
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    color 150ms ease-out,
+    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .proto-picker-item:hover {
+    color: rgba(255, 255, 255, 0.85);
+  }
+}
+
+.proto-picker-item:active {
+  transform: scale(0.97);
+}
+
+.proto-picker-item:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.4);
+  outline-offset: 2px;
+}
+
+.proto-picker-item[data-active] {
+  color: #fff;
+}
+
+.proto-picker-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.proto-picker-replay {
+  padding: 0 10px;
+  font-size: 14px;
+}
+
+.proto-picker[data-position="top"] {
+  bottom: auto;
+  top: 24px;
+}
+  </style>
+</head>
+<body>
+  <main class="login-preview">
+    <svg class="honeycomb" aria-hidden="true">
+      <defs>
+        <path id="cell" d="M 30.02 4 A 8 8 0 0 0 30.02 -4 L 18.48 -24 A 8 8 0 0 0 11.55 -28 H -11.55 A 8 8 0 0 0 -18.48 -24 L -30.02 -4 A 8 8 0 0 0 -30.02 4 L -18.48 24 A 8 8 0 0 0 -11.55 28 H 11.55 A 8 8 0 0 0 18.48 24 Z"/>
+        <pattern id="cells" width="107.387" height="62" patternUnits="userSpaceOnUse" fill="none" stroke="#d8d8d4" stroke-opacity=".20">
+          <use href="#cell"/>
+          <use href="#cell" x="107.387"/>
+          <use href="#cell" y="62"/>
+          <use href="#cell" x="107.387" y="62"/>
+          <use href="#cell" x="53.694" y="31"/>
+        </pattern>
+      </defs>
+      <rect width="100%" height="100%" fill="url(#cells)"/>
+    </svg>
+    <svg class="honeycomb-accents" aria-hidden="true">
+      <defs>
+        <linearGradient id="cell-accent" x2="1" y2="1">
+          <stop stop-color="#3acedf"/>
+          <stop offset=".52" stop-color="#4483f0"/>
+          <stop offset="1" stop-color="#c754ed"/>
+        </linearGradient>
+        <g id="accent">
+          <use href="#cell" fill="none" stroke="url(#cell-accent)" stroke-width="2.5"/>
+          <path d="M-8 -9v6m16-6v6" fill="none" stroke="#86dcf4" stroke-width="5" stroke-linecap="round"/>
+        </g>
+      </defs>
+      <use class="honeycomb-accent" href="#accent"/>
+      <use class="honeycomb-accent" href="#accent" opacity=".65"/>
+    </svg>
+    <form class="login-card" autocomplete="off">
+      <div class="login-heading">
+        <div id="stage" style="display: contents"></div>
+        <p>платформа хостинга приложений</p>
+      </div>
+      <label class="login-field">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1.5a7 7 0 0 1 14 0V20"/>
+        </svg>
+        <input aria-label="Имя" placeholder="Имя" value="demo-user" spellcheck="false">
+      </label>
+      <label class="login-field">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2.5"/>
+        </svg>
+        <input aria-label="Пароль" placeholder="Пароль" type="password" value="demo-password">
+      </label>
+      <div class="login-action">
+        <button class="sign-in sign-in--glass" type="submit"><span>Войти</span></button>
+        <span class="preview-status" role="status"></span>
+      </div>
+    </form>
+  </main>
+  <nav class="proto-picker" aria-label="Prototype variants">
+    <span class="proto-picker-highlight" aria-hidden="true"></span>
+    <button class="proto-picker-item" data-active aria-current="true">Импульс</button>
+    <button class="proto-picker-item">Знак</button>
+    <button class="proto-picker-item">Сборка</button>
+    <span class="proto-picker-divider" aria-hidden="true"></span>
+    <button class="proto-picker-item proto-picker-replay" aria-label="Replay animation (R)">↻</button>
+  </nav>
+
+  <script>
+
+    const variants = [
+      () => `<h1 class="login-wordmark login-wordmark--pulse">
+        Полигон<span class="pulse-bloom" aria-hidden="true"></span><span class="pulse-sheen" aria-hidden="true">Полигон</span>
+      </h1>`,
+      () => `<h1 class="login-wordmark login-wordmark--mark" aria-label="ПОЛИГОН">
+        <span aria-hidden="true">П</span>
+        <svg class="wordmark-hex" aria-hidden="true" viewBox="0 0 36 36" fill="none">
+          <path d="M11 5h14a2.7 2.7 0 0 1 2.3 1.3l6 10.4a2.6 2.6 0 0 1 0 2.6l-6 10.4A2.7 2.7 0 0 1 25 31H11a2.7 2.7 0 0 1-2.3-1.3l-6-10.4a2.6 2.6 0 0 1 0-2.6l6-10.4A2.7 2.7 0 0 1 11 5Z" stroke="currentColor" stroke-width="3.2"/>
+        </svg>
+        <span aria-hidden="true">ЛИГОН</span>
+      </h1>`,
+      () => `<h1 class="login-wordmark login-wordmark--assembly" aria-label="ПОЛИГОН">
+        ${[...'ПОЛИГОН'].map((letter, index) => `<span class="assembly-parts" aria-hidden="true" style="--letter-delay: ${60 + index * 38}ms"><span>${letter}</span><span>${letter}</span></span>`).join('')}
+      </h1>`
+    ];
+
+    // `variants` is an array of render functions, one per variant, in picker order.
+    const stage = document.getElementById('stage');
+    const picker = document.querySelector('.proto-picker');
+    const highlight = picker.querySelector('.proto-picker-highlight');
+    const items = [...picker.querySelectorAll('.proto-picker-item:not(.proto-picker-replay)')];
+    const replay = picker.querySelector('.proto-picker-replay');
+    let current = 0;
+
+    function moveHighlight() {
+      const el = items[current];
+      highlight.style.width = el.offsetWidth + 'px';
+      highlight.style.transform = `translateX(${el.offsetLeft}px)`;
+    }
+
+    function mount(i) {
+      stage.innerHTML = '';
+      // Clear first, render next frame, so entrance animations re-run.
+      requestAnimationFrame(() => { stage.innerHTML = variants[i](); });
+    }
+
+    function setActive(i) {
+      if (i < 0 || i >= variants.length) return;
+      current = i;
+      items.forEach((el, j) => {
+        el.toggleAttribute('data-active', j === i);
+        if (j === i) el.setAttribute('aria-current', 'true');
+        else el.removeAttribute('aria-current');
+      });
+      moveHighlight();
+      const url = new URL(location);
+      url.searchParams.set('v', i + 1);
+      history.replaceState(null, '', url);
+      mount(i);
+    }
+
+    items.forEach((el, i) => el.addEventListener('click', () => setActive(i)));
+    replay?.addEventListener('click', () => mount(current));
+    window.addEventListener('resize', moveHighlight);
+
+    document.addEventListener('keydown', (e) => {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const num = parseInt(e.key, 10);
+      if (num >= 1 && num <= variants.length) setActive(num - 1);
+      else if (e.key === 'ArrowRight') setActive((current + 1) % variants.length);
+      else if (e.key === 'ArrowLeft') setActive((current - 1 + variants.length) % variants.length);
+      else if (e.key === 'r' || e.key === 'R') mount(current);
+    });
+
+    const requested = parseInt(new URLSearchParams(location.search).get('v'), 10);
+    setActive(requested >= 1 && requested <= variants.length ? requested - 1 : 0);
+    // Enable the slide only after first paint, so load doesn't animate.
+    requestAnimationFrame(() => requestAnimationFrame(() => picker.setAttribute('data-ready', '')));
+
+    const card = document.querySelector('.login-card');
+    const caption = card.querySelector('.login-heading p');
+    const status = card.querySelector('[role="status"]');
+
+    document.fonts.ready.then(() => {
+      const text = document.createRange();
+      text.selectNodeContents(caption);
+      const width = text.getBoundingClientRect().width;
+      card.style.setProperty('--content-width', `${width}px`);
+    });
+
+    const accents = [...document.querySelectorAll('.honeycomb-accent')];
+
+    function positionAccents() {
+      const pitch = 62 * Math.sqrt(3);
+      const { width, height } = document.querySelector('.login-preview').getBoundingClientRect();
+      const sideOffset = Math.min(width * 0.18, 240);
+      const positions = [
+        [width / 2 - sideOffset, height / 2 - 210, 0],
+        [width / 2 + sideOffset, height / 2 + 155, 0.5]
+      ];
+      positions.forEach(([x, y, offset], i) => {
+        accents[i].setAttribute('x', (Math.round(x / pitch - offset) + offset) * pitch);
+        accents[i].setAttribute('y', (Math.round(y / 62 - offset) + offset) * 62);
+      });
+    }
+
+    positionAccents();
+    window.addEventListener('resize', positionAccents);
+
+    let statusTimer;
+    card.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const button = card.querySelector('button');
+      if (!button || button.hasAttribute('aria-disabled')) return;
+
+      const label = button.querySelector('span');
+      clearTimeout(statusTimer);
+      status.textContent = '';
+      label.textContent = 'Проверка…';
+      button.setAttribute('aria-disabled', 'true');
+      window.setTimeout(() => {
+        if (!button.isConnected) return;
+        label.textContent = 'Войти';
+        button.removeAttribute('aria-disabled');
+        status.textContent = 'Демонстрационный вход';
+        statusTimer = window.setTimeout(() => { status.textContent = ''; }, 2000);
+      }, 400);
+    });
+  </script>
+</body>
+</html>

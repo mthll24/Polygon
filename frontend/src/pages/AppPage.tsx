@@ -1,7 +1,17 @@
+import { AppStatus, lifecycle } from "./statusTone";
+import { MonitoringPanel } from "./MonitoringPanel";
+import { SettingsEditor } from "./SettingsEditor";
+import { useStartFeedback } from "./useStartFeedback";
+import { LifecycleButton } from "./LifecycleButton";
+import { IconButton, bytes, cpu, Copy, Value, DeleteAction, Sections, Retry } from "../layout/Controls";
+import { useCabinetSession, useCabinetSessionActions } from "../session/useCabinetSession";
+import { AppResources, selectedResources } from "./AppResources";
+import type { Resources } from "../api/types";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { errorText } from "../api/errors";
 import {
+  databaseDownloadPath,
   deleteApp,
   getApp,
   getAppDatabase,
@@ -10,16 +20,17 @@ import {
   listImages,
   replaceAppImage,
   restartApp,
+  resizeApp,
   startApp,
   stopApp,
 } from "../api/resources";
 import type { ApiResult } from "../api/resources";
 import type { App, AppDatabase, Image } from "../api/types";
 import { cabinetPaths } from "../paths";
-import { RackButton, RackMeta } from "../layout/Rack";
+import { RackButton } from "../layout/Rack";
 import { needsPolling } from "./appPolling";
 import { useTwoSecondPoll } from "./poll";
-import { desiredTone, imageIsReady, runtimeTone, StatusBadge } from "./statusTone";
+import { imageIsReady } from "./statusTone";
 
 type FollowUp = "reload" | "leave";
 
@@ -42,11 +53,6 @@ function pushFact(
 
 function serverEngine(engine: string): boolean {
   return engine === "postgres" || engine === "mysql";
-}
-
-function downloadHref(pageUrl: string, downloadPath: string): string {
-  const base = pageUrl.endsWith("/") ? pageUrl.slice(0, -1) : pageUrl;
-  return `${base}${downloadPath}`;
 }
 
 function databaseFacts(database: AppDatabase & { present: true }): { label: string; value: string }[] {
@@ -75,6 +81,10 @@ function databaseFacts(database: AppDatabase & { present: true }): { label: stri
 }
 
 export function AppPage() {
+  const { me } = useCabinetSession();
+  const { reload } = useCabinetSessionActions();
+  const [draft, setDraft] = useState<Partial<Resources>>({});
+
   const params = useParams();
   const id = params.id ?? "";
   const navigate = useNavigate();
@@ -84,7 +94,12 @@ export function AppPage() {
   idRef.current = id;
   const aliveRef = useRef(true);
   const [app, setApp] = useState<App | null>(null);
+  useEffect(() => {
+    setDraft({});
+    void reload();
+  }, [id, app?.cpu_millicores, app?.memory_bytes, app?.desired_state, app?.resources_pending, reload]);
   const [database, setDatabase] = useState<AppDatabase | null>(null);
+  const [databaseError, setDatabaseError] = useState("");
   const [logs, setLogs] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [logsError, setLogsError] = useState<string | null>(null);
@@ -93,7 +108,19 @@ export function AppPage() {
   const [lastActionAt, setLastActionAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
-  const [copyError, setCopyError] = useState(false);
+  const [tab, setTab] = useState("Обзор");
+  const [editing, setEditing] = useState(false);
+  const [settingsNotice, setSettingsNotice] = useState("");
+  const watchStart = useStartFeedback(app);
+  const [saved, setSaved] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [actionName, setActionName] = useState("");
+  useEffect(() => {
+    if (saved) {
+      const t = setTimeout(() => setSaved(false), 600);
+      return () => clearTimeout(t);
+    }
+  }, [saved]);
   const [tunnelCommand, setTunnelCommand] = useState<string | null>(null);
   const [tunnelError, setTunnelError] = useState<string | null>(null);
   const [tunnelBusy, setTunnelBusy] = useState(false);
@@ -126,24 +153,27 @@ export function AppPage() {
         setApp(appResult.data);
         setNow(Date.now());
         if (appResult.data.runtime_status === "running") {
-          const databaseResult = await getAppDatabase(requestedId);
+          const databaseResult = await getAppDatabase(requestedId).catch(() => null);
           if (!aliveRef.current || idRef.current !== requestedId) {
             return;
           }
-          if (!databaseResult.ok) {
-            if (databaseResult.status === 401) {
+          if (!databaseResult?.ok) {
+            if (databaseResult?.status === 401) {
               navigateRef.current(cabinetPaths.login, { replace: true });
               return;
             }
+            setDatabaseError(databaseResult?.status === 502
+              ? `Приложение не вернуло параметры базы. Проверьте, что оно отвечает на порту ${appResult.data.container_port}.`
+              : "Не удалось получить параметры базы данных.");
             setDatabase(null);
             setTunnelCommand(null);
-          } else if (databaseResult.data.present) {
-            setDatabase(databaseResult.data);
           } else {
-            setDatabase(null);
-            setTunnelCommand(null);
+            setDatabaseError("");
+            setDatabase(databaseResult.data.present ? databaseResult.data : null);
+            if (!databaseResult.data.present) setTunnelCommand(null);
           }
         } else {
+          setDatabaseError("");
           setDatabase(null);
           setTunnelCommand(null);
         }
@@ -170,7 +200,13 @@ export function AppPage() {
   }, []);
 
   useEffect(() => {
+    setTab("Обзор");
+    setEditing(false);
+    setSettingsNotice("");
+    setNextImageId("");
+    setActionError("");
     setApp(null);
+    setDatabaseError("");
     setDatabase(null);
     setLogs("");
     setError(null);
@@ -208,7 +244,7 @@ export function AppPage() {
   }, []);
 
   const active = app !== null && needsPolling(app, lastActionAt, now);
-  useTwoSecondPoll(active, load);
+  useTwoSecondPoll(active && !busy, load);
 
   async function requestTunnel(): Promise<void> {
     if (id === "") {
@@ -241,27 +277,31 @@ export function AppPage() {
     }
   }
 
-  async function mutate(action: () => Promise<ApiResult<unknown>>, follow: FollowUp): Promise<void> {
+  async function mutate(action: () => Promise<ApiResult<unknown>>, follow: FollowUp, name = ""): Promise<void> {
     if (id === "") {
       return;
     }
     setBusy(true);
-    setError(null);
+    setActionName(name);
+    setActionError("");
     try {
       const result = await action();
-      if (!aliveRef.current) {
-        return;
-      }
+      if (!aliveRef.current || idRef.current !== id) return;
       if (!result.ok) {
         if (result.status === 401) {
           navigateRef.current(cabinetPaths.login, { replace: true });
           return;
         }
-        setError(errorText(result.status, result.body));
+        if (result.status === 409) void reload();
+        setActionError(errorText(result.status, result.body));
         return;
       }
+      if (name === "start") watchStart(id);
+      if (name === "resize") setSaved(true);
+      if (name === "replace") setNextImageId("");
       switch (follow) {
         case "leave":
+          void reload();
           navigateRef.current(cabinetPaths.apps, { replace: true });
           return;
         case "reload": {
@@ -280,7 +320,7 @@ export function AppPage() {
       if (!aliveRef.current) {
         return;
       }
-      setError("Нет ответа от сервера");
+      setActionError("Нет ответа от сервера");
     } finally {
       if (aliveRef.current) {
         setBusy(false);
@@ -292,132 +332,342 @@ export function AppPage() {
     if (nextImageId === "" || id === "") {
       return;
     }
-    await mutate(() => replaceAppImage(id, nextImageId), "reload");
+    await mutate(() => replaceAppImage(id, nextImageId), "reload", "replace");
   }
 
-  async function copyLogs(): Promise<void> {
-    setCopyError(false);
-    try {
-      await navigator.clipboard.writeText(logs);
-    } catch {
-      setCopyError(true);
-    }
-  }
-
-  if (app === null) {
+  if (!app)
     return (
       <section className="page">
         <h1>Приложение</h1>
-        {error !== null ? <p className="notice" role="alert">{error}</p> : <p className="muted">Загрузка</p>}
+        {error ? <Retry message={error} retry={load} /> : <p>Загрузка…</p>}
+        <RackButton code="←" onClick={() => navigate(cabinetPaths.apps)}>
+          К списку
+        </RackButton>
       </section>
     );
-  }
-
+  const tabs = ["Обзор", "Ресурсы", "Настройки", ...(database?.present || databaseError ? ["База данных"] : []), "Журнал"];
+  const current = tabs.includes(tab) ? tab : "Обзор";
+  const state = lifecycle(app);
+  const { canStart, canRestart, running, requested } = state;
+  const toggling = actionName === "start" || actionName === "stop";
+  const resources = me && selectedResources(me.quota, draft, app);
+  const changed =
+    !!resources &&
+    Object.keys(draft).length > 0 &&
+    (resources.cpu_millicores !== app.cpu_millicores || resources.memory_bytes !== app.memory_bytes);
+  const image = readyImages.find((item) => item.id === app.image_id);
   return (
     <section className="page">
-      <section className="sheet unit-hero rack-module">
-        <RackMeta unit="01" serial={app.id} />
-        <div className="unit-hero-main">
-          <div className="unit-identity">
-            <div className="unit-title-row">
-              <h1>{app.slug}</h1>
-              <StatusBadge tone={runtimeTone(app.runtime_status)} value={app.runtime_status} />
+      <div>
+        <button className="back-link" onClick={() => navigate(cabinetPaths.apps)}>
+          ← Приложения
+        </button>
+      </div>
+      <div className="section-head app-heading">
+        <div>
+          <div className="row-actions">
+            <h1>{app.slug}</h1>
+            <AppStatus app={app} />
+          </div>
+          <div className="row-actions">
+            <a className="addr" href={app.url} target="_blank" rel="noreferrer">
+              {app.url} ↗
+            </a>
+            <Copy label="адрес" value={app.url} />
+          </div>
+        </div>
+        <div className="app-actions">
+          <LifecycleButton
+            state={state}
+            busy={busy && toggling}
+            disabled={busy}
+            failed={!!actionError && toggling}
+            onClick={() => void mutate(() => canStart ? startApp(id) : stopApp(id), "reload", canStart ? "start" : "stop")}
+          />
+          {(canRestart || (busy && actionName === "restart")) && (
+            <IconButton
+              code="↻"
+              label="Перезапустить"
+              disabled={busy || app.resources_pending}
+              busy={busy && actionName === "restart"}
+              failed={!!actionError && actionName === "restart"}
+              onClick={() => void mutate(() => restartApp(id), "reload", "restart")}
+            />
+          )}
+        </div>
+      </div>
+      {error && <Retry message={error} retry={load} />}
+      {actionError && (
+        <p className="notice" role="alert">
+          {actionError}
+        </p>
+      )}
+      <Sections items={tabs} current={current} select={setTab} />
+      {current === "Обзор" && <MonitoringPanel app={app} />}
+      {current === "Обзор" && (
+        <section className="sheet stack card-section">
+          <h2>{requested || running ? "Выделено" : "Настроено"}</h2>
+          <dl className="facts">
+            <div>
+              <dt>CPU</dt>
+              <dd>{app.cpu_millicores == null ? "—" : cpu(app.cpu_millicores)}</dd>
             </div>
-            <a className="unit-url" href={app.url}>↗ {app.url}</a>
-            <span className="unit-id">APP-{app.id.toUpperCase()}</span>
-          </div>
-          <div className="unit-specs">
-            <div className="unit-spec"><span className="api-label">Состояние</span><span className="value"><StatusBadge tone={desiredTone(app.desired_state)} value={app.desired_state} /></span></div>
-            <div className="unit-spec"><span className="api-label">Порт</span><span className="value">{app.container_port}</span></div>
-            <div className="unit-spec"><span className="api-label">Путь данных</span><span className="value">{app.data_path}</span></div>
-          </div>
-        </div>
-        <div className="control-deck">
+            <div>
+              <dt>Память</dt>
+              <dd>{app.memory_bytes == null ? "—" : bytes(app.memory_bytes)}</dd>
+            </div>
+            <div>
+              <dt>Образ</dt>
+              <dd>{image?.filename || app.image_id}</dd>
+            </div>
+            <div>
+              <dt>ID приложения</dt>
+              <dd>
+                <Value value={id} label="ID приложения" />
+              </dd>
+            </div>
+          </dl>
+          <h2>Последние события</h2>
+          <pre className="log brief">
+            {logsError || logs.trimEnd().split("\n").slice(-5).join("\n") || "Записей пока нет"}
+          </pre>
+        </section>
+      )}
+      {current === "Ресурсы" && me && (
+        <section className="sheet card-section stack">
+          <AppResources
+            quota={me.quota}
+            app={app}
+            draft={draft}
+            onChange={setDraft}
+            disabled={busy || app.resources_pending}
+          />
           <div className="row-actions">
-            <RackButton code="01" variant="primary" disabled={busy} onClick={() => void mutate(() => startApp(id), "reload")}><span aria-hidden="true">▶ </span>Старт</RackButton>
-            <RackButton code="02" disabled={busy} onClick={() => void mutate(() => stopApp(id), "reload")}><span aria-hidden="true">■ </span>Стоп</RackButton>
-            <RackButton code="03" disabled={busy} onClick={() => void mutate(() => restartApp(id), "reload")}><span aria-hidden="true">↻ </span>Перезапуск</RackButton>
+            <RackButton
+              code="SET"
+              variant="primary"
+              disabled={busy || app.resources_pending || !changed}
+              onClick={() => {
+                if (resources) void mutate(() => resizeApp(id, resources), "reload", "resize");
+              }}
+            >
+              {saved ? "✓ Сохранено" : "Применить"}
+            </RackButton>
+            <small>
+              {app.resources_pending
+                ? "Применяем лимиты…"
+                : requested
+                  ? "Изменения применяются без перезапуска"
+                  : "Ресурсы резервируются при запуске"}
+            </small>
+          </div>
+          {app.resource_error && <p role="alert">{app.resource_error}</p>}
+        </section>
+      )}
+      {current === "Настройки" && (
+        <section className="sheet stack card-section">
+          <div className="section-head">
+            <h2>Параметры запуска</h2>
+            <IconButton
+              code="edit"
+              label="Изменить настройки"
+              disabled={busy || app.resources_pending || ["starting", "stopping"].includes(app.runtime_status)}
+              onClick={() => {
+                setSettingsNotice("");
+                setEditing(true);
+              }}
+            />
           </div>
           <div className="row-actions">
-            <RackButton code="←" disabled={busy} onClick={() => navigate(cabinetPaths.apps)}>К списку</RackButton>
-            <RackButton code="DEL" variant="danger" disabled={busy} onClick={() => void mutate(() => deleteApp(id), "leave")}>Удалить</RackButton>
+            Порт · {app.container_port} <code>{app.data_path}</code>
+            <span>Проверка · {app.health_path ? "HTTP "+app.health_path : "TCP"}</span>
+            <span>Автоперезапуск · {app.auto_restart===false?"Выключен":"Включён"}</span>
           </div>
-        </div>
-      </section>
-      {error !== null ? <p className="notice" role="alert">{error}</p> : null}
-      <section className="sheet rack-module">
-        <dl className="facts">
-          <div><dt>slug</dt><dd>{app.slug}</dd></div>
-          <div><dt>image_id</dt><dd>{app.image_id}</dd></div>
-          <div><dt>url</dt><dd><a className="addr" href={app.url}>{app.url}</a></dd></div>
-          <div><dt>id</dt><dd>{app.id}</dd></div>
-        </dl>
-        <div className="detail-split">
+          {settingsNotice && <p role="status">{settingsNotice}</p>}
+          {editing && <SettingsEditor app={app} close={()=>setEditing(false)} saved={(updated,recreate)=>{
+            setEditing(false);
+            setApp(updated);
+            setSettingsNotice(recreate?"Настройки сохранены. Пересоздание поставлено в очередь.":"Настройки сохранены");
+            setLastActionAt(Date.now());
+            setNow(Date.now());
+            void load();
+          }}/>}
           <section className="detail-pane" aria-label="Замена образа">
-            <div className="section-head"><h2>Замена образа</h2></div>
+            <div className="section-head">
+              <h2>Замена образа</h2>
+            </div>
             <div className="image-selector">
               <label className="field">
                 <span>Новый образ</span>
-                <select aria-label="Новый образ" value={nextImageId} onChange={(event) => setNextImageId(event.target.value)}>
+                <select
+                  aria-label="Новый образ"
+                  value={nextImageId}
+                  onChange={(event) => setNextImageId(event.target.value)}
+                >
                   <option value="">Выберите образ</option>
-                  {readyImages.map((image) => <option key={image.id} value={image.id}>{imageLabel(image)}</option>)}
+                  {readyImages.map((image) => (
+                    <option key={image.id} value={image.id}>
+                      {imageLabel(image)}
+                    </option>
+                  ))}
                 </select>
               </label>
-              <RackButton code="SET" disabled={busy || nextImageId === ""} onClick={() => void onReplace()}>Заменить образ</RackButton>
+              <RackButton
+                code="SET"
+                disabled={busy || app.resources_pending || nextImageId === ""}
+                onClick={() => void onReplace()}
+              >
+                Заменить образ
+              </RackButton>
             </div>
-            <p className="form-footnote" style={{ marginTop: 12 }}>Slug, адрес и каталог данных сохраняются.</p>
+            <p className="form-footnote" style={{ marginTop: 12 }}>
+              Адрес и каталог данных сохраняются.
+            </p>
           </section>
           <section className="detail-pane" aria-label="Окружение">
-            <div className="section-head"><h2>Окружение</h2><span className="meta">{app.env.length}</span></div>
+            <div className="section-head">
+              <h2>Окружение</h2>
+              <span className="meta">{app.env.length}</span>
+            </div>
             {app.env.length > 0 ? (
               <ul className="env-list">
                 {app.env.map((pair, index) => (
-                  <li key={`${pair.name}-${index}`}><span>{pair.name}</span><span className="muted">=</span><span>{pair.value}</span></li>
+                  <li key={`${pair.name}-${index}`}>
+                    <span>{pair.name}</span>
+                    <Value label={pair.name} value={pair.value} secret />
+                  </li>
                 ))}
               </ul>
-            ) : <p className="muted">Переменные окружения не заданы.</p>}
+            ) : (
+              <p className="muted">Переменные окружения не заданы.</p>
+            )}
           </section>
-        </div>
-      </section>
-      {database !== null && database.present ? (
-        <section className="sheet rack-module" aria-label="Подключение к базе">
-          <div className="section-head"><h2>Подключение к базе</h2></div>
+
+          <div className="danger-zone">
+            <h2>Удаление приложения</h2>
+            <DeleteAction
+              object="приложение"
+              name={app.slug}
+              disabled={busy}
+              busy={busy && actionName === "delete"}
+              failed={!!actionError && actionName === "delete"}
+              action={() => void mutate(() => deleteApp(id), "leave", "delete")}
+            />
+          </div>
+        </section>
+      )}
+      {current === "База данных" && databaseError && <Retry message={databaseError} retry={load} />}
+      {current === "База данных" && database !== null && database.present ? (
+        <section className="sheet card-section stack" aria-label="Подключение к базе">
+          <div className="section-head">
+            <h2>Подключение к базе</h2>
+          </div>
           <dl className="facts">
             {databaseFacts(database).map((fact) => (
-              <div key={fact.label}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>
+              <div key={fact.label}>
+                <dt>{fact.label}</dt>
+                <dd>
+                  <Value
+                    label={fact.label}
+                    value={fact.value}
+                    secret={["Пароль", "Строка подключения"].includes(fact.label)}
+                  />
+                </dd>
+              </div>
             ))}
           </dl>
-          {database.engine === "sqlite" && typeof database.download_path === "string" && database.download_path.startsWith("/") ? (
+          {database.engine === "sqlite" &&
+          typeof database.download_path === "string" &&
+          database.download_path.startsWith("/") ? (
             <p className="form-footnote">
-              <a className="addr" href={downloadHref(app.url, database.download_path)}>Скачать файл базы</a>
-              {" "}Это копия для IDE, не живой сервер.
+              <a className="addr" href={databaseDownloadPath(id)}>
+                Скачать файл базы
+              </a>{" "}
+              Это копия для IDE, не живой сервер.
             </p>
           ) : null}
           {serverEngine(database.engine) && typeof database.listen_port === "number" ? (
             <div>
-              <RackButton code="DB" disabled={tunnelBusy} onClick={() => void requestTunnel()}>Команда туннеля</RackButton>
-              {tunnelError !== null ? <p className="notice" role="alert">{tunnelError}</p> : null}
-              {tunnelCommand !== null ? <pre className="log" aria-label="Команда подключения">{tunnelCommand}</pre> : null}
+              <RackButton code="DB" disabled={tunnelBusy} onClick={() => void requestTunnel()}>
+                Команда туннеля
+              </RackButton>
+              {tunnelError !== null ? (
+                <p className="notice" role="alert">
+                  {tunnelError}
+                </p>
+              ) : null}
+              {tunnelCommand !== null ? <Value label="Команда подключения" value={tunnelCommand} secret /> : null}
               <p className="form-footnote">
-                <a className="addr" href="/polygon-db.mjs" download>polygon-db.mjs</a>
-                {" "}После запуска команды в IDE указывают хост 127.0.0.1 и порт, который команда напечатала.
+                <a className="addr" href="/polygon-db.mjs" download>
+                  polygon-db.mjs
+                </a>{" "}
+                После запуска команды в IDE указывают хост 127.0.0.1 и порт, который команда напечатала.
               </p>
             </div>
           ) : null}
         </section>
       ) : null}
-      <section className="terminal rack-module" aria-label="Журнал">
-        <div className="terminal-head">
-          <h2><span className="terminal-tag">[STDOUT]</span> Журнал · tail=200</h2>
-          <div className="row-actions">
-            <button type="button" className="btn ghost" disabled={busy} onClick={() => void copyLogs()}><span className="button-icon">[COPY]</span></button>
-            <button type="button" className="btn ghost" disabled={busy} onClick={() => setLogs("")}><span className="button-icon">[CLEAR]</span></button>
-          </div>
-        </div>
-        {logsError !== null ? <p className="notice" role="alert">{logsError}</p> : null}
-        {copyError ? <p className="notice" role="alert">Не удалось скопировать журнал.</p> : null}
-        <pre className="log">{logs}</pre>
-      </section>
+
+      {current === "Журнал" && <Terminal logs={logs} error={logsError} clear={() => setLogs("")} />}
+    </section>
+  );
+}
+
+function Terminal({ logs, error, clear }: { logs: string; error: string | null; clear: () => void }) {
+  const [query, setQuery] = useState("");
+  const [wrap, setWrap] = useState(true);
+  const [auto, setAuto] = useState(true);
+  const [full, setFull] = useState(false);
+  const ref = useRef<HTMLPreElement>(null);
+  const body = query
+    ? logs
+        .split("\n")
+        .filter((line) => line.toLowerCase().includes(query.toLowerCase()))
+        .join("\n")
+    : logs;
+  useEffect(() => {
+    if (auto && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, [auto, body, full]);
+  useEffect(() => {
+    function escape(e: KeyboardEvent) {
+      if (e.key === "Escape") setFull(false);
+    }
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, []);
+  return (
+    <section className={"terminal" + (full ? " expanded" : "")} aria-label="Журнал">
+      <div className="toolbar">
+        <h2>Журнал · 200 строк</h2>
+        <input
+          type="search"
+          placeholder="Поиск в журнале"
+          aria-label="Поиск в журнале"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <label>
+          <input type="checkbox" checked={wrap} onChange={() => setWrap(!wrap)} /> Перенос
+        </label>
+        <label>
+          <input type="checkbox" checked={auto} onChange={() => setAuto(!auto)} /> Автопрокрутка
+        </label>
+        <Copy value={body} label="журнал" />
+        <button className="btn" onClick={clear}>
+          Очистить
+        </button>
+        <button className="btn" onClick={() => setFull(!full)}>
+          {full ? "Свернуть" : "На весь экран"}
+        </button>
+      </div>
+      {error && (
+        <p className="notice" role="alert">
+          {error}
+        </p>
+      )}
+      <pre ref={ref} className="log" tabIndex={0} style={{ whiteSpace: wrap ? "pre-wrap" : "pre" }}>
+        {body || (query ? "Совпадений нет" : "Записей пока нет")}
+      </pre>
     </section>
   );
 }

@@ -30,6 +30,7 @@ from app.auth.csrf import HEADER_MESSAGE, PlatformHeaderMiddleware
 from app.auth.models import Session as SessionRow
 from app.auth.models import User
 from app.config import Settings, settings_from_mapping
+from app.db import bound_session
 from app.images.admin import router as images_admin_router
 from app.images.janitor import expire_stale_images
 from app.images.models import Image
@@ -101,6 +102,7 @@ IMAGE_COLUMNS = [
     "error_message",
     "created_at",
     "updated_at",
+    "description",
 ]
 USED_KEYS = (
     "apps",
@@ -112,6 +114,7 @@ USED_KEYS = (
     "image_bytes",
 )
 OWNER_KEYS = {
+    "description",
     "id",
     "filename",
     "status",
@@ -303,7 +306,7 @@ def reset_database() -> str:
 def upgrade(url: str) -> None:
     os.environ["DATABASE_URL"] = url
     config = Config(str(BACKEND / "alembic.ini"))
-    command.upgrade(config, "0004_images")
+    command.upgrade(config, "head")
 
 
 def make_skopeo_bin(directory: Path) -> Path:
@@ -506,10 +509,7 @@ def world(postgres_server: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     monkeypatch.delenv("SKOPEO_DOUBLE_DELETE_STDERR", raising=False)
     assert _columns(engine, "images") == IMAGE_COLUMNS
     assert _columns(engine, "jobs") == JOB_COLUMNS
-    assert "apps" not in _tables(engine)
-    with engine.connect() as connection:
-        version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-    assert version == "0004_images"
+    assert "apps" in _tables(engine)
     ids = seed(engine, volumes)
     with TestClient(_app()) as client:
         yield World(
@@ -944,6 +944,7 @@ def test_e4_04_create_list_and_audit(world: World) -> None:
     body = created.json()
     image_id = body["id"]
     assert body["filename"] == "demo.tar"
+    assert body["description"] == ""
     assert body["status"] == "uploading"
     assert body["size_bytes"] == 8
     assert body["error_message"] is None
@@ -965,6 +966,29 @@ def test_e4_04_create_list_and_audit(world: World) -> None:
     assert isinstance(listed, list)
     assert [item["id"] for item in listed] == [image_id]
     assert other.json()["id"] not in {item["id"] for item in listed}
+
+
+def test_image_description(world: World) -> None:
+    data = {"filename": "demo.tar", "size_bytes": 8}
+    invalid = {**data, "description": "x" * 501}
+    assert call(world, "POST", "/api/images", body=invalid).status_code == 422
+    created = call(world, "POST", "/api/images", body={**data, "description": "  Сборка 1  "})
+    assert created.status_code == 201
+    assert created.json()["description"] == "Сборка 1"
+    path = "/api/images/" + created.json()["id"]
+    patch = {"description": "Я" * 500}
+    for who, status in (("none", 401), ("other", 404), ("admin", 404)):
+        assert call(world, "PATCH", path, who=who, body=patch).status_code == status
+    for bad in ({}, {"description": None}, {"description": "a\x00"}, {"description": 4},
+                {"description": "x" * 501}, {**patch, "status": "ready"}):
+        assert call(world, "PATCH", path, body=bad).status_code == 422
+    assert call(world, "GET", path).json() == created.json()
+    updated = call(world, "PATCH", path, body=patch)
+    assert updated.status_code == 200
+    assert updated.json() == {**created.json(), **patch}
+    assert call(world, "GET", "/api/images").json() == [updated.json()]
+    assert call(world, "PATCH", path, body={"description": " "}).json()["description"] == ""
+    assert call(world, "GET", path).json()["description"] == ""
 
 
 def test_e4_05_patch_auth_and_offset(world: World) -> None:
@@ -1199,7 +1223,11 @@ def test_e4_12_delete_forbidden_until_terminal_and_hides_foreign(world: World) -
 
 
 def test_e4_13_image_in_use_blocks_delete_without_apps_table(world: World) -> None:
-    assert image_in_use(uuid4()) is False
+    # Emulate the pre-runtime schema only in this isolated compatibility case.
+    with world.engine.begin() as connection:
+        connection.execute(text("ALTER TABLE apps RENAME TO apps_hidden"))
+    with bound_session():
+        assert image_in_use(uuid4()) is False
     image_id = upload(world, archive_bytes(docker_members()))
     finished = run_job(world)
     assert finished is not None

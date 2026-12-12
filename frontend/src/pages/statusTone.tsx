@@ -7,11 +7,26 @@ type StatusBadgeProps = {
   value: string;
 };
 
+const labels: Record<string, string> = {
+  ready: "Готов",
+  uploading: "Загружается",
+  validating: "Проверяется",
+  publishing: "Публикуется",
+  rejected: "Отклонён",
+  running: "Работает",
+  starting: "Запускается",
+  stopping: "Останавливается",
+  pending: "В очереди",
+  stopped: "Остановлено",
+  exited: "Завершено",
+  failed: "Ошибка",
+};
+
 export function StatusBadge({ tone, value }: StatusBadgeProps) {
   return (
     <span className={`badge ${tone}`}>
       <span className="lamp" aria-hidden="true" />
-      {value}
+      {labels[value] ?? value}
     </span>
   );
 }
@@ -91,6 +106,7 @@ export function runtimeTone(status: RuntimeStatus): BadgeTone {
     case "starting":
       return "pending";
     case "stopping":
+      return "pending";
     case "exited":
       return "stopped";
     default: {
@@ -111,4 +127,41 @@ export function desiredTone(state: DesiredState): BadgeTone {
       return unexpected;
     }
   }
+}
+
+type State = { desired_state: string; runtime_status: string; health?: string | null };
+export function lifecycle(app: State) {
+  const { desired_state, runtime_status } = app;
+  const requested = desired_state === "running";
+  const running = runtime_status === "running";
+  const stopped = !requested && ["pending", "exited", "stopped"].includes(runtime_status);
+  const status = stopped
+    ? "stopped"
+    : running && !requested
+      ? "stopping"
+      : requested && runtime_status === "exited"
+        ? "starting"
+        : runtime_status;
+  return {
+    status,
+    running,
+    requested,
+    canStart: stopped,
+    canStop: requested && status !== "stopping",
+    canRestart: requested && (running || status === "failed"),
+  };
+}
+
+export function AppStatus({ app }: { app: State }) {
+  const { status } = lifecycle(app);
+  if (status === "running" && app.health && app.health !== "ok") {
+    const message = ["invalid_http", "http_error"].includes(app.health) ? "Ошибка HTTP" : "Нет ответа";
+    return <StatusBadge value={message} tone="failed" />;
+  }
+  if (status === "running" && app.health === null) {
+    return <StatusBadge value="Запущено · нет проверки" tone="pending" />;
+  }
+  return (
+    <StatusBadge value={status} tone={status === "stopped" ? "stopped" : runtimeTone(status as RuntimeStatus)} />
+  );
 }

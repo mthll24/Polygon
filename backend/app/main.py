@@ -16,10 +16,12 @@ from app.api.apps import router as apps_router
 from app.api.sessions import router as sessions_router
 from app.auth.csrf import PlatformHeaderMiddleware
 from app.config import Settings, load_settings
+from app.events import RequestLog
 from app.images.admin import router as images_admin_router
 from app.images.paths import ensure_uploads_root
 from app.images.router import router as images_router
 from app.images.tus import router as tus_router
+from app.worker_health import healthy
 
 # Импорт модуля — точка входа uvicorn: отказ конфигурации здесь, до bind.
 settings: Settings = load_settings()
@@ -40,6 +42,7 @@ app = FastAPI(
 )
 app.add_middleware(PlatformHeaderMiddleware)
 app.add_middleware(AdminGateMiddleware)
+app.add_middleware(RequestLog)
 app.include_router(sessions_router)
 app.include_router(images_admin_router)
 app.include_router(apps_router)
@@ -65,6 +68,13 @@ def _database_ok(database_url: str) -> bool:
         return False
     finally:
         engine.dispose()
+
+
+@app.get("/api/health/worker")
+def worker_health() -> JSONResponse:
+    if healthy():
+        return JSONResponse(status_code=200, content={"status": "ok"})
+    return JSONResponse(status_code=503, content={"status": "unavailable"})
 
 
 @app.get("/api/health")

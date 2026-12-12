@@ -69,7 +69,7 @@ def upsert_ad_user(
     return user
 
 
-def upsert_break_glass_user(username: str) -> User:
+def upsert_break_glass_user(username: str, *, quota_ready: bool = True) -> User:
     """Одна строка с пустым objectGUID. Конфликт индекса повторяет выборку один раз."""
 
     db = current_session()
@@ -85,9 +85,11 @@ def upsert_break_glass_user(username: str) -> User:
             db.flush()
             return existing
         user_id = uuid4()
-        profile_id = db.scalar(
-            select(QuotaProfile.id).where(QuotaProfile.is_default.is_(True)).limit(1)
-        )
+        profile_id = None
+        if quota_ready:
+            profile_id = db.scalar(
+                select(QuotaProfile.id).where(QuotaProfile.is_default.is_(True)).limit(1)
+            )
         user = User(
             id=user_id,
             ad_object_guid=None,
@@ -112,7 +114,9 @@ def upsert_break_glass_user(username: str) -> User:
 
 def _locked_break_glass() -> User | None:
     db = current_session()
-    statement = select(User).where(User.ad_object_guid.is_(None)).limit(1)
+    statement = select(User).where(
+        User.ad_object_guid.is_(None), User.local_password_hash.is_(None), User.deleted_at.is_(None)
+    ).limit(1)
     if is_postgresql(db):
         statement = statement.with_for_update()
     return db.scalar(statement)

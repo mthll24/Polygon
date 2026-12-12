@@ -1,5 +1,10 @@
+import { Link } from "react-router";
+import { Sections, DeleteAction, Empty, Copy, Retry } from "../layout/Controls";
+import { AppStatus, lifecycle, imageTone, StatusBadge } from "../pages/statusTone";
+import type { ImageStatus } from "../api/types";
 import { useEffect, useRef, useState } from "react";
-import { counted, RackButton, RackHeading, RackMeta } from "../layout/Rack";
+import { LifecycleButton } from "../pages/LifecycleButton";
+import { useTwoSecondPoll } from "../pages/poll";
 import {
   deleteAdminApp,
   deleteAdminImage,
@@ -28,8 +33,12 @@ export function AppsPage() {
   const [images, setImages] = useState<AdminImage[] | null>(null);
   const [appsNotice, setAppsNotice] = useState<string | null>(null);
   const [imagesNotice, setImagesNotice] = useState<string | null>(null);
+  const [failedStop, setFailedStop] = useState("");
+  const [failedAppDelete, setFailedAppDelete] = useState("");
+  const [failedImageDelete, setFailedImageDelete] = useState("");
   const [stoppingId, setStoppingId] = useState<string | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<AdminApp | null>(null);
+  const [tab, setTab] = useState("Приложения");
+  const [search, setSearch] = useState("");
   const [deletingAppId, setDeletingAppId] = useState<string | null>(null);
   const [deletingImageId, setDeletingImageId] = useState<string | null>(null);
 
@@ -68,10 +77,18 @@ export function AppsPage() {
     };
   }, []);
 
+  useTwoSecondPoll(
+    tab === "Приложения" && !stoppingId && !deletingAppId && !!apps?.some((app) =>
+      ["starting", "pending", "stopping"].includes(lifecycle(app).status)
+    ),
+    reloadApps,
+  );
+
   async function onStop(id: string): Promise<void> {
     if (stoppingId !== null || deletingAppId !== null) {
       return;
     }
+    setFailedStop("");
     setStoppingId(id);
     setAppsNotice(null);
     const result = await stopAdminApp(id);
@@ -80,6 +97,7 @@ export function AppsPage() {
     }
     if (!result.ok) {
       setAppsNotice(failureText(result));
+      setFailedStop(id);
       setStoppingId(null);
       return;
     }
@@ -90,24 +108,11 @@ export function AppsPage() {
     setStoppingId(null);
   }
 
-  function onAskDelete(app: AdminApp): void {
+  async function onConfirmDelete(pendingDelete: AdminApp): Promise<void> {
     if (deletingAppId !== null) {
       return;
     }
-    setPendingDelete(app);
-  }
-
-  function onCancelDelete(): void {
-    if (deletingAppId !== null) {
-      return;
-    }
-    setPendingDelete(null);
-  }
-
-  async function onConfirmDelete(): Promise<void> {
-    if (pendingDelete === null || deletingAppId !== null) {
-      return;
-    }
+    setFailedAppDelete("");
     setDeletingAppId(pendingDelete.id);
     setAppsNotice(null);
     const result = await deleteAdminApp(pendingDelete.id);
@@ -116,10 +121,11 @@ export function AppsPage() {
     }
     if (!result.ok) {
       setAppsNotice(failureText(result));
+      setFailedAppDelete(pendingDelete.id);
       setDeletingAppId(null);
       return;
     }
-    setPendingDelete(null);
+
     await reloadApps();
     if (!aliveRef.current) {
       return;
@@ -131,6 +137,7 @@ export function AppsPage() {
     if (deletingImageId !== null) {
       return;
     }
+    setFailedImageDelete("");
     setDeletingImageId(id);
     setImagesNotice(null);
     const result = await deleteAdminImage(id);
@@ -139,6 +146,7 @@ export function AppsPage() {
     }
     if (!result.ok) {
       setImagesNotice(imageFailure(result));
+      setFailedImageDelete(id);
       setDeletingImageId(null);
       return;
     }
@@ -149,81 +157,143 @@ export function AppsPage() {
     setDeletingImageId(null);
   }
 
+  const q = search.trim().toLowerCase();
+  const rows = apps?.filter((a) => (a.slug + " " + a.owner_username).toLowerCase().includes(q));
+  const files = images?.filter((i) =>
+    (i.id + " " + (i.filename ?? "") + " " + i.owner_username).toLowerCase().includes(q),
+  );
+  const owner = (username: string, id?: string) =>
+    id ? (
+      <Link className="addr" to={"/admin/users/" + encodeURIComponent(id)}>
+        {username}
+      </Link>
+    ) : (
+      username
+    );
   return (
     <section className="page" aria-label="Приложения и образы">
-      <RackHeading title="Приложения" description="Все приложения платформы: принудительная остановка и удаление. Запуск чужого приложения в админке недоступен." />
-      <section aria-label="Приложения" className="stack">
-        {appsNotice !== null ? <p className="notice" role="alert">{appsNotice}</p> : null}
-        {apps !== null ? (
-          <div className="sheet rack-module">
-            <RackMeta unit="ПАРК" serial="ВСЕ ПРИЛОЖЕНИЯ" revision={counted(apps.length, ["приложение", "приложения", "приложений"])} />
-            <div className="card-section">
-              <div className="section-head"><h2>Приложения</h2></div>
-              <p className="muted">Переменные env и журналы контейнеров в административном списке не показываются.</p>
-            </div>
-            <div className="scroll" tabIndex={0} role="region" aria-label="Приложения: доступна горизонтальная прокрутка">
-              <table className="data-table">
-                <thead><tr><th scope="col">Владелец</th><th scope="col">Slug</th><th scope="col">Состояние</th><th scope="col">Действия</th></tr></thead>
+      <h1>Приложения и образы</h1>
+      <div className="toolbar">
+        <Sections current={tab} select={setTab} items={["Приложения", "Образы"]} />
+        <input
+          type="search"
+          aria-label="Поиск по владельцу или названию"
+          placeholder="Владелец или название"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+      {tab === "Приложения" ? (
+        <section className="sheet" aria-label="Приложения">
+          {rows &&
+            (!rows.length ? (
+              <Empty title="Приложения не найдены" />
+            ) : (
+              <table className="data-table fleet-table">
+                <thead>
+                  <tr>
+                    <th>Приложение</th>
+                    <th>Владелец</th>
+                    <th>Состояние</th>
+                    <th>Действия</th>
+                  </tr>
+                </thead>
                 <tbody>
-                  {apps.map((app) => (
-                    <tr key={app.id}>
-                      <td data-label="Владелец"><span className="mono">{app.owner_username}</span></td>
-                      <td data-label="Slug"><span className="slug">{app.slug}</span><span className="table-id">{app.id}</span></td>
-                      <td data-label="Состояние"><span className="mono">{app.desired_state} {app.runtime_status}</span></td>
-                      <td data-label="Действия">
-                        <div className="row-actions">
-                          <RackButton code="■" disabled={stoppingId === app.id} onClick={() => void onStop(app.id)}>Остановить</RackButton>
-                          <RackButton code="DEL" variant="danger" onClick={() => onAskDelete(app)}>Удалить</RackButton>
-                        </div>
+                  {rows.map((a) => {
+                    const state = lifecycle(a);
+                    return (
+                      <tr key={a.id}>
+                        <td>
+                          <strong>{a.slug}</strong>
+                        </td>
+                        <td data-label="Владелец">{owner(a.owner_username, a.user_id)}</td>
+                        <td data-label="Состояние">
+                          <AppStatus app={a} />
+                          {state.running !== state.requested && (
+                            <small>Цель · {state.requested ? "запуск" : "остановка"}</small>
+                          )}
+                        </td>
+                        <td>
+                          <div className="app-actions">
+                            <LifecycleButton
+                              stopOnly
+                              state={state}
+                              disabled={!!stoppingId || !!deletingAppId}
+                              busy={stoppingId === a.id}
+                              failed={failedStop === a.id}
+                              onClick={() => void onStop(a.id)}
+                            />
+                            <DeleteAction
+                              name={a.slug}
+                              object="приложение"
+                              disabled={!!deletingAppId || !!stoppingId}
+                              busy={deletingAppId === a.id}
+                              failed={failedAppDelete === a.id}
+                              action={() => void onConfirmDelete(a)}
+                            />
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ))}
+          {appsNotice && <Retry message={appsNotice} retry={reloadApps} />}
+        </section>
+      ) : (
+        <section className="sheet" aria-label="Образы">
+          {imagesNotice && <Retry message={imagesNotice} retry={reloadImages} />}
+          {files &&
+            (!files.length ? (
+              <Empty title="Образы не найдены" />
+            ) : (
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Образ</th>
+                    <th>Владелец</th>
+                    <th>Состояние</th>
+                    <th>Digest</th>
+                    <th>Действия</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {files.map((i) => (
+                    <tr key={i.id}>
+                      <td>
+                        {i.filename || i.id.slice(0, 8)} <Copy label="ID образа" value={i.id} />
+                      </td>
+                      <td data-label="Владелец">{owner(i.owner_username, i.owner_id)}</td>
+                      <td data-label="Состояние">
+                        <StatusBadge value={i.status} tone={imageTone(i.status as ImageStatus)} />
+                      </td>
+                      <td data-label="Digest">
+                        {i.digest ? (
+                          <>
+                            {i.digest.slice(0, 15)}… <Copy label="digest" value={i.digest} />
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td>
+                        <DeleteAction
+                          object="образ"
+                          name={(i.filename || i.id) + " · " + i.owner_username}
+                          action={() => void onDeleteImage(i.id)}
+                          busy={deletingImageId === i.id}
+                          failed={failedImageDelete === i.id}
+                          disabled={!!deletingImageId}
+                        />
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
-          </div>
-        ) : null}
-        {pendingDelete !== null ? (
-          <div className="sheet form-sheet inline-confirm" role="dialog" aria-label="Удаление приложения">
-            <RackMeta unit="ПОДТВЕРЖДЕНИЕ" serial="ОПАСНОЕ ДЕЙСТВИЕ" revision="БЛОК 02" />
-            <div className="inline-confirm-body">
-              <p>Удалить приложение {pendingDelete.slug}?</p>
-              <div className="panel-actions">
-                <RackButton code="ESC" onClick={onCancelDelete} disabled={deletingAppId !== null}>Отмена</RackButton>
-                <RackButton code="DEL" variant="danger" disabled={deletingAppId !== null} onClick={() => void onConfirmDelete()}>Удалить</RackButton>
-              </div>
-            </div>
-          </div>
-        ) : null}
-      </section>
-      <section aria-label="Образы" className="stack">
-        {imagesNotice !== null ? <p className="notice" role="alert">{imagesNotice}</p> : null}
-        {images !== null ? (
-          <div className="sheet rack-module">
-            <RackMeta unit="РЕЕСТР" serial="ВСЕ ОБРАЗЫ" revision={counted(images.length, ["образ", "образа", "образов"])} />
-            <div className="card-section">
-              <div className="section-head"><h2>Образы всех владельцев</h2></div>
-              <p className="muted">Содержимое архивов не раскрывается. Образ, связанный с приложением, удалить нельзя.</p>
-            </div>
-            <div className="scroll" tabIndex={0} role="region" aria-label="Образы: доступна горизонтальная прокрутка">
-              <table className="data-table">
-                <thead><tr><th scope="col">Идентификатор</th><th scope="col">Владелец</th><th scope="col">Состояние</th><th scope="col">Digest</th><th scope="col">Действия</th></tr></thead>
-                <tbody>
-                  {images.map((image) => (
-                    <tr key={image.id}>
-                      <td data-label="Идентификатор"><span className="table-id">{image.id}</span></td>
-                      <td data-label="Владелец"><span className="mono">{image.owner_username}</span></td>
-                      <td data-label="Состояние"><span className={`badge ${image.status === "ready" ? "ready" : image.status === "rejected" ? "failed" : "pending"}`}><span className="lamp" />{image.status}</span></td>
-                      <td data-label="Digest"><code className="table-id">{image.digest ?? ""}</code></td>
-                      <td data-label="Действия"><RackButton code="DEL" variant="danger" disabled={deletingImageId === image.id} onClick={() => void onDeleteImage(image.id)}>Удалить</RackButton></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        ) : null}
-      </section>
+            ))}
+        </section>
+      )}
     </section>
   );
 }

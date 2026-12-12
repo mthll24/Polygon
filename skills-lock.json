@@ -1,245 +1,239 @@
 {
-  "version": 2,
   "skills": {
     "animate": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "eee6b9f1c418da79897249e2d4b6dbd09f680a622605c646be66bc6a8a22e14a",
       "skillPath": "skills/animate/SKILL.md",
-      "computedHash": "c622e29fa956aea703dc4e2b8726d9a017d438beb284a60bc3fdb2540c602102",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "animate-expo": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "4bbb38681082dbbc86baeba34cbe3a91f2c8dd6c3d818667d2a9104a59571139",
       "skillPath": "skills/animate-expo/SKILL.md",
-      "computedHash": "f221c9cfe03d9255ac3e2383bfb8b1481036142fe2fe9567403eb071d21092bb",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "animation-performance": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "a5ceb2080871f4cb04045a2cef98dc88c5260cb6655f80c9893be5649257e676",
       "skillPath": "skills/animation-performance/SKILL.md",
-      "computedHash": "1ff92f577fc2b7781ed622fd4eb5e514c252cf5cb95c3661743cd127ee01290a",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "animation-vocabulary": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "e2b4820e1396c44f4cce0cf7d1776130e626f395282bb6ad3349343913c866ca",
       "skillPath": "skills/animation-vocabulary/SKILL.md",
-      "computedHash": "e1d19134dc63dfb09379f7b42557b63b6123becdd36d15bae991d0b6ca5b2110",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "apple-design": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "431b1fa8b7046af942eaaaaf4875ba635c0376b576e526e6f64721a1fbd2f9e0",
       "skillPath": "skills/apple-design/SKILL.md",
-      "computedHash": "163ba8b42c7d9d5ccb08674266d4727c9ec610b9d876c906b1f29ce5e0d933da",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "ask-emil": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "01d7a63e33d35a54022d48bc59b6b8eab297cf5d84c0024c450e6ae851968695",
       "skillPath": "skills/ask-emil/SKILL.md",
-      "computedHash": "e7a92fe034a4151a27fbe2fad8813ffd18a9c98d6db8689930a1fdb3a7d536f5",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "ask-sonner": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "292e33d42f198d6d51a50e6a99c3c4a5fe1e12bb0a1b00bf695c784e02b8f3a7",
       "skillPath": "skills/ask-sonner/SKILL.md",
-      "computedHash": "9e82788679f5f71c9e0686b66200565c3f4e47037a06b9d1e94567ed42361bbc",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "break-ui": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "d7e20a46c17c41355c8464b7a51bbd0b83c5aa81861a37b4cdcc95b310461622",
       "skillPath": "skills/break-ui/SKILL.md",
-      "computedHash": "f089f3663e197fb4e106249df70e815a96e3236520a2e1c0919d1694816baca8",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "choreograph": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "50d457e4709b74c70df4beef0ead0036875eac09faa68f68d4527569e7690a7c",
       "skillPath": "skills/choreograph/SKILL.md",
-      "computedHash": "a33a7cf57eacff502f833778eed62244fb5a890bb25124dacde73bcf8716218c",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "design-taste-frontend": {
-      "source": "Leonxlnx/taste-skill",
       "commit": "952435f63acece7d2fcb4b4d3c1786c1c43603e0",
-      "sourceType": "github",
-      "skillPath": "skills/taste-skill/SKILL.md",
       "computedHash": "b10eab0a9684cd09cf34c31ef04a3bf530a5f4404422f9c520d42372d670c7fc",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "skills/taste-skill/SKILL.md",
+      "source": "Leonxlnx/taste-skill",
+      "sourceType": "github"
     },
     "emil-design-eng": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "e66673cbf9a0bb6e215828f31f5e090a1e98ba61ae9bb69adfdaf1e4a3c0b859",
       "skillPath": "skills/emil-design-eng/SKILL.md",
-      "computedHash": "e1b377ccde1d32743d1d3f7d8626629deb8055c9114d180c184697928cc66cc6",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "find-animation-opportunities": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "50901d9885675052f436aa187d32d7ec6492531c3d68d6a6a94fb4787ec0abe8",
       "skillPath": "skills/find-animation-opportunities/SKILL.md",
-      "computedHash": "9ec1c8c622b2c3caf9bda1712440e25dd4f9bc6da1207db4fa80b784aa319186",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "fix-layout-shift": {
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "821d803a78c04c3da7faf59e7292a2bd4200de3986b1b6e95b9b8c4ee0158b1e",
+      "skillPath": "skills/fix-layout-shift/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "frontend-design": {
-      "source": "anthropics/skills",
       "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
-      "sourceType": "github",
-      "skillPath": "skills/frontend-design/SKILL.md",
       "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "source": "anthropics/skills",
+      "sourceType": "github"
     },
     "gestures": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
-      "skillPath": "skills/gestures/SKILL.md",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
       "computedHash": "fcf2c3e744a191683ce0d47697e248ad0f7e4a36d35f640d6c1dc5c72dc7eb16",
-      "installMode": "copy"
+      "skillPath": "skills/gestures/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "gsap-core": {
-      "source": "greensock/gsap-skills",
       "commit": "aed9cfd3277740755f6bfc1155c7aa645403b760",
-      "sourceType": "github",
-      "skillPath": "skills/gsap-core/SKILL.md",
       "computedHash": "dfc8ba849fa8b81c8cc60964ee2a5fa8db4b2a2611801cf549a5b267b8284fa5",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "skills/gsap-core/SKILL.md",
+      "source": "greensock/gsap-skills",
+      "sourceType": "github"
     },
     "gsap-frameworks": {
-      "source": "greensock/gsap-skills",
       "commit": "aed9cfd3277740755f6bfc1155c7aa645403b760",
-      "sourceType": "github",
-      "skillPath": "skills/gsap-frameworks/SKILL.md",
       "computedHash": "25f2f1f85c3d7a6431623c50e894af58213cc96d4e6660564be80ca011b883f6",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "skills/gsap-frameworks/SKILL.md",
+      "source": "greensock/gsap-skills",
+      "sourceType": "github"
     },
     "gsap-performance": {
-      "source": "greensock/gsap-skills",
       "commit": "aed9cfd3277740755f6bfc1155c7aa645403b760",
-      "sourceType": "github",
-      "skillPath": "skills/gsap-performance/SKILL.md",
       "computedHash": "4dd4382cad329927a248fbe55c426901f2bf4f5c598db6ef5ec38c19861b829f",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "skills/gsap-performance/SKILL.md",
+      "source": "greensock/gsap-skills",
+      "sourceType": "github"
     },
     "gsap-plugins": {
-      "source": "greensock/gsap-skills",
       "commit": "aed9cfd3277740755f6bfc1155c7aa645403b760",
-      "sourceType": "github",
-      "skillPath": "skills/gsap-plugins/SKILL.md",
       "computedHash": "328b52a98e9704c0349ba2cee23a6a92376c06b6b1fd3e60e5c20395b55e25e8",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "skills/gsap-plugins/SKILL.md",
+      "source": "greensock/gsap-skills",
+      "sourceType": "github"
     },
     "gsap-react": {
-      "source": "greensock/gsap-skills",
       "commit": "aed9cfd3277740755f6bfc1155c7aa645403b760",
-      "sourceType": "github",
-      "skillPath": "skills/gsap-react/SKILL.md",
       "computedHash": "35fd08f2cbfc945f1a8cdd39e232882a19e27781a4043ee1bc71f65432f03389",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "skills/gsap-react/SKILL.md",
+      "source": "greensock/gsap-skills",
+      "sourceType": "github"
     },
     "gsap-scrolltrigger": {
-      "source": "greensock/gsap-skills",
       "commit": "aed9cfd3277740755f6bfc1155c7aa645403b760",
-      "sourceType": "github",
-      "skillPath": "skills/gsap-scrolltrigger/SKILL.md",
       "computedHash": "c29c5a0fb1506a7f577fe68282eafc6df14b8d2b8ecd24f1f05836f5a0957b67",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "skills/gsap-scrolltrigger/SKILL.md",
+      "source": "greensock/gsap-skills",
+      "sourceType": "github"
     },
     "gsap-timeline": {
-      "source": "greensock/gsap-skills",
       "commit": "aed9cfd3277740755f6bfc1155c7aa645403b760",
-      "sourceType": "github",
-      "skillPath": "skills/gsap-timeline/SKILL.md",
       "computedHash": "622140f48b7aa6bcf2f4d4c050b8fa20effa533688a1650854f5ffc1be169a0b",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "skills/gsap-timeline/SKILL.md",
+      "source": "greensock/gsap-skills",
+      "sourceType": "github"
     },
     "gsap-utils": {
-      "source": "greensock/gsap-skills",
       "commit": "aed9cfd3277740755f6bfc1155c7aa645403b760",
-      "sourceType": "github",
-      "skillPath": "skills/gsap-utils/SKILL.md",
       "computedHash": "d05b56284eea0118d481b8c673aff27cae66199282995bfe78315785f561002d",
-      "installMode": "copy"
+      "installMode": "copy",
+      "skillPath": "skills/gsap-utils/SKILL.md",
+      "source": "greensock/gsap-skills",
+      "sourceType": "github"
     },
     "improve-animations": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "c26c1da9a2ce23dace16505625bb836dcfff06efcc30c8f8d760d83459a99205",
       "skillPath": "skills/improve-animations/SKILL.md",
-      "computedHash": "5c33add82a79754bec0d7ee3376525e24e77b34575d5ae29d0c204f730356eab",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
+    },
+    "interrupt-ui": {
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "3ac09251046a7ba6496eff93aa2745ac723e522c34646716ce618802fe5a7ee6",
+      "skillPath": "skills/interrupt-ui/SKILL.md",
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "learn-taste": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "6aba2dc980c82d320501fe537a73c2499a633198b1df8c62587dd92a998ca5a3",
       "skillPath": "skills/learn-taste/SKILL.md",
-      "computedHash": "edaec540d02abdad48727b7d769574d0ee42e79304826c899a7aba90ef0197c1",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "mobile-native": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "844f98aeb3c7a0163673eef0a9287c0493d370f1429a7a21ceb2ab7b5b8c886e",
       "skillPath": "skills/mobile-native/SKILL.md",
-      "computedHash": "2f55a258f185314d585cb6a3514a66c15e9cfc8cd45c936284c4fb7374603d7e",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "pick-ui-library": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "0a8455e38f928577808b33948c7a404bd8c6335ca4f9e2702bd37772f8d6129c",
       "skillPath": "skills/pick-ui-library/SKILL.md",
-      "computedHash": "088bfc6aea9057892a308b2a1d28daa91086afafbf59e60c73932c4bc6852d61",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "prototype": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "20cb44deaf3759412a8efcdd57f33816609425477080376f6830eae5588cdbdc",
       "skillPath": "skills/prototype/SKILL.md",
-      "computedHash": "00fb13a91dbb746e2be91ae4dd67c4cc1f9907351f2d404a0cc6c849be1ebd95",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "remove-animations": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "70ed2b51a6adedbeed2c89bbf6c02302b968e07a238369e0baf442eba3282a6e",
       "skillPath": "skills/remove-animations/SKILL.md",
-      "computedHash": "22491898575c9eed57fc1add66a072bfb5ed2cc946289c54f41c3d10b6be4204",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "review-animations": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "a628de532893f251b83885136bff0655b3bf649952f0efb9aa2c95dd8bf26f15",
       "skillPath": "skills/review-animations/SKILL.md",
-      "computedHash": "50f1de2394b88bb3433eca1e30da6866a4e310963d872a66af20ca77fd77f07d",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     },
     "write-swift": {
-      "source": "emilkowalski/skills",
-      "commit": "cdc447ac47ade70daa931b5134a56f9ba0b26e95",
-      "sourceType": "github",
+      "commit": "8191efe18fc813cc77854c0b7dc10960d18130fa",
+      "computedHash": "749d1f94b66456cf3e985fe01a75afd70cceb238872a0eccc6ae25104ea9234a",
       "skillPath": "skills/write-swift/SKILL.md",
-      "computedHash": "8e4baab8638930f60e44545f9cc2ec61b0ee18b1b9b18aafe29ebc0bdd6972b8",
-      "installMode": "copy"
+      "source": "emilkowalski/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

@@ -12,8 +12,6 @@ if os.name == "nt":
 else:
     import fcntl
 
-from sqlalchemy.orm import Session
-
 from app.auth.models import User
 from app.config import load_settings
 from app.db import bound_session
@@ -54,12 +52,17 @@ def handle_quota_apply(job: Job) -> None:
     """Прочитать ``user_id`` и ``disk_bytes`` и применить предел к каталогу пользователя."""
 
     with bound_session() as db:
-        row = db.get(Job, job.id)
-        if row is None:
+        # Same lock order as quota administration. Only read the coalesced
+        # payload after the user lock, never from the detached claim.
+        user = db.get(User, job.object_id, with_for_update=True) if job.object_id else None
+        row = db.get(Job, job.id, with_for_update=True)
+        if row is None or row.status != "running":
             return
         try:
             user_id, disk_bytes = _payload(row.payload)
-            _apply(db, user_id, disk_bytes)
+            if user is None or user.id != user_id or user.xfs_project_id is None:
+                raise PermanentFailure("user is missing")
+            _apply(user, disk_bytes)
         except TemporaryFailure as exc:
             fail(db, row, str(exc), temporary=True)
             db.commit()
@@ -72,10 +75,9 @@ def handle_quota_apply(job: Job) -> None:
         db.commit()
 
 
-def _apply(db: Session, user_id: UUID, disk_bytes: int) -> None:
-    user = db.get(User, user_id)
-    if user is None or user.xfs_project_id is None:
-        raise PermanentFailure("user is missing")
+def _apply(user: User, disk_bytes: int) -> None:
+    if user.deleted_at is not None:
+        return
     directory = volume_path(user)
     if load_settings().quota_enforcement == "xfs":
         _apply_xfs(int(user.xfs_project_id), directory, disk_bytes)

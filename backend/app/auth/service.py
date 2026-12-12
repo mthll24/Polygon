@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session as OrmSession
 
 from app import audit
 from app.auth import break_glass, directory, volumes
+from app.auth.accounts import LOCAL_PREFIX, local_login
 from app.auth.directory import (
     AmbiguousDirectory,
     DirectoryUnavailable,
@@ -91,10 +92,17 @@ def login(username: str, password: str) -> Session:
     with bound_session() as db:
         if is_throttled(db, username):
             _reject(db, username, "throttled", 401, "unauthenticated", BAD_PASSWORD)
-        identity = _identify(db, username, password)
-        user = _store(identity)
+        if username.startswith(LOCAL_PREFIX) and not break_glass.matches(username):
+            user = local_login(db, username, password)
+            if user is None:
+                _reject(db, username, "invalid_credentials", 401, "unauthenticated", BAD_PASSWORD)
+        else:
+            user = _store(_identify(db, username, password))
+            if user.ad_admin_override is not None:
+                user.is_user = True
+                user.is_admin = user.ad_admin_override
         volumes.ensure_volume(user.volume_path)
-        row = issue_session(user.id, identity.is_user, identity.is_admin)
+        row = issue_session(user.id, user.is_user, user.is_admin)
         audit.record(
             db,
             actor_id=user.id,
@@ -102,9 +110,9 @@ def login(username: str, password: str) -> Session:
             object_type="session",
             object_id=row.id,
             details={
-                "username": identity.username,
-                "is_user": identity.is_user,
-                "is_admin": identity.is_admin,
+                "username": user.username,
+                "is_user": user.is_user,
+                "is_admin": user.is_admin,
             },
         )
         db.commit()
@@ -204,7 +212,7 @@ def _store(identity: _Identity) -> User:
     ready = _quota_tables_ready(db)
     created = _is_new_user(db, identity)
     if identity.ad_object_guid is None:
-        user = upsert_break_glass_user(identity.username)
+        user = upsert_break_glass_user(identity.username, quota_ready=ready)
     else:
         user = upsert_ad_user(
             ad_object_guid=identity.ad_object_guid,
@@ -220,7 +228,9 @@ def _store(identity: _Identity) -> User:
 
 def _is_new_user(db: OrmSession, identity: _Identity) -> bool:
     if identity.ad_object_guid is None:
-        existing = db.scalar(select(User.id).where(User.ad_object_guid.is_(None)))
+        existing = db.scalar(select(User.id).where(
+            User.ad_object_guid.is_(None), User.local_password_hash.is_(None), User.deleted_at.is_(None)
+        ))
     else:
         existing = db.scalar(select(User.id).where(User.ad_object_guid == identity.ad_object_guid))
     return existing is None

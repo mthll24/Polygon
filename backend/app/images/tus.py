@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 from pathlib import Path
+from tempfile import TemporaryFile
+from typing import BinaryIO
 from uuid import UUID
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.cookies import COOKIE_NAME
-from app.db import current_session, db_now, open_session, use_session
+from app.db import bound_session, current_session, open_session, use_session
 from app.images.models import Image
 from app.images.paths import upload_path
 from app.images.schemas import (
@@ -22,7 +24,6 @@ from app.images.schemas import (
     parse_uuid,
 )
 from app.images.service import load_actor, lock_image, note_chunk, session_uuid
-from app.jobs import KIND_IMAGE_PUBLISH, enqueue_once
 
 TUS_VERSION = "1.0.0"
 TUS_MAX_CHUNK_BYTES = 67108864
@@ -82,54 +83,71 @@ async def tus_patch(image_id: str, request: Request) -> Response:
     """Дописать чанк блоками по 1 МиБ. Тело целиком в память не читается."""
 
     image_uuid = parse_uuid(image_id)
-    db = open_session()
-    try:
-        with use_session(db):
-            refused = _patch_gate(request, image_uuid)
-            if refused is not None:
-                db.rollback()
-                return refused
-            length = _content_length(request)
-            if isinstance(length, Response):
-                db.rollback()
-                return length
-            if image_uuid is None:
-                db.rollback()
-                return _missing()
-            locked = lock_image(db, image_uuid)
+    preflight = await run_in_threadpool(_preflight, request, image_uuid)
+    if isinstance(preflight, Response):
+        return preflight
+    image_id_checked, length = preflight
+    # У каждого запроса свой файл. Во время чтения сети соединение БД свободно.
+    with await run_in_threadpool(TemporaryFile, dir=upload_path(image_id_checked).parent) as chunk:
+        received = 0
+        if length:
+            async for data in request.stream():
+                received += len(data)
+                if received > length:
+                    return _too_large()
+                if data:
+                    await run_in_threadpool(chunk.write, data)
+            if received != length:
+                return Response(status_code=400)
+        return await run_in_threadpool(_append_chunk, request, image_id_checked, length, chunk)
+
+
+def _check_offset(request: Request, image: Image, length: int) -> Response | None:
+    current = int(image.upload_offset)
+    if _upload_offset(request) != current:
+        return _conflict(current)
+    if current + length > image.size_bytes:
+        return _too_large()
+    if image.status != "uploading" and not _idempotent_end(
+        image.status, length, current, image.size_bytes
+    ):
+        return _conflict(current)
+    return None
+
+
+def _preflight(request: Request, image_id: UUID | None) -> Response | tuple[UUID, int]:
+    with bound_session():
+        image = _patch_gate(request, image_id)
+        if isinstance(image, Response):
+            return image
+        length = _content_length(request)
+        if isinstance(length, Response):
+            return length
+        return _check_offset(request, image, length) or (image.id, length)
+
+
+def _append_chunk(request: Request, image_id: UUID, length: int, chunk: BinaryIO) -> Response:
+    with bound_session() as db:
+        try:
             actor = load_actor(session_uuid(request.cookies.get(COOKIE_NAME)))
-            if locked is None or locked.owner_id != actor.user_id:
-                db.rollback()
-                return _missing()
-            current = int(locked.upload_offset)
-            offset = _upload_offset(request)
-            if offset is None or offset != current:
-                db.rollback()
-                return _conflict(current)
-            if current + length > int(locked.size_bytes):
-                db.rollback()
-                return _too_large()
-            if locked.status != "uploading":
-                if _idempotent_end(locked.status, length, current, int(locked.size_bytes)):
-                    locked.updated_at = db_now(db)
-                    enqueue_once(
-                        KIND_IMAGE_PUBLISH,
-                        locked.id,
-                        {"actor_id": str(actor.user_id), "audit_action": "image.ready"},
-                    )
-                    db.commit()
-                    return _no_content(current)
-                db.rollback()
-                return _conflict(current)
-            written = await write_stream(upload_path(locked.id), current, request, length)
-            note_chunk(db, locked, current + written, actor.user_id)
-            db.commit()
-            return _no_content(int(locked.upload_offset))
-    except Exception:
-        db.rollback()
-        raise
-    finally:
-        db.close()
+        except ImageFailed as exc:
+            return _failure(exc)
+        image = lock_image(db, image_id)
+        if image is None or image.owner_id != actor.user_id:
+            return _missing()
+        refused = _check_offset(request, image, length)
+        if refused is not None:
+            return refused
+        path = upload_path(image.id)
+        offset = int(image.upload_offset)
+        chunk.seek(0)
+        while block := chunk.read(BLOCK_BYTES):
+            write_block(path, offset, block)
+            offset += len(block)
+        fsync_upload(path)
+        note_chunk(db, image, offset, actor.user_id)
+        db.commit()
+        return _no_content(offset)
 
 
 def write_block(path: Path, offset: int, data: bytes) -> None:
@@ -157,42 +175,6 @@ def fsync_upload(path: Path) -> None:
         os.close(descriptor)
 
 
-async def write_stream(path: Path, offset: int, request: Request, expected: int) -> int:
-    """Принять не больше ``expected`` байт и писать их блоками по 1 МиБ."""
-
-    if expected == 0:
-        await asyncio.to_thread(fsync_upload, path)
-        return 0
-    pending = bytearray()
-    position = offset
-    received = 0
-    async for chunk in request.stream():
-        if received >= expected:
-            break
-        if not chunk:
-            continue
-        if received + len(chunk) > expected:
-            chunk = chunk[: expected - received]
-        received += len(chunk)
-        view = memoryview(chunk)
-        start = 0
-        while start < len(view):
-            take = min(BLOCK_BYTES - len(pending), len(view) - start)
-            pending.extend(view[start : start + take])
-            start += take
-            if len(pending) == BLOCK_BYTES:
-                block = bytes(pending)
-                pending.clear()
-                await asyncio.to_thread(write_block, path, position, block)
-                position += BLOCK_BYTES
-    if pending:
-        block = bytes(pending)
-        pending.clear()
-        await asyncio.to_thread(write_block, path, position, block)
-    await asyncio.to_thread(fsync_upload, path)
-    return received
-
-
 def _owner_row(image_id: str, request: Request) -> tuple[int, int] | Response:
     image_uuid = parse_uuid(image_id)
     db = open_session()
@@ -212,7 +194,7 @@ def _owner_row(image_id: str, request: Request) -> tuple[int, int] | Response:
         db.close()
 
 
-def _patch_gate(request: Request, image_uuid: UUID | None) -> Response | None:
+def _patch_gate(request: Request, image_uuid: UUID | None) -> Response | Image:
     """Сессия, владелец, версия и тип. Тело не читается."""
 
     try:
@@ -228,7 +210,7 @@ def _patch_gate(request: Request, image_uuid: UUID | None) -> Response | None:
         return _precondition()
     if request.headers.get("content-type") != _OFFSET_TYPE:
         return Response(status_code=415, headers={"Tus-Resumable": TUS_VERSION})
-    return None
+    return row
 
 
 def _content_length(request: Request) -> int | Response:

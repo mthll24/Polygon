@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import socket
@@ -9,9 +10,11 @@ import stat
 import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import docker.errors
@@ -27,6 +30,7 @@ from app.api.sessions import router as sessions_router
 from app.audit import AuditEvent
 from app.auth.cookies import COOKIE_NAME
 from app.auth.csrf import PlatformHeaderMiddleware
+from app.auth.directory import DirectoryUser
 from app.auth.models import Session as SessionRow
 from app.auth.models import User
 from app.config import Settings, settings_from_mapping
@@ -39,7 +43,7 @@ from app.janitor import run_janitor
 from app.jobs import claim_next_job, enqueue_once, release_stuck_jobs
 from app.nginx.render import render_app_config
 from app.quotas.models import Job, QuotaProfile, UserQuotaOverride
-from app.quotas.schemas import DEFAULT_LIMITS
+from app.quotas.schemas import DEFAULT_LIMITS, LIMIT_KEYS
 from app.quotas.service import assign_default_profile
 from app.runtime.containers import container_name, image_reference
 from app.runtime.control import probe_control
@@ -47,6 +51,7 @@ from app.runtime.docker_api import clear_docker_client, forget_reference, set_do
 from app.runtime.logs import ContainerLogPort, read_container_logs, set_log_port
 from app.runtime.models import App
 from app.runtime.quota_job import handle_quota_apply
+from app.runtime.resize import reconcile_resources
 from app.runtime.routing import MemoryRouting, reconcile_routes, set_routing
 from app.runtime.service import (
     CONFLICT_MESSAGE,
@@ -314,7 +319,7 @@ def world(postgres_server: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
                 )
             )
         }
-    assert version == "0006_nginx_reload"
+    assert version == "0011_image_description"
     assert "object_id" in columns
     assert "app_id" not in columns
     with TestClient(_app()) as client:
@@ -1116,6 +1121,7 @@ def test_e5_24_owner_isolation_and_admin_list(world: World) -> None:
         ("GET", f"/api/apps/{app_id}"),
         ("POST", f"/api/apps/{app_id}/start"),
         ("GET", f"/api/apps/{app_id}/logs"),
+        ("GET", f"/api/apps/{app_id}/database/download"),
     ):
         denied = call(world, method, path, who="other", header=None if method == "GET" else "platform")
         assert_error(denied, 404, "not_found")
@@ -1130,6 +1136,39 @@ def test_e5_24_owner_isolation_and_admin_list(world: World) -> None:
     match = [item for item in body["items"] if item["id"] == app_id]
     assert match[0]["username"] == "alice"
     assert match[0]["owner_username"] == "alice"
+
+
+def test_sqlite_snapshot_via_cabinet(world: World) -> None:
+    image_id = add_image(world, world.member_id)
+    app_id = create(world, image_id, "mine").json()["id"]
+    url = f"/api/apps/{app_id}/database"
+    assert call(world, "GET", url + "/download", header=None).status_code == 409
+    assert call(world, "POST", f"/api/apps/{app_id}/start").status_code == 200
+    run_kind(world, HEAVY_KINDS, "app.start")
+
+    class Response(io.BytesIO):
+        status = 200
+
+        @property
+        def length(self):
+            return len(self.getvalue()) - self.tell()
+
+    doc = b'{"engine":"sqlite","download_path":"/snapshot.sqlite"}'
+    body = b"SQLite format 3\x00" + b"z" * 70000
+    with patch("app.runtime.app_database._request") as upstream:
+        upstream.side_effect = [Response(doc), Response(body)]
+        result = call(world, "GET", url + "/download", header=None)
+        assert result.status_code == 200
+        assert result.content == body
+        assert int(result.headers["content-length"]) == len(body)
+        assert "no-store" in result.headers["cache-control"]
+        assert upstream.call_args.args[:2] == ("mine", "/snapshot.sqlite")
+        upstream.side_effect = [Response(doc), Response(b"<html>not a database</html>")]
+        assert call(world, "GET", url + "/download", header=None).status_code == 502
+        unavailable = Response()
+        unavailable.status = 502
+        upstream.side_effect = [unavailable]
+        assert_error(call(world, "GET", url, header=None), 502, "app_unavailable")
 
 
 def test_e5_25_temporary_docker_then_failed_and_repair(world: World) -> None:
@@ -1243,6 +1282,7 @@ def test_e5_29_lists_and_me_usage(world: World) -> None:
     assert isinstance(body, list)
     assert [item["id"] for item in body] == [own.json()["id"]]
     assert body[0]["url"].startswith("http://mine.")
+    assert listed.headers["X-App-URL"].replace("{slug}", "mine") == body[0]["url"]
     me = call(world, "GET", "/api/me", header=None)
     assert me.status_code == 200
     account = me.json()
@@ -1771,3 +1811,246 @@ class _Clock:
 
     def sleep(self, seconds: float) -> None:
         self.now += seconds
+
+
+def test_individual_allocations(world: World) -> None:
+    profile = call(world, "GET", f"/api/admin/users/{world.member_id}", who="admin").json()
+    path = f"/api/admin/users/{world.member_id}/quota"
+    overrides = dict.fromkeys(LIMIT_KEYS)
+    overrides["cpu_millicores_total"] = 1400
+    data = {"profile_id": profile["profile_id"], "overrides": overrides}
+    assert call(world, "PUT", path, body=data, who="admin").status_code == 200
+    assert call(world, "GET", "/api/me").json()["quota"]["limits"]["cpu_millicores_total"] == 1400
+    image = add_image(world, world.member_id)
+    urls = [
+        "/api/apps/" + create(world, image, cpu_millicores=800, memory_bytes=64 << 20).json()["id"]
+        for _ in range(2)
+    ]
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda url: call(world, "POST", url + "/start").status_code, urls))
+    assert sorted(results) == [200, 409]
+    active = urls[results.index(200)]
+    overrides["cpu_millicores_total"] = 400
+    assert call(world, "PUT", path, body=data, who="admin").status_code == 409
+    assert (
+        call(
+            world,
+            "PATCH",
+            active + "/resources",
+            who="other",
+            body={"cpu_millicores": 100, "memory_bytes": 64 << 20},
+        ).status_code
+        == 404
+    )
+    assert call(world, "POST", active + "/stop").status_code == 200
+    overrides["cpu_millicores_total"] = None
+    assert call(world, "PUT", path, body=data, who="admin").status_code == 200
+    card = call(world, "GET", path.removesuffix("/quota"), who="admin").json()
+    assert card["used"]["cpu_millicores"] == 0
+    assert len(card["applications"]) == 2
+    assert card["history"][0]["previous"]["cpu_millicores_total"] == 1400
+
+
+def test_hot_resize_with_linux_docker(world: World) -> None:
+    image_name = os.environ.get("POLYGON_TEST_DOCKER_IMAGE")
+    if not image_name:
+        pytest.skip("Set POLYGON_TEST_DOCKER_IMAGE to an available local Linux image")
+    client = docker.from_env()
+    image = add_image(world, world.member_id)
+    app_id = create(world, image, cpu_millicores=200, memory_bytes=64 << 20).json()["id"]
+    url = f"/api/apps/{app_id}"
+    assert call(world, "POST", url + "/start").status_code == 200
+    assert run_kind(world, ("app.start",), "app.start")["status"] == "succeeded"
+    container = client.containers.run(
+        image_name,
+        entrypoint="sleep",
+        command=["120"],
+        detach=True,
+        name=container_name(app_id),
+        network_disabled=True,
+        nano_cpus=200_000_000,
+        mem_limit=64 << 20,
+        memswap_limit=64 << 20,
+    )
+    try:
+        set_docker_client(client)
+        container.reload()
+        started = container.attrs["State"]["StartedAt"]
+        target = {"cpu_millicores": 400, "memory_bytes": 32 << 20}
+        assert call(world, "PATCH", url + "/resources", body=target).json()["resources_pending"]
+        used = call(world, "GET", "/api/me").json()["quota"]["used"]
+        assert (used["cpu_millicores"], used["memory_bytes"]) == (400, 64 << 20)
+        reconcile_resources()
+        container.reload()
+        assert container.attrs["HostConfig"]["NanoCpus"] == 400_000_000
+        assert container.attrs["HostConfig"]["Memory"] == 32 << 20
+        assert container.attrs["HostConfig"]["MemorySwap"] == 32 << 20
+        assert container.attrs["State"]["StartedAt"] == started
+        assert client.containers.get(container_name(app_id)).id == container.id
+        assert call(world, "GET", url).json()["resource_error"] is None
+        used = call(world, "GET", "/api/me").json()["quota"]["used"]
+        assert (used["cpu_millicores"], used["memory_bytes"]) == (400, 32 << 20)
+        with patch.object(client.api, "_post_json", side_effect=docker.errors.APIError("denied")):
+            assert (
+                call(
+                    world, "PATCH", url + "/resources", body={**target, "cpu_millicores": 500}
+                ).status_code
+                == 200
+            )
+            reconcile_resources()
+        card = call(world, "GET", url).json()
+        assert (
+            card["resource_error"]
+            and card["cpu_millicores"] == 400
+            and not card["resources_pending"]
+        )
+    finally:
+        container.remove(force=True)
+        client.close()
+
+
+def test_profile_shrink_is_atomic_and_respects_exceptions(world: World) -> None:
+    member_url = f"/api/admin/users/{world.member_id}"
+    card = call(world, "GET", member_url, who="admin").json()
+    profile_url = f"/api/admin/quota-profiles/{card['profile_id']}"
+    image = add_image(world, world.member_id)
+    app = create(world, image, cpu_millicores=600, memory_bytes=64 << 20).json()
+    assert call(world, "POST", f"/api/apps/{app['id']}/start").status_code == 200
+    changes = {"cpu_millicores_per_app": 500, "max_apps": 20}
+    failure = call(world, "PATCH", profile_url, who="admin", body=changes)
+    assert failure.status_code == 409 and app["slug"] in failure.json()["error"]["message"]
+    snapshot = call(world, "GET", member_url, who="admin").json()
+    assert snapshot["limits"] == card["limits"]
+    assert snapshot["history"] == card["history"]
+    overrides = {**card["overrides"], "cpu_millicores_per_app": 800}
+    assert (
+        call(
+            world,
+            "PUT",
+            member_url + "/quota",
+            who="admin",
+            body={"profile_id": card["profile_id"], "overrides": overrides},
+        ).status_code
+        == 200
+    )
+    assert call(world, "PATCH", profile_url, who="admin", body=changes).status_code == 200
+    updated = call(world, "GET", member_url, who="admin").json()
+    assert updated["limits"]["cpu_millicores_per_app"] == 800
+    assert updated["limits"]["max_apps"] == 20
+    assert updated["history"][0]["previous"]["max_apps"] == card["limits"]["max_apps"]
+
+
+@pytest.mark.parametrize("role", ["admin", "user"])
+def test_local_account_lifecycle(world: World, role: str) -> None:
+    path = "/api/admin/users"
+    body = {"username": "Alice", "password": "local-fixture-password", "role": role}
+    assert call(world, "POST", path, body=body).status_code == 403
+    assert call(world, "POST", path, who="admin", header=None, body=body).status_code == 403
+    created = call(world, "POST", path, who="admin", body=body)
+    assert created.status_code == 201, created.text
+    card_url = path + "/" + created.json()["id"]
+    card = call(world, "GET", card_url, who="admin").json()
+    assert card["username"] == r".\alice"
+    assert card["account_type"] == "local" and card["profile_id"]
+    assert "password" not in str(card)
+    assert call(world, "POST", path, who="admin", body={**body, "username": "ALICE"}).status_code == 409
+    creds = {"username": r".\ALICE", "password": body["password"]}
+    assert call(world, "POST", "/api/session", who="none", body={**creds, "password": "wrong"}).status_code == 401
+    assert call(world, "POST", "/api/session", who="none", body=creds).status_code == 204
+    assert world.client.get(path).status_code == (200 if role == "admin" else 403)
+    assert world.client.get("/api/me").json()["is_user"] is True
+    with Session(world.engine) as db:
+        user = db.get(User, UUID(created.json()["id"]))
+        assert user.local_password_hash.startswith("$argon2id$")
+        event = db.scalars(select(AuditEvent).where(AuditEvent.action == "account.local_created")).one()
+        assert event.actor_id == world.admin_id and event.details == {"username": card["username"], "role": role}
+
+    reset_url = card_url + "/password"
+    new_password = {"password": "updated-fixture-secret"}
+    first_session = world.client.cookies.get(COOKIE_NAME)
+    world.client.cookies.clear()
+    assert call(world, "PUT", reset_url, who="none", body=new_password).status_code == 401
+    assert call(world, "PUT", reset_url, body=new_password).status_code == 403
+    assert call(world, "PUT", reset_url, who="admin", header=None, body=new_password).status_code == 403
+    assert call(world, "PUT", reset_url, who="admin", body={"password": "short"}).status_code == 422
+    for target in (world.member_id, world.admin_id):
+        assert call(world, "PUT", f"{path}/{target}/password", who="admin", body=new_password).status_code == 409
+    assert call(world, "POST", "/api/session", who="none", body=creds).status_code == 204
+    second_session = world.client.cookies.get(COOKIE_NAME)
+    world.client.cookies.clear()
+    changed = call(world, "PUT", reset_url, who="admin", body=new_password)
+    assert changed.status_code == 200 and changed.json() == created.json()
+    for session_id in (first_session, second_session):
+        assert world.client.get("/api/me", cookies={COOKIE_NAME: session_id}).status_code == 401
+    assert call(world, "GET", path, who="admin").status_code == 200
+    assert call(world, "POST", "/api/session", who="none", body=creds).status_code == 401
+    assert call(world, "POST", "/api/session", who="none", body={**creds, **new_password}).status_code == 204
+    assert world.client.get(path).status_code == (200 if role == "admin" else 403)
+    with Session(world.engine) as db:
+        event = db.scalars(select(AuditEvent).where(AuditEvent.action == "account.password_changed")).one()
+        assert (event.actor_id, event.object_id, event.details) == (world.admin_id, UUID(card["id"]), {})
+
+
+def test_delete_local_account(world: World) -> None:
+    path = "/api/admin/users"
+    body = {"username": "Alice", "password": "local-fixture-password", "role": "admin"}
+    created = call(world, "POST", path, who="admin", body=body)
+    target = UUID(created.json()["id"])
+    url = f"{path}/{target}"
+    creds = {"username": r".\alice", "password": body["password"]}
+    assert call(world, "POST", "/api/session", who="none", body=creds).status_code == 204
+    token = world.client.cookies[COOKIE_NAME]
+    assert world.client.delete(url, headers={"X-Requested-With": "platform"}).status_code == 409
+    world.client.cookies.clear()
+    assert call(world, "DELETE", url, who="none").status_code == 401
+    assert call(world, "DELETE", url, who="member").status_code == 403
+    assert call(world, "DELETE", url, who="admin", header=None).status_code == 403
+    for protected in (world.admin_id, world.member_id):
+        assert call(world, "DELETE", f"{path}/{protected}", who="admin").status_code == 409
+
+    set_limits(world, target, max_apps=2)
+    image_id = add_image(world, target)
+    assert call(world, "DELETE", url, who="admin").status_code == 409
+    assert world.client.get("/api/me", cookies={COOKIE_NAME: token}).status_code == 200
+    with Session(world.engine) as db:
+        db.delete(db.get(Image, image_id))
+        db.commit()
+    assert call(world, "DELETE", url, who="admin").status_code == 200
+    assert world.client.get("/api/me", cookies={COOKIE_NAME: token}).status_code == 401
+    assert call(world, "POST", "/api/session", who="none", body=creds).status_code == 401
+    assert call(world, "GET", url, who="admin").status_code == 404
+    assert call(world, "DELETE", url, who="admin").status_code == 404
+    assert call(world, "PUT", url + "/password", who="admin", body=creds).status_code == 404
+    assert call(world, "PUT", url + "/role", who="admin", body={"role": "admin"}).status_code == 404
+    assert all(row["id"] != str(target) for row in call(world, "GET", path, who="admin").json()["items"])
+    with Session(world.engine) as db:
+        user = db.get(User, target)
+        assert user.account_type == "deleted" and user.local_password_hash is None
+        assert not user.is_admin and not user.is_user
+        assert db.get(UserQuotaOverride, target) is None
+    assert not jobs_for(world, target, "quota.apply")
+    event, = audits(world, "account.local_deleted", target)
+    assert event.actor_id == world.admin_id and event.details == {"username": creds["username"]}
+    replacement = call(world, "POST", path, who="admin", body=body)
+    assert replacement.status_code == 201 and replacement.json()["id"] != str(target)
+
+
+def test_ad_role_across_sessions_and_logins(world: World) -> None:
+    apply_settings(world, AD_USER_FILTER="(sAMAccountName={username})")
+    path = "/api/admin/users"
+    url = f"{path}/{world.member_id}/role"
+    assert call(world, "PUT", url, body={"role": "admin"}).status_code == 403
+    assert call(world, "PUT", f"{path}/{world.admin_id}/role", who="admin", body={"role": "user"}).status_code == 409
+    assert call(world, "PUT", url, who="admin", body={"role": "bad"}).status_code == 422
+    for role, expected, directory_admin in (("admin", 200, False), ("user", 403, True)):
+        world.client.cookies.clear()
+        assert call(world, "PUT", url, who="admin", body={"role": role}).status_code == 200
+        assert call(world, "GET", path).status_code == expected
+        entry = DirectoryUser("CN=Alice", str(MEMBER_GUID), "Алиса", True, directory_admin)
+        with patch("app.auth.directory.authenticate", return_value=entry):
+            assert call(world, "POST", "/api/session", who="none",
+                        body={"username": "alice", "password": "directory-fixture"}).status_code == 204
+        assert world.client.get(path).status_code == expected
+        with Session(world.engine) as db:
+            sessions = db.scalars(select(SessionRow).where(SessionRow.user_id == world.member_id))
+            assert all(s.is_admin == (role == "admin") for s in sessions)

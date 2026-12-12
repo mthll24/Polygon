@@ -1,0 +1,500 @@
+.login-launch-cell {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+@property --launch-outline-progress {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@property --launch-final-glow-strength {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+.login-launch-hex .hexagon-terminal {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.login-launch-hex .terminal-stage {
+  opacity: 0;
+}
+
+.login-launch-hex .terminal-prompt {
+  --typed-width: 0px;
+  font-size: 11.9px;
+  font-weight: 400;
+  transform: translateX(calc(var(--typed-width) / -2));
+}
+
+.login-launch-hex .terminal-prompt text {
+  dominant-baseline: central;
+}
+
+.login-launch-hex .terminal-command {
+  clip-path: inset(0 calc(100% - var(--typed-width)) 0 0) fill-box;
+}
+
+.login-launch-hex .terminal-logs {
+  font-size: 4.75px;
+}
+
+.launch-hex .hexagon-contour,
+.launch-hex .hexagon-layer,
+.launch-hex .hexagon-ink {
+  position: absolute;
+  inset: 0;
+}
+
+.launch-hex .hexagon-ink {
+  overflow: hidden;
+  mask-repeat: no-repeat;
+}
+
+.launch-hex .hexagon-ink::before {
+  position: absolute;
+  inset: -70%;
+  content: "";
+  background: conic-gradient(
+    #22d3ee 0deg,
+    #3b82f6 70deg,
+    #7c3aed 140deg,
+    #d946ef 210deg,
+    #fb923c 280deg,
+    #22d3ee 360deg
+  );
+}
+
+.launch-hex .hexagon-aura {
+  opacity: 0.72;
+  filter: blur(5px) opacity(var(--launch-final-glow-strength));
+}
+
+.launch-hex .hexagon-bloom {
+  filter: blur(2px) opacity(var(--launch-final-glow-strength));
+}
+
+.launch-hex .hexagon-core {
+  filter: brightness(1.45);
+}
+
+.launch-hex {
+  --cyan-accent: #67d8f5;
+  --cyan-highlight: color-mix(in srgb, var(--cyan-accent) 72%, white);
+  --launch-final-glow-strength: 1;
+  --foreground-opacity: 0.8;
+  --eye-blink-wait: 700ms;
+  --eye-blink-interval: 3s;
+  position: relative;
+  width: 68px;
+  height: 60px;
+  mix-blend-mode: screen;
+}
+
+.login-launch-hex {
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --sequence-duration: 8s;
+  --ring-duration: 1.5s;
+  --prompt-duration: 1.65s;
+  --ring-scale: 1.5;
+  --caret-stroke-width: 0.9px;
+  --ring-morph-duration: 400ms;
+  --ring-morph-start: calc(var(--ring-duration) - var(--ring-morph-duration));
+  --caret-transform: translateY(5px) scaleY(0.001);
+  --prompt-start: var(--ring-duration);
+  --prompt-overlap: 80ms;
+  --logs-start: calc(var(--prompt-start) + var(--prompt-duration) + var(--prompt-overlap));
+  --eye-rise-duration: 1s;
+  --eye-stagger: 120ms;
+  --eye-blink-duration: 330ms;
+  --eye-blink-start: calc(var(--sequence-duration) - var(--eye-blink-duration));
+  --final-fade-start: calc(var(--sequence-duration) + 2 * var(--eye-blink-interval));
+  --eyes-start: calc(var(--eye-blink-start) - var(--eye-blink-wait) - var(--eye-rise-duration) - var(--eye-stagger));
+  --flash-duration: 150ms;
+  --fill-end: calc(var(--eyes-start) - var(--flash-duration));
+  --logs-end: calc(var(--fill-end) - 100ms);
+  --logs-visible-duration: calc(var(--logs-end) - var(--logs-start));
+  --fill-duration: calc(var(--fill-end) - var(--logs-start));
+  --contour-return-duration: 200ms;
+  --contour-return-ease: cubic-bezier(0.77, 0, 0.175, 1);
+  --enter-start: calc(var(--prompt-start) + var(--prompt-duration) * 0.905);
+  --finish-duration: 160ms;
+}
+
+.login-launch-hex .terminal-content {
+  opacity: var(--foreground-opacity);
+  fill: var(--cyan-accent);
+  font-family: "Courier New", "Liberation Mono", monospace;
+}
+
+.login-launch-hex .terminal-cursor {
+  transform-origin: 34px 30px;
+  transform: translateX(var(--typed-width)) var(--caret-transform);
+}
+
+.login-launch-hex .terminal-log-stack {
+  transform-origin: 34px 30px;
+}
+
+.login-launch-hex .terminal-log-row {
+  text-anchor: start;
+  dominant-baseline: central;
+}
+
+.login-launch-hex .terminal-ring,
+.login-launch-hex .terminal-cursor {
+  fill: none;
+  stroke: var(--cyan-accent);
+  stroke-width: var(--caret-stroke-width);
+  stroke-linecap: round;
+}
+
+.login-launch-hex .terminal-ring {
+  transform-origin: 34px 30px;
+  transform: scale(var(--ring-scale));
+  stroke-width: calc(var(--caret-stroke-width) * var(--ring-scale));
+}
+
+.login-launch-hex .ring-highlight {
+  transform-origin: 34px 30px;
+  stroke: var(--cyan-highlight);
+}
+
+.launch-hex .hexagon-effects,
+.login-launch-hex .hexagon-progress {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.launch-hex .hexagon-effects {
+  opacity: var(--foreground-opacity);
+}
+
+.login-launch-hex .enter-trace {
+  opacity: 0;
+  stroke: var(--cyan-accent);
+}
+
+.launch-hex .terminal-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  fill: var(--cyan-highlight);
+}
+
+.login-launch-hex .terminal-eye {
+  --eye-start: calc(var(--eyes-start) + var(--eye-delay, 0ms));
+}
+
+.login-launch-hex .eye-afterglow {
+  fill: var(--cyan-accent);
+  opacity: 0;
+  filter: blur(2.4px);
+}
+
+.launch-hex .eye-lid {
+  transform-box: fill-box;
+  transform-origin: 50% 65%;
+  filter:
+    drop-shadow(0 0 1.4px color-mix(in srgb, var(--cyan-accent) calc(85% * var(--launch-final-glow-strength)), transparent))
+    drop-shadow(0 0 3.3px color-mix(in srgb, var(--cyan-accent) calc(65% * var(--launch-final-glow-strength)), transparent));
+}
+
+.login-launch-hex .terminal-eye + .terminal-eye {
+  --eye-delay: var(--eye-stagger);
+}
+
+.login-launch-hex .hexagon-progress {
+  fill: none;
+  stroke: var(--cyan-accent);
+  stroke-linecap: round;
+}
+
+.login-launch-hex .outline-fill,
+.login-launch-hex .outline-flash {
+  opacity: 0;
+}
+
+.login-launch-hex .outline-progress {
+  stroke-width: 2.7;
+  stroke-dasharray: calc(var(--launch-outline-progress) * 1px) calc((100 - var(--launch-outline-progress)) * 1px);
+  stroke-dashoffset: var(--outline-offset);
+}
+
+.login-launch-hex .outline-aura {
+  filter: blur(4px);
+}
+
+.login-launch-hex .outline-bloom {
+  filter: blur(1.7px);
+}
+
+.login-launch-hex .outline-leading-highlight {
+  stroke: color-mix(in srgb, var(--cyan-accent) 55%, white);
+  stroke-width: 3.15;
+  filter: drop-shadow(0 0 2.5px var(--cyan-accent));
+}
+
+.login-launch-hex .outline-highlight-tail {
+  filter: blur(0.55px);
+}
+
+.login-launch-hex .outline-highlight-segment {
+  --visible-length: min(var(--launch-outline-progress), var(--trail-length));
+  stroke-dasharray: calc(var(--visible-length) * 1px) calc((100 - var(--visible-length)) * 1px);
+  stroke-dashoffset: calc(var(--outline-offset) + (var(--visible-length) - var(--launch-outline-progress)) * 1px);
+  stroke-opacity: var(--trail-opacity, 1);
+}
+
+.login-launch-hex .outline-flash {
+  transform-origin: 34px 30px;
+  filter: drop-shadow(0 0 3px var(--cyan-accent));
+  stroke: var(--cyan-highlight);
+  stroke-width: 3.6;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .launch-hex .hexagon-ink::before {
+    animation: launch-rotate-gradient 3600ms linear infinite;
+  }
+
+  .launch-hex .hexagon-aura {
+    animation: launch-pulse-aura 2800ms cubic-bezier(0.77, 0, 0.175, 1) infinite;
+  }
+
+  .login-launch-hex .hexagon-contour {
+    animation: launch-fade-in var(--contour-return-duration) var(--contour-return-ease) var(--eyes-start) both;
+  }
+
+  .login-launch-hex {
+    animation:
+      launch-finish-fill var(--flash-duration) var(--ease-out) var(--fill-end),
+      launch-soften-final-glow 250ms var(--ease-out) var(--final-fade-start) forwards,
+      launch-fade-out 1.5s ease-in-out var(--final-fade-start) forwards;
+  }
+
+  .login-launch-hex .outline-fill {
+    animation:
+      launch-show-stage calc(var(--sequence-duration) - var(--logs-start)) step-end var(--logs-start),
+      launch-fill-outline var(--fill-duration) linear var(--logs-start) forwards,
+      launch-fade-in 160ms var(--ease-out) var(--logs-start),
+      launch-retire-fill var(--contour-return-duration) var(--contour-return-ease) var(--eyes-start) forwards;
+  }
+
+  .login-launch-hex .outline-leading-highlight {
+    animation:
+      launch-fade-in 140ms var(--ease-out) var(--logs-start),
+      launch-fade-out var(--flash-duration) linear var(--fill-end) forwards;
+  }
+
+  .login-launch-hex .outline-flash {
+    animation: launch-flash-outline var(--flash-duration) var(--ease-out) var(--fill-end);
+  }
+
+  .login-launch-hex .terminal-ring {
+    animation:
+      launch-show-stage var(--ring-duration) step-end,
+      launch-fade-in 160ms var(--ease-out),
+      launch-ring-to-cursor var(--ring-morph-duration) ease-in-out var(--ring-morph-start) forwards;
+  }
+
+  .login-launch-hex .ring-highlight {
+    animation:
+      launch-spin-indicator var(--ring-duration) linear forwards,
+      launch-fade-out 180ms linear var(--ring-morph-start) forwards;
+  }
+
+  .login-launch-hex .terminal-prompt {
+    animation:
+      launch-show-stage calc(var(--prompt-duration) + var(--prompt-overlap)) step-end var(--prompt-start),
+      launch-type-command var(--prompt-duration) step-end var(--prompt-start) forwards,
+      launch-fade-out calc(2 * var(--prompt-overlap)) linear
+        calc(var(--logs-start) - 2 * var(--prompt-overlap));
+  }
+
+  .login-launch-hex .terminal-cursor {
+    animation:
+      launch-blink-cursor var(--prompt-duration) step-end var(--prompt-start),
+      launch-confirm-cursor 70ms step-end var(--enter-start);
+  }
+
+  .login-launch-hex .enter-trace {
+    animation: launch-trace-to-edge 200ms var(--ease-out) calc(var(--logs-start) - 200ms);
+  }
+
+  .login-launch-hex .terminal-logs {
+    animation: launch-show-stage var(--logs-visible-duration) step-end var(--logs-start);
+  }
+
+  .login-launch-hex .terminal-log-stack {
+    animation:
+      launch-advance-logs var(--logs-visible-duration) var(--ease-out) var(--logs-start) forwards,
+      launch-fade-in 160ms var(--ease-out) var(--logs-start),
+      launch-close-logs var(--finish-duration) linear calc(var(--logs-end) - var(--finish-duration)) forwards;
+  }
+
+  .login-launch-hex .terminal-log-row + .terminal-log-row {
+    fill-opacity: 0;
+    animation: launch-reveal-log-row calc(var(--logs-visible-duration) * 0.0275) var(--ease-out)
+      calc(var(--logs-start) + var(--logs-visible-duration) * var(--row-offset)) forwards;
+  }
+
+  .login-launch-hex .terminal-log-marker {
+    animation: launch-highlight-log 140ms var(--ease-out)
+      calc(var(--logs-start) + var(--logs-visible-duration) * var(--row-offset));
+  }
+
+  .login-launch-hex .terminal-eye {
+    animation: launch-rise-eye var(--eye-rise-duration) var(--ease-out) var(--eye-start) both;
+  }
+
+  .login-launch-hex .eye-afterglow {
+    animation: launch-light-eye 160ms var(--ease-out) var(--eye-start);
+  }
+
+  .login-launch-hex .eye-lid {
+    animation:
+      launch-reveal-eye var(--eye-rise-duration) var(--ease-out) var(--eye-start) both,
+      launch-blink-eyes var(--eye-blink-duration) ease-in-out var(--eye-blink-start),
+      launch-blink-eyes var(--eye-blink-duration) ease-in-out calc(var(--eye-blink-start) + var(--eye-blink-interval)),
+      launch-blink-eyes var(--eye-blink-duration) ease-in-out calc(var(--eye-blink-start) + 2 * var(--eye-blink-interval));
+  }
+}
+
+@keyframes launch-rotate-gradient {
+  to { transform: rotate(1turn); }
+}
+
+@keyframes launch-pulse-aura {
+  50% { opacity: 1; transform: scale(1.04); }
+}
+
+@keyframes launch-show-stage {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes launch-blink-cursor {
+  0%, 33.333%, 66.667%, 97.5%, 100% { opacity: 1; }
+  16.667%, 50%, 92.5% { opacity: 0; }
+}
+
+@keyframes launch-type-command {
+  0% { --typed-width: 0px; }
+  68% { --typed-width: 6.5px; }
+  73.5% { --typed-width: 13px; }
+  78.5% { --typed-width: 19.5px; }
+  84.5% { --typed-width: 26px; }
+  90.5%, 100% { --typed-width: 32.5px; }
+}
+
+@keyframes launch-advance-logs {
+  0%, 9% { transform: translateY(0); }
+  11.75%, 21.5% { transform: translateY(-2.5px); }
+  24.25%, 33.5% { transform: translateY(-5px); }
+  36.25%, 47.5% { transform: translateY(-7.5px); }
+  50.25%, 60.5% { transform: translateY(-10px); }
+  63.25%, 74.75% { transform: translateY(-12.5px); }
+  77.5%, 100% { transform: translateY(-15px); }
+}
+
+@keyframes launch-spin-indicator {
+  to { transform: rotate(1.5turn); }
+}
+
+@keyframes launch-confirm-cursor {
+  from, to { opacity: 1; stroke: var(--cyan-highlight); }
+}
+
+@keyframes launch-trace-to-edge {
+  from { opacity: 0.85; stroke-dashoffset: 28; }
+  70% { opacity: 0.85; }
+  to { opacity: 0; stroke-dashoffset: -96; }
+}
+
+@keyframes launch-fill-outline {
+  to { --launch-outline-progress: 100; }
+}
+
+@keyframes launch-retire-fill {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes launch-finish-fill {
+  0%, 100% { translate: 0 0; }
+  25% { translate: 1px -0.35px; }
+  55% { translate: -0.65px 0.25px; }
+  80% { translate: 0.2px 0; }
+}
+
+@keyframes launch-flash-outline {
+  0%, 100% { opacity: 0; scale: 1; }
+  24% { opacity: 0.88; scale: 1.035; }
+  52% { opacity: 0.3; scale: 1.015; }
+  66% { opacity: 0.52; scale: 1.018; }
+}
+
+@keyframes launch-rise-eye {
+  0% { transform: translateY(8px) scale(0.82); }
+  75% { transform: translateY(-1.25px) scale(1.03); }
+  100% { transform: none; }
+}
+
+@keyframes launch-light-eye {
+  0%, 100% { opacity: 0; }
+  30% { opacity: 0.72; }
+  65% { opacity: 0.38; }
+}
+
+@keyframes launch-reveal-eye {
+  0%, 8% { opacity: 0; }
+  55%, 100% { opacity: 1; }
+}
+
+@keyframes launch-blink-eyes {
+  0%, 43.9394%, 51.5152%, 100% { transform: scaleY(1); }
+  16.6667%, 66.6667% { transform: scaleY(0.08); }
+}
+
+@keyframes launch-soften-final-glow {
+  to { --launch-final-glow-strength: 0.7; }
+}
+
+@keyframes launch-fade-out {
+  to { opacity: 0; }
+}
+
+@keyframes launch-reveal-log-row {
+  to { fill-opacity: 1; }
+}
+
+@keyframes launch-highlight-log {
+  from { fill: var(--cyan-highlight); }
+}
+
+@keyframes launch-close-logs {
+  to { opacity: 0; scale: 0.95; }
+}
+
+@keyframes launch-fade-in {
+  from { opacity: 0; }
+}
+
+@keyframes launch-ring-to-cursor {
+  to {
+    transform: var(--caret-transform);
+    stroke-width: var(--caret-stroke-width);
+  }
+}

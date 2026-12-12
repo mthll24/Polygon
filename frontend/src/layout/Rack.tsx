@@ -1,7 +1,8 @@
+import { bytes, cpu, Icon, Modal } from "./Controls";
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import type { Me } from "../api/types";
-import { BrandHex } from "../brand/BrandHex";
+import { CabinetBot } from "../brand/CabinetBot";
 import { deleteSession } from "../api/resources";
 import { cabinetPaths } from "../paths";
 import { useCabinetSessionActions } from "../session/useCabinetSession";
@@ -119,20 +120,42 @@ export function RackMeta({ unit, serial = unit }: { unit: string; serial?: strin
 }
 
 type RackButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: React.Ref<HTMLButtonElement>;
   code: string;
   children: ReactNode;
   variant?: "default" | "primary" | "danger";
 };
 
-export function RackButton({ code, children, variant = "default", className = "", type = "button", ...props }: RackButtonProps) {
+export function RackButton({
+  code,
+  children,
+  variant = "default",
+  className = "",
+  type = "button",
+  ...props
+}: RackButtonProps) {
   return (
-    <button type={type} className={`btn rack-button ${variant} ${className}`} aria-label={typeof children === "string" ? children : undefined} {...props}><span className="rack-button-code" aria-hidden="true">{code}</span>
+    <button
+      type={type}
+      className={`btn rack-button ${variant} ${className}`}
+      aria-label={typeof children === "string" ? children : undefined}
+      {...props}
+    >
+      <Icon name={code} />
       <span className="rack-button-label">{children}</span>
     </button>
   );
 }
 
-export function RackHeading({ title, description, actions }: { title: string; description: string; actions?: ReactNode }) {
+export function RackHeading({
+  title,
+  description,
+  actions,
+}: {
+  title: string;
+  description: string;
+  actions?: ReactNode;
+}) {
   return (
     <section className="sheet rack-heading rack-module">
       <div className="rack-heading-body">
@@ -146,90 +169,89 @@ export function RackHeading({ title, description, actions }: { title: string; de
   );
 }
 
+export function quotaPercent(used: number, limit: number) {
+  if (limit <= 0) return 0;
+  const raw = (used * 100) / limit;
+  // Rounding must not suggest that a warning or the limit has already been reached.
+  const ceiling = raw < 70 ? 69 : raw < 90 ? 89 : raw < 100 ? 99 : Infinity;
+  return Math.min(Math.round(raw), ceiling);
+}
+
 export function SegmentedMeter({ used, limit }: { used: number; limit: number }) {
-  const percent = limit > 0 ? Math.min(100, Math.floor(used / limit * 100)) : 0;
-  const filled = Math.round(percent / 100 * 14);
+  const percent = quotaPercent(used, limit);
+  const filled = Math.round((percent / 100) * 14);
   return (
-    <svg className="segment-meter" viewBox="0 0 138 9" preserveAspectRatio="none" role="img" aria-label={`${percent}%`}>
+    <svg
+      className="segment-meter"
+      viewBox="0 0 138 9"
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={`${percent}%`}
+    >
       {Array.from({ length: 14 }, (_, index) => (
-        <rect key={index} className={index < filled ? "segment-on" : ""} x={index * 10} width="8" height="8" rx="1" />
+        <rect
+          key={index}
+          className={index < filled ? "segment-on" : ""}
+          x={index * 10}
+          width="8"
+          height="8"
+          rx="1"
+        />
       ))}
     </svg>
   );
 }
 
-type QuotaRow = {
-  label: string;
-  value: string;
-  api: string;
-  used: number | null;
-  limit: number;
-  key?: boolean;
-};
-
-const BYTES_PER_MEGABYTE = 1024 * 1024;
-
-function formatMegabytes(bytes: number): string {
-  const megabytes = bytes / BYTES_PER_MEGABYTE;
-  return `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2, useGrouping: false }).format(megabytes)} МБ`;
-}
-
-function formatUsage(current: number | string, maximum: number | string): string {
-  return `использовано ${current}/${maximum}`;
-}
-
-type LoadBand = "low" | "mid" | "high" | "limit";
-
-function loadBand(used: number | null, limit: number): LoadBand {
-  if (used === null || limit <= 0) {
-    return "limit";
-  }
-  const ratio = used / limit;
-  if (ratio > 0.9) {
-    return "high";
-  }
-  if (ratio >= 0.7) {
-    return "mid";
-  }
-  return "low";
-}
-
-function quotaRows(me: Me): QuotaRow[] {
-  const { used, limits } = me.quota;
-  return [
-    { label: "Приложения", value: formatUsage(used.apps, limits.max_apps), api: "used.apps / limits.max_apps", used: used.apps, limit: limits.max_apps, key: true },
-    { label: "Запущенные", value: formatUsage(used.running_apps, limits.max_running_apps), api: "used.running_apps / limits.max_running_apps", used: used.running_apps, limit: limits.max_running_apps },
-    { label: "Миллиядра CPU", value: formatUsage(used.cpu_millicores, limits.cpu_millicores_total), api: "used.cpu_millicores / limits.cpu_millicores_total", used: used.cpu_millicores, limit: limits.cpu_millicores_total },
-    { label: "Память", value: formatUsage(formatMegabytes(used.memory_bytes), formatMegabytes(limits.memory_bytes_total)), api: "used.memory_bytes / limits.memory_bytes_total", used: used.memory_bytes, limit: limits.memory_bytes_total },
-    { label: "Диск", value: formatUsage(formatMegabytes(used.disk_bytes), formatMegabytes(limits.disk_bytes)), api: "used.disk_bytes / limits.disk_bytes", used: used.disk_bytes, limit: limits.disk_bytes },
-    { label: "Образы", value: formatUsage(used.images, limits.max_images), api: "used.images / limits.max_images", used: used.images, limit: limits.max_images },
-    { label: "Объём образов, МБ", value: formatUsage(formatMegabytes(used.image_bytes), formatMegabytes(limits.max_image_bytes)), api: "used.image_bytes / limits.max_image_bytes", used: used.image_bytes, limit: limits.max_image_bytes },
-    { label: "Миллиядра CPU", value: `предел ${limits.cpu_millicores_per_app}`, api: "limits.cpu_millicores_per_app", used: null, limit: limits.cpu_millicores_per_app },
-    { label: "Память на приложение", value: `предел ${formatMegabytes(limits.memory_bytes_per_app)}`, api: "limits.memory_bytes_per_app", used: null, limit: limits.memory_bytes_per_app },
-  ];
-}
-
 export function QuotaRack({ me }: { me: Me }) {
+  const { used: u, limits: l } = me.quota;
+  const rows: [string, number, number, (n: number) => string][] = [
+    ["CPU · выделено", u.cpu_millicores, l.cpu_millicores_total, cpu],
+    ["Память · выделено", u.memory_bytes, l.memory_bytes_total, bytes],
+    ["Диск", u.disk_bytes, l.disk_bytes, bytes],
+    ["Запущено", u.running_apps, l.max_running_apps, String],
+    ["Приложения", u.apps, l.max_apps, String],
+    ["Образы", u.images, l.max_images, String],
+  ];
+  const [expanded, setExpanded] = useState(false);
   return (
-    <section aria-label="Квота" className="quota-rack rack-module">
-      <dl className="quota">
-        {quotaRows(me).map((row) => (
-          <div key={row.api} className={row.key ? "quota-key" : undefined} data-load={loadBand(row.used, row.limit)}>
-            <dt>
-              <span className="quota-limit-line">
-                <span className="api-label">{row.value}</span>
-                {row.used === null ? <span className="quota-limit-tag">LIMIT</span> : null}
-              </span>
-              <span className="quota-label">{row.label}</span>
-            </dt>
-            {row.used !== null ? (
-              <dd>
-                <SegmentedMeter used={row.used} limit={row.limit} />
-              </dd>
-            ) : null}
+    <section className="resource-strip" aria-label="Квота">
+      <div className="meters" id="resource-meters" data-expanded={expanded}>
+        {rows.map(([label, used, limit, fmt]) => {
+          const percent = quotaPercent(used, limit);
+          const remaining = "Осталось " + fmt(Math.max(0, limit - used));
+          return (
+            <div
+              key={label}
+              tabIndex={0}
+              className="meter-card"
+              data-load={percent >= 90 ? "high" : percent >= 70 ? "mid" : "low"}
+            >
+              <div className="meter-info">
+                <span>{label}</span>
+                <b>{percent}<span>%</span></b>
+                <strong>{fmt(used)} <span>/ {fmt(limit)}</span></strong>
+              </div>
+              <SegmentedMeter used={used} limit={limit} />
+              <small>{remaining}</small>
+            </div>
+          );
+        })}
+        <div className="meter-card">
+          <div>
+            <span>Объём всех образов</span>
           </div>
-        ))}
-      </dl>
+          <strong>{bytes(u.image_bytes)}</strong>
+          <span>До {bytes(l.max_image_bytes)} на файл</span>
+        </div>
+      </div>
+      <button
+        className="more-resources"
+        aria-controls="resource-meters"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        {expanded ? "Свернуть" : "Все ресурсы"} {expanded ? "⌃" : "⌄"}
+      </button>
     </section>
   );
 }
@@ -268,7 +290,15 @@ function useNavFill(navRef: { current: HTMLElement | null }, watch: string): { x
   return box;
 }
 
-export function SlidingTabs({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
+export function SlidingTabs({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className?: string;
+  children: ReactNode;
+}) {
   const location = useLocation();
   const navRef = useRef<HTMLElement>(null);
   const box = useNavFill(navRef, location.pathname);
@@ -281,32 +311,51 @@ export function SlidingTabs({ label, className, children }: { label: string; cla
 
   const style = box === null ? undefined : { transform: `translateX(${box.x}px)`, width: `${box.w}px` };
   return (
-    <nav className={className === undefined ? "tabs sliding-tabs" : `tabs sliding-tabs ${className}`} aria-label={label} ref={navRef}>
-      <span className={ready ? "nav-fill is-ready" : "nav-fill"} style={style} data-on={box === null ? "no" : "yes"} aria-hidden="true" />
+    <nav
+      className={className === undefined ? "tabs sliding-tabs" : `tabs sliding-tabs ${className}`}
+      aria-label={label}
+      ref={navRef}
+    >
+      <span
+        className={ready ? "nav-fill is-ready" : "nav-fill"}
+        style={style}
+        data-on={box === null ? "no" : "yes"}
+        aria-hidden="true"
+      />
       {children}
     </nav>
   );
 }
 
-function MainNav({ isAdmin }: { isAdmin: boolean }) {
-  const location = useLocation();
-  const onAdmin = location.pathname === "/admin" || location.pathname.startsWith("/admin/");
+const cabinetIconPaths = {
+  images: "M12 3 21 8v8l-9 5-9-5V8l9-5Zm0 10v8m-9-13 9 5 9-5M7.5 5.5l9 5",
+  apps: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+  admin:
+    "M9.73 5.01 9.94 2.32h4.12l.21 2.69 1.07.44 2.05-1.75 2.91 2.91-1.75 2.05.44 1.07 2.69.21v4.12l-2.69.21-.44 1.07 1.75 2.05-2.91 2.91-2.05-1.75-1.07.44-.21 2.69H9.94l-.21-2.69-1.07-.44-2.05 1.75-2.91-2.91 1.75-2.05-.44-1.07-2.69-.21V9.94l2.69-.21.44-1.07L3.7 6.61 6.61 3.7l2.05 1.75ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+  user: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m12-13a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
+  logout: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m6 4 5 5-5 5m-5-5h10",
+};
+
+function CabinetIcon({ name }: { name: keyof typeof cabinetIconPaths }) {
   return (
-    <SlidingTabs label="Разделы" className="main-nav">
-      <NavLink to={cabinetPaths.images}>Образы</NavLink>
-      <NavLink to={cabinetPaths.apps}>Приложения</NavLink>
-      {isAdmin ? <Link to="/admin/apps" className={onAdmin ? "admin-link active" : "admin-link"} aria-current={onAdmin ? "page" : undefined}>Админка</Link> : null}
-    </SlidingTabs>
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={cabinetIconPaths[name]} />
+    </svg>
   );
 }
 
-type CabinetHeaderProps = {
-  me: Me;
-  isAdmin: boolean;
-  adminNavigation?: ReactNode;
-};
-
-export function CabinetHeader({ me, isAdmin, adminNavigation }: CabinetHeaderProps) {
+export function CabinetRail({ me, isAdmin }: { me: Me; isAdmin: boolean }) {
+  const { pathname } = useLocation();
+  const [profile, setProfile] = useState(false);
+  const onAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
   const navigate = useNavigate();
   const { clear } = useCabinetSessionActions();
 
@@ -320,25 +369,45 @@ export function CabinetHeader({ me, isAdmin, adminNavigation }: CabinetHeaderPro
   }
 
   return (
-    <header className="head rack-module">
-      <div className="topbar">
-        <span className="brand-lockup">
-          <BrandHex />
-          {adminNavigation ? (
-            <div className="nav-groups">{adminNavigation}</div>
-          ) : (
-            <span className="brand-title">ПОЛИГОН</span>
-          )}
-        </span>
-        <div className="head-side">
-          <div className="user-meta">
-            <span className="who">{me.display_name}</span>
-          </div>
-          <div className="head-actions">
-            <MainNav isAdmin={isAdmin} />
-            <button type="button" className="head-chip" onClick={() => void onLogout()}>Выйти</button>
-          </div>
-        </div>
+    <header className="cabinet-rail">
+      <CabinetBot />
+      <nav className="rail-nav" aria-label="Разделы">
+        <NavLink className="rail-item" to={cabinetPaths.images} aria-label="Образы">
+          <CabinetIcon name="images" />
+        </NavLink>
+        <NavLink className="rail-item" to={cabinetPaths.apps} aria-label="Приложения">
+          <CabinetIcon name="apps" />
+        </NavLink>
+        {isAdmin ? (
+          <Link
+            className="rail-item"
+            to="/admin/apps"
+            aria-label="Админка"
+            aria-current={onAdmin ? "page" : undefined}
+          >
+            <CabinetIcon name="admin" />
+          </Link>
+        ) : null}
+      </nav>
+      <div className="rail-session">
+        <button className="rail-item rail-account" aria-label="Профиль" onClick={() => setProfile(true)}>
+          <CabinetIcon name="user" />
+          <span className="sr-only">{me.display_name}</span>
+        </button>
+        {profile && (
+          <Modal title="Мой профиль" close={() => setProfile(false)}>
+            <h2>{me.display_name}</h2>
+            <code>{me.username}</code>
+            <p>{me.is_admin ? "Администратор" : "Пользователь"}</p>
+            <p>
+              Максимум на приложение · {cpu(me.quota.limits.cpu_millicores_per_app)} ·{" "}
+              {bytes(me.quota.limits.memory_bytes_per_app)}
+            </p>
+          </Modal>
+        )}
+        <button type="button" className="rail-item" aria-label="Выйти" onClick={() => void onLogout()}>
+          <CabinetIcon name="logout" />
+        </button>
       </div>
     </header>
   );

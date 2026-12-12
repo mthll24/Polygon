@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.admin_gate import (
@@ -15,6 +17,7 @@ from app.api.admin_gate import (
     authorize,
     error_content,
 )
+from app.auth.accounts import change_local_password, change_role, create_local, delete_local
 from app.auth.cookies import COOKIE_NAME
 from app.db import bound_session
 from app.quotas.schemas import (
@@ -82,9 +85,29 @@ async def get_users(request: Request) -> JSONResponse:
     return await run_in_threadpool(read_users, await _call(request, read_body=False))
 
 
+@router.post("/api/admin/users")
+async def post_user(request: Request) -> JSONResponse:
+    return await run_in_threadpool(write_account, await _call(request, read_body=True))
+
+
+@router.put("/api/admin/users/{user_id}/role")
+async def put_user_role(user_id: str, request: Request) -> JSONResponse:
+    return await run_in_threadpool(update_account, await _call(request, read_body=True), user_id, change_role)
+
+
+@router.put("/api/admin/users/{user_id}/password")
+async def put_user_password(user_id: str, request: Request) -> JSONResponse:
+    return await run_in_threadpool(update_account, await _call(request, read_body=True), user_id, change_local_password)
+
+
 @router.get("/api/admin/users/{user_id}")
 async def get_user(user_id: str, request: Request) -> JSONResponse:
     return await run_in_threadpool(read_user, await _call(request, read_body=False), user_id)
+
+
+@router.delete("/api/admin/users/{user_id}")
+async def delete_user(user_id: str, request: Request) -> JSONResponse:
+    return await run_in_threadpool(remove_account, await _call(request, read_body=False), user_id)
 
 
 @router.put("/api/admin/users/{user_id}/quota")
@@ -177,6 +200,55 @@ def write_default(call: Call, profile_id: str) -> JSONResponse:
     return JSONResponse(status_code=200, content=payload)
 
 
+def write_account(call: Call) -> JSONResponse:
+    actor = _actor(call)
+    if isinstance(actor, JSONResponse):
+        return actor
+    body = _json(call.body)
+    with bound_session() as db:
+        try:
+            user = create_local(db, actor, body)
+            response = JSONResponse(status_code=201, content={"id": str(user.id)})
+            db.commit()
+        except QuotaFailed as exc:
+            db.rollback()
+            return _failed(exc)
+    return response
+
+
+def update_account(call: Call, user_id: str, change: Callable[[Session, UUID, UUID, object], None]) -> JSONResponse:
+    actor = _actor(call)
+    if isinstance(actor, JSONResponse):
+        return actor
+    target = _uuid(user_id)
+    if target is None:
+        return _not_found()
+    with bound_session() as db:
+        try:
+            change(db, actor, target, _json(call.body))
+            db.commit()
+        except QuotaFailed as exc:
+            db.rollback()
+            return _failed(exc)
+    return JSONResponse(status_code=200, content={"id": str(target)})
+
+
+def remove_account(call: Call, user_id: str) -> JSONResponse:
+    actor = _actor(call)
+    if isinstance(actor, JSONResponse):
+        return actor
+    target = _uuid(user_id)
+    if target is None:
+        return _not_found()
+    with bound_session() as db:
+        try:
+            delete_local(db, actor, target)
+            db.commit()
+        except QuotaFailed as exc:
+            return _failed(exc)
+    return JSONResponse(status_code=200, content={"id": str(target)})
+
+
 def read_users(call: Call) -> JSONResponse:
     actor = _actor(call)
     if isinstance(actor, JSONResponse):
@@ -235,7 +307,8 @@ def read_audit(call: Call) -> JSONResponse:
     if parsed is None:
         return _validation(fields)
     with bound_session() as db:
-        payload = audit_page(db, limit=parsed.limit, offset=parsed.offset)
+        payload = audit_page(db, limit=parsed.limit, offset=parsed.offset, actor=parsed.actor,
+                             event=parsed.event, since=parsed.since, until=parsed.until)
     return JSONResponse(status_code=200, content=payload)
 
 

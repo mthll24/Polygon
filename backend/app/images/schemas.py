@@ -24,6 +24,7 @@ _MAX_BIGINT = 9223372036854775807
 _IMAGE_KEYS = (
     "id",
     "filename",
+    "description",
     "status",
     "size_bytes",
     "upload_offset",
@@ -66,12 +67,26 @@ def error_content(
     }
 
 
-def parse_create(payload: object) -> tuple[str, int]:
+def parse_description(value: object) -> str:
+    if (
+        not isinstance(value, str)
+        or len(value) > 500
+        or "\x00" in value
+        or any(0xD800 <= ord(char) <= 0xDFFF for char in value)
+    ):
+        raise ImageFailed(
+            422, "invalid_description", "Описание должно быть текстом до 500 символов.",
+            {"field": "description"},
+        )
+    return value.strip()
+
+
+def parse_create(payload: object) -> tuple[str, int, str]:
     """Разобрать ``filename`` и ``size_bytes``. Иначе ``422`` ``invalid_archive``."""
 
     if not isinstance(payload, dict):
         _invalid("body")
-    unexpected = [key for key in payload if key not in {"filename", "size_bytes"}]
+    unexpected = [key for key in payload if key not in {"filename", "size_bytes", "description"}]
     if "filename" not in payload:
         _invalid("filename")
     if "size_bytes" not in payload:
@@ -80,7 +95,7 @@ def parse_create(payload: object) -> tuple[str, int]:
         _invalid(str(unexpected[0]))
     filename = _filename(payload.get("filename"))
     size_bytes = _size(payload.get("size_bytes"))
-    return filename, size_bytes
+    return filename, size_bytes, parse_description(payload.get("description", ""))
 
 
 def image_payload(row: Image) -> dict[str, object]:
@@ -89,6 +104,7 @@ def image_payload(row: Image) -> dict[str, object]:
     body = {
         "id": str(row.id),
         "filename": row.filename,
+        "description": row.description,
         "status": row.status,
         "size_bytes": int(row.size_bytes),
         "upload_offset": int(row.upload_offset),

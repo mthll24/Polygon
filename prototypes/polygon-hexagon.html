@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Шестиугольник «Полигон»</title>
+  <style>
+    @property --outline-progress {
+      syntax: "<number>";
+      inherits: true;
+      initial-value: 0;
+    }
+
+    @property --final-glow-strength {
+      syntax: "<number>";
+      inherits: true;
+      initial-value: 1;
+    }
+
+    :root {
+      color-scheme: dark;
+      background:
+        radial-gradient(circle at 8% 0%, rgb(43 144 217 / 22%), transparent 46%),
+        radial-gradient(circle at 100% 12%, rgb(92 78 140 / 28%), transparent 42%),
+        linear-gradient(135deg, #16222e 0%, #1f2a38 45%, #2c2538 100%);
+    }
+
+    body {
+      display: grid;
+      place-items: center;
+      min-height: 100dvh;
+      margin: 0;
+    }
+
+    .hexagon-terminal {
+      position: absolute;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .terminal-stage {
+      opacity: 0;
+    }
+
+    .terminal-prompt {
+      --typed-width: 0px;
+      font-size: 11.9px;
+      font-weight: 400;
+      transform: translateX(calc(var(--typed-width) / -2));
+    }
+
+    .terminal-prompt text {
+      dominant-baseline: central;
+    }
+
+    .terminal-command {
+      clip-path: inset(0 calc(100% - var(--typed-width)) 0 0) fill-box;
+    }
+
+    .terminal-logs {
+      font-size: 4.75px;
+    }
+
+    .hexagon-contour,
+    .hexagon-layer,
+    .hexagon-ink {
+      position: absolute;
+      inset: 0;
+    }
+
+    .hexagon-ink {
+      overflow: hidden;
+      mask-image: url(#hexagon-outline);
+      mask-repeat: no-repeat;
+    }
+
+    .hexagon-ink::before {
+      position: absolute;
+      inset: -70%;
+      content: "";
+      background: conic-gradient(
+        #22d3ee 0deg,
+        #3b82f6 70deg,
+        #7c3aed 140deg,
+        #d946ef 210deg,
+        #fb923c 280deg,
+        #22d3ee 360deg
+      );
+    }
+
+    .hexagon-aura {
+      opacity: 0.72;
+      filter: blur(5px) opacity(var(--final-glow-strength));
+    }
+
+    .hexagon-bloom {
+      filter: blur(2px) opacity(var(--final-glow-strength));
+    }
+
+    .hexagon-core {
+      filter: brightness(1.45);
+    }
+
+    .hexagon {
+      --cyan-accent: #67d8f5;
+      --cyan-highlight: color-mix(in srgb, var(--cyan-accent) 72%, white);
+      --final-glow-strength: 1;
+      --foreground-opacity: 0.8;
+      --ease-out: cubic-bezier(0.2, 0, 0, 1);
+      --sequence-duration: 8s;
+      --ring-duration: 1.5s;
+      --prompt-duration: 1.65s;
+      --ring-scale: 1.5;
+      --caret-stroke-width: 0.9px;
+      --ring-morph-duration: 400ms;
+      --ring-morph-start: calc(var(--ring-duration) - var(--ring-morph-duration));
+      --caret-transform: translateY(5px) scaleY(0.001);
+      --prompt-start: var(--ring-duration);
+      --prompt-overlap: 80ms;
+      --logs-start: calc(var(--prompt-start) + var(--prompt-duration) + var(--prompt-overlap));
+      --eye-rise-duration: 1s;
+      --eye-stagger: 120ms;
+      --eye-blink-wait: 700ms;
+      --eye-blink-duration: 330ms;
+      --eye-blink-interval: 3s;
+      --eye-blink-start: calc(var(--sequence-duration) - var(--eye-blink-duration));
+      --final-fade-start: calc(var(--sequence-duration) + 2 * var(--eye-blink-interval));
+      --eyes-start: calc(var(--eye-blink-start) - var(--eye-blink-wait) - var(--eye-rise-duration) - var(--eye-stagger));
+      --flash-duration: 150ms;
+      --fill-end: calc(var(--eyes-start) - var(--flash-duration));
+      --logs-end: calc(var(--fill-end) - 100ms);
+      --logs-visible-duration: calc(var(--logs-end) - var(--logs-start));
+      --fill-duration: calc(var(--fill-end) - var(--logs-start));
+      --contour-return-duration: 200ms;
+      --contour-return-ease: cubic-bezier(0.77, 0, 0.175, 1);
+      --enter-start: calc(var(--prompt-start) + var(--prompt-duration) * 0.905);
+      --finish-duration: 160ms;
+      position: relative;
+      width: 68px;
+      height: 60px;
+      mix-blend-mode: screen;
+    }
+
+    .terminal-content {
+      opacity: var(--foreground-opacity);
+      fill: var(--cyan-accent);
+      font-family: "Courier New", "Liberation Mono", monospace;
+    }
+
+    .terminal-cursor {
+      transform-origin: 34px 30px;
+      transform: translateX(var(--typed-width)) var(--caret-transform);
+    }
+
+    .terminal-log-stack {
+      transform-origin: 34px 30px;
+    }
+
+    .terminal-log-row {
+      text-anchor: start;
+      dominant-baseline: central;
+    }
+
+    .terminal-ring,
+    .terminal-cursor {
+      fill: none;
+      stroke: var(--cyan-accent);
+      stroke-width: var(--caret-stroke-width);
+      stroke-linecap: round;
+    }
+
+    .terminal-ring {
+      transform-origin: 34px 30px;
+      transform: scale(var(--ring-scale));
+      stroke-width: calc(var(--caret-stroke-width) * var(--ring-scale));
+    }
+
+    .ring-highlight {
+      transform-origin: 34px 30px;
+      stroke: var(--cyan-highlight);
+    }
+
+    .hexagon-effects,
+    .hexagon-progress {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      pointer-events: none;
+    }
+
+    .hexagon-effects {
+      opacity: var(--foreground-opacity);
+    }
+
+    .enter-trace {
+      opacity: 0;
+      stroke: var(--cyan-accent);
+    }
+
+    .terminal-eye {
+      --eye-start: calc(var(--eyes-start) + var(--eye-delay, 0ms));
+      transform-box: fill-box;
+      transform-origin: center;
+      fill: var(--cyan-highlight);
+    }
+
+    .eye-afterglow {
+      fill: var(--cyan-accent);
+      opacity: 0;
+      filter: blur(2.4px);
+    }
+
+    .eye-lid {
+      transform-box: fill-box;
+      transform-origin: 50% 65%;
+      filter:
+        drop-shadow(0 0 1.4px color-mix(in srgb, var(--cyan-accent) calc(85% * var(--final-glow-strength)), transparent))
+        drop-shadow(0 0 3.3px color-mix(in srgb, var(--cyan-accent) calc(65% * var(--final-glow-strength)), transparent));
+    }
+
+    .terminal-eye + .terminal-eye {
+      --eye-delay: var(--eye-stagger);
+    }
+
+    .hexagon-progress {
+      fill: none;
+      stroke: var(--cyan-accent);
+      stroke-linecap: round;
+    }
+
+    .outline-fill,
+    .outline-flash {
+      opacity: 0;
+    }
+
+    .outline-progress {
+      stroke-width: 2.7;
+      stroke-dasharray: calc(var(--outline-progress) * 1px) calc((100 - var(--outline-progress)) * 1px);
+      stroke-dashoffset: var(--outline-offset);
+    }
+
+    .outline-aura {
+      filter: blur(4px);
+    }
+
+    .outline-bloom {
+      filter: blur(1.7px);
+    }
+
+    .outline-leading-highlight {
+      stroke: color-mix(in srgb, var(--cyan-accent) 55%, white);
+      stroke-width: 3.15;
+      filter: drop-shadow(0 0 2.5px var(--cyan-accent));
+    }
+
+    .outline-highlight-tail {
+      filter: blur(0.55px);
+    }
+
+    .outline-highlight-segment {
+      --visible-length: min(var(--outline-progress), var(--trail-length));
+      stroke-dasharray: calc(var(--visible-length) * 1px) calc((100 - var(--visible-length)) * 1px);
+      stroke-dashoffset: calc(var(--outline-offset) + (var(--visible-length) - var(--outline-progress)) * 1px);
+      stroke-opacity: var(--trail-opacity, 1);
+    }
+
+    .outline-flash {
+      transform-origin: 34px 30px;
+      filter: drop-shadow(0 0 3px var(--cyan-accent));
+      stroke: var(--cyan-highlight);
+      stroke-width: 3.6;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .hexagon-ink::before {
+        animation: rotate-gradient 3600ms linear infinite;
+      }
+
+      .hexagon-aura {
+        animation: pulse-aura 2800ms cubic-bezier(0.77, 0, 0.175, 1) infinite;
+      }
+
+      .hexagon-contour {
+        animation: fade-in var(--contour-return-duration) var(--contour-return-ease) var(--eyes-start) both;
+      }
+
+      .hexagon {
+        animation:
+          finish-fill var(--flash-duration) var(--ease-out) var(--fill-end),
+          soften-final-glow 250ms var(--ease-out) var(--final-fade-start) forwards,
+          fade-out 1.5s ease-in-out var(--final-fade-start) forwards;
+      }
+
+      .outline-fill {
+        animation:
+          show-stage calc(var(--sequence-duration) - var(--logs-start)) step-end var(--logs-start),
+          fill-outline var(--fill-duration) linear var(--logs-start) forwards,
+          fade-in 160ms var(--ease-out) var(--logs-start),
+          retire-fill var(--contour-return-duration) var(--contour-return-ease) var(--eyes-start) forwards;
+      }
+
+      .outline-leading-highlight {
+        animation:
+          fade-in 140ms var(--ease-out) var(--logs-start),
+          fade-out var(--flash-duration) linear var(--fill-end) forwards;
+      }
+
+      .outline-flash {
+        animation: flash-outline var(--flash-duration) var(--ease-out) var(--fill-end);
+      }
+
+      .terminal-ring {
+        animation:
+          show-stage var(--ring-duration) step-end,
+          fade-in 160ms var(--ease-out),
+          ring-to-cursor var(--ring-morph-duration) ease-in-out var(--ring-morph-start) forwards;
+      }
+
+      .ring-highlight {
+        animation:
+          spin-indicator var(--ring-duration) linear forwards,
+          fade-out 180ms linear var(--ring-morph-start) forwards;
+      }
+
+      .terminal-prompt {
+        animation:
+          show-stage calc(var(--prompt-duration) + var(--prompt-overlap)) step-end var(--prompt-start),
+          type-command var(--prompt-duration) step-end var(--prompt-start) forwards,
+          fade-out calc(2 * var(--prompt-overlap)) linear
+            calc(var(--logs-start) - 2 * var(--prompt-overlap));
+      }
+
+      .terminal-cursor {
+        animation:
+          blink-cursor var(--prompt-duration) step-end var(--prompt-start),
+          confirm-cursor 70ms step-end var(--enter-start);
+      }
+
+      .enter-trace {
+        animation: trace-to-edge 200ms var(--ease-out) calc(var(--logs-start) - 200ms);
+      }
+
+      .terminal-logs {
+        animation: show-stage var(--logs-visible-duration) step-end var(--logs-start);
+      }
+
+      .terminal-log-stack {
+        animation:
+          advance-logs var(--logs-visible-duration) var(--ease-out) var(--logs-start) forwards,
+          fade-in 160ms var(--ease-out) var(--logs-start),
+          close-logs var(--finish-duration) linear calc(var(--logs-end) - var(--finish-duration)) forwards;
+      }
+
+      .terminal-log-row + .terminal-log-row {
+        fill-opacity: 0;
+        animation: reveal-log-row calc(var(--logs-visible-duration) * 0.0275) var(--ease-out)
+          calc(var(--logs-start) + var(--logs-visible-duration) * var(--row-offset)) forwards;
+      }
+
+      .terminal-log-marker {
+        animation: highlight-log 140ms var(--ease-out)
+          calc(var(--logs-start) + var(--logs-visible-duration) * var(--row-offset));
+      }
+
+      .terminal-eye {
+        animation: rise-eye var(--eye-rise-duration) var(--ease-out) var(--eye-start) both;
+      }
+
+      .eye-afterglow {
+        animation: light-eye 160ms var(--ease-out) var(--eye-start);
+      }
+
+      .eye-lid {
+        animation:
+          reveal-eye var(--eye-rise-duration) var(--ease-out) var(--eye-start) both,
+          blink-eyes var(--eye-blink-duration) ease-in-out var(--eye-blink-start),
+          blink-eyes var(--eye-blink-duration) ease-in-out calc(var(--eye-blink-start) + var(--eye-blink-interval)),
+          blink-eyes var(--eye-blink-duration) ease-in-out calc(var(--eye-blink-start) + 2 * var(--eye-blink-interval));
+      }
+
+      .hexagon.is-idle {
+        opacity: 0;
+      }
+
+      .hexagon.is-idle,
+      .hexagon.is-idle *,
+      .hexagon.is-idle .hexagon-ink::before {
+        animation: none;
+      }
+    }
+
+    @keyframes rotate-gradient {
+      to { transform: rotate(1turn); }
+    }
+
+    @keyframes pulse-aura {
+      50% { opacity: 1; transform: scale(1.04); }
+    }
+
+    @keyframes show-stage {
+      from { opacity: 1; }
+      to { opacity: 0; }
+    }
+
+    @keyframes blink-cursor {
+      0%, 33.333%, 66.667%, 97.5%, 100% { opacity: 1; }
+      16.667%, 50%, 92.5% { opacity: 0; }
+    }
+
+    @keyframes type-command {
+      0% { --typed-width: 0px; }
+      68% { --typed-width: 6.5px; }
+      73.5% { --typed-width: 13px; }
+      78.5% { --typed-width: 19.5px; }
+      84.5% { --typed-width: 26px; }
+      90.5%, 100% { --typed-width: 32.5px; }
+    }
+
+    @keyframes advance-logs {
+      0%, 9% { transform: translateY(0); }
+      11.75%, 21.5% { transform: translateY(-2.5px); }
+      24.25%, 33.5% { transform: translateY(-5px); }
+      36.25%, 47.5% { transform: translateY(-7.5px); }
+      50.25%, 60.5% { transform: translateY(-10px); }
+      63.25%, 74.75% { transform: translateY(-12.5px); }
+      77.5%, 100% { transform: translateY(-15px); }
+    }
+
+    @keyframes spin-indicator {
+      to { transform: rotate(1.5turn); }
+    }
+
+    @keyframes confirm-cursor {
+      from, to { opacity: 1; stroke: var(--cyan-highlight); }
+    }
+
+    @keyframes trace-to-edge {
+      from { opacity: 0.85; stroke-dashoffset: 28; }
+      70% { opacity: 0.85; }
+      to { opacity: 0; stroke-dashoffset: -96; }
+    }
+
+    @keyframes fill-outline {
+      to { --outline-progress: 100; }
+    }
+
+    @keyframes retire-fill {
+      from { opacity: 1; }
+      to { opacity: 0; }
+    }
+
+    @keyframes finish-fill {
+      0%, 100% { translate: 0 0; }
+      25% { translate: 1px -0.35px; }
+      55% { translate: -0.65px 0.25px; }
+      80% { translate: 0.2px 0; }
+    }
+
+    @keyframes flash-outline {
+      0%, 100% { opacity: 0; scale: 1; }
+      24% { opacity: 0.88; scale: 1.035; }
+      52% { opacity: 0.3; scale: 1.015; }
+      66% { opacity: 0.52; scale: 1.018; }
+    }
+
+    @keyframes rise-eye {
+      0% { transform: translateY(8px) scale(0.82); }
+      75% { transform: translateY(-1.25px) scale(1.03); }
+      100% { transform: none; }
+    }
+
+    @keyframes light-eye {
+      0%, 100% { opacity: 0; }
+      30% { opacity: 0.72; }
+      65% { opacity: 0.38; }
+    }
+
+    @keyframes reveal-eye {
+      0%, 8% { opacity: 0; }
+      55%, 100% { opacity: 1; }
+    }
+
+    @keyframes blink-eyes {
+      0%, 43.9394%, 51.5152%, 100% { transform: scaleY(1); }
+      16.6667%, 66.6667% { transform: scaleY(0.08); }
+    }
+
+    @keyframes soften-final-glow {
+      to { --final-glow-strength: 0.7; }
+    }
+
+    @keyframes fade-out {
+      to { opacity: 0; }
+    }
+
+    @keyframes reveal-log-row {
+      to { fill-opacity: 1; }
+    }
+
+    @keyframes highlight-log {
+      from { fill: var(--cyan-highlight); }
+    }
+
+    @keyframes close-logs {
+      to { opacity: 0; scale: 0.95; }
+    }
+
+    @keyframes fade-in {
+      from { opacity: 0; }
+    }
+
+    @keyframes ring-to-cursor {
+      to {
+        transform: var(--caret-transform);
+        stroke-width: var(--caret-stroke-width);
+      }
+    }
+
+  </style>
+</head>
+<body>
+  <main class="hexagon" role="img" aria-label="Шестиугольник с анимацией запуска и двумя мигающими глазами">
+    <svg class="hexagon-terminal" viewBox="0 0 68 60" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs>
+        <path id="hexagon-shape" pathLength="100"
+          d="M 64.022 26 A 8 8 0 0 1 64.022 34
+             L 52.475 54 A 8 8 0 0 1 45.547 58
+             L 22.453 58 A 8 8 0 0 1 15.525 54
+             L 3.978 34 A 8 8 0 0 1 3.978 26
+             L 15.525 6 A 8 8 0 0 1 22.453 2
+             L 45.547 2 A 8 8 0 0 1 52.475 6
+             L 64.022 26 Z" />
+        <mask id="hexagon-outline" maskUnits="userSpaceOnUse" x="0" y="0" width="68" height="60">
+          <use href="#hexagon-shape" fill="none" stroke="white" stroke-width="3" stroke-linejoin="round" />
+        </mask>
+        <clipPath id="hexagon-interior">
+          <use href="#hexagon-shape" />
+        </clipPath>
+        <clipPath id="terminal-log-area">
+          <rect x="0" y="11.333" width="68" height="37.334" />
+        </clipPath>
+      </defs>
+      <g class="terminal-content" clip-path="url(#hexagon-interior)">
+        <g class="terminal-stage terminal-prompt">
+          <circle class="terminal-cursor" cx="34" cy="30" r="3.1" vector-effect="non-scaling-stroke" />
+          <text class="terminal-command" x="30.75" y="30" textLength="32.5" lengthAdjust="spacingAndGlyphs">start</text>
+        </g>
+        <g class="terminal-stage terminal-logs" clip-path="url(#terminal-log-area)">
+          <g class="terminal-log-stack">
+            <text class="terminal-log-row" x="34" y="30" style="--row-offset: 0"><tspan class="terminal-log-marker">[OK]</tspan> boot</text>
+            <text class="terminal-log-row" x="34" y="35" style="--row-offset: 0.09"><tspan class="terminal-log-marker">[OK]</tspan> config</text>
+            <text class="terminal-log-row" x="34" y="40" style="--row-offset: 0.215"><tspan class="terminal-log-marker">[OK]</tspan> network</text>
+            <text class="terminal-log-row" x="34" y="45" style="--row-offset: 0.335"><tspan class="terminal-log-marker">[OK]</tspan> image</text>
+            <text class="terminal-log-row" x="34" y="50" style="--row-offset: 0.475"><tspan class="terminal-log-marker">[OK]</tspan> routes</text>
+            <text class="terminal-log-row" x="34" y="55" style="--row-offset: 0.605"><tspan class="terminal-log-marker">[OK]</tspan> health</text>
+            <text class="terminal-log-row" x="34" y="60" style="--row-offset: 0.7475"><tspan class="terminal-log-marker">[OK]</tspan> ready</text>
+          </g>
+        </g>
+      </g>
+    </svg>
+    <div class="hexagon-contour">
+      <span class="hexagon-layer hexagon-aura" aria-hidden="true"><span class="hexagon-ink"></span></span>
+      <span class="hexagon-layer hexagon-bloom" aria-hidden="true"><span class="hexagon-ink"></span></span>
+      <span class="hexagon-layer hexagon-core" aria-hidden="true"><span class="hexagon-ink"></span></span>
+    </div>
+    <svg class="hexagon-effects" viewBox="0 0 68 60" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <g class="terminal-stage terminal-ring">
+        <circle cx="34" cy="30" r="3.1" vector-effect="non-scaling-stroke" />
+        <circle class="ring-highlight" cx="34" cy="30" r="3.1" pathLength="100"
+          stroke-dasharray="24 76" vector-effect="non-scaling-stroke" />
+      </g>
+      <path class="enter-trace" d="M 50.25 35 Q 54 47 45.5 58" pathLength="100" fill="none"
+        stroke-width="1.1" stroke-linecap="round" stroke-dasharray="28 100" />
+      <g class="terminal-eye">
+        <circle class="eye-afterglow" cx="26" cy="23.5" r="4.2" />
+        <rect class="eye-lid" x="22.64" y="17.35" width="6.72" height="12.3" rx="3.36" />
+      </g>
+      <g class="terminal-eye">
+        <circle class="eye-afterglow" cx="42" cy="23.5" r="4.2" />
+        <rect class="eye-lid" x="38.64" y="17.35" width="6.72" height="12.3" rx="3.36" />
+      </g>
+    </svg>
+    <svg class="hexagon-progress" viewBox="0 0 68 60" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <g class="outline-fill">
+        <use class="outline-progress outline-aura" href="#hexagon-shape" />
+        <use class="outline-progress outline-bloom" href="#hexagon-shape" />
+        <use class="outline-progress" href="#hexagon-shape" />
+        <g class="outline-leading-highlight">
+          <g class="outline-highlight-tail">
+            <use class="outline-highlight-segment" href="#hexagon-shape" style="--trail-length: 12; --trail-opacity: 0.025" />
+            <use class="outline-highlight-segment" href="#hexagon-shape" style="--trail-length: 10.75; --trail-opacity: 0.035" />
+            <use class="outline-highlight-segment" href="#hexagon-shape" style="--trail-length: 9.5; --trail-opacity: 0.045" />
+            <use class="outline-highlight-segment" href="#hexagon-shape" style="--trail-length: 8.25; --trail-opacity: 0.075" />
+            <use class="outline-highlight-segment" href="#hexagon-shape" style="--trail-length: 7; --trail-opacity: 0.075" />
+            <use class="outline-highlight-segment" href="#hexagon-shape" style="--trail-length: 5.75; --trail-opacity: 0.1" />
+            <use class="outline-highlight-segment" href="#hexagon-shape" style="--trail-length: 4.5; --trail-opacity: 0.13" />
+            <use class="outline-highlight-segment" href="#hexagon-shape" style="--trail-length: 3.25; --trail-opacity: 0.2" />
+            <use class="outline-highlight-segment" href="#hexagon-shape" style="--trail-length: 2; --trail-opacity: 0.22" />
+          </g>
+          <use class="outline-highlight-segment" href="#hexagon-shape" style="--trail-length: 1.15" />
+        </g>
+      </g>
+      <use class="outline-flash" href="#hexagon-shape" />
+    </svg>
+  </main>
+  <script>
+    const hexagon = document.querySelector('.hexagon');
+    const outline = document.querySelector('#hexagon-shape');
+    // The path starts half a rounded corner before the first vertex.
+    const firstVertex = 100 * (Math.PI * 8 / 6) / outline.getTotalLength();
+
+    document.fonts.ready.then(() => {
+      const stack = hexagon.querySelector('.terminal-log-stack');
+      const { x, width } = stack.getBBox();
+      const offset = 34 - x - width / 2;
+      for (const row of stack.children) {
+        row.setAttribute('transform', `translate(${offset} 0)`);
+      }
+    });
+
+    function startCycle() {
+      const randomVertex = Math.floor(Math.random() * 6);
+      hexagon.style.setProperty('--outline-offset', `${-(firstVertex + randomVertex * 100 / 6)}px`);
+      hexagon.classList.remove('is-idle');
+    }
+
+    hexagon.addEventListener('animationend', (event) => {
+      if (event.target === hexagon && event.animationName === 'fade-out') {
+        hexagon.classList.add('is-idle');
+        setTimeout(startCycle, 1000);
+      }
+    });
+
+    startCycle();
+  </script>
+</body>
+</html>

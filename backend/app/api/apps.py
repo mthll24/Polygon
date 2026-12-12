@@ -6,16 +6,20 @@ import json
 from uuid import UUID
 
 from fastapi import APIRouter, Request, WebSocket
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 
 from app.auth.cookies import COOKIE_NAME
-from app.runtime.app_database import read_app_database
+from app.runtime.app_database import open_sqlite_snapshot, read_app_database
+from app.runtime.dashboard import configure, monitoring
 from app.runtime.db_tunnel import issue_database_tunnel, serve_database_socket
 from app.runtime.logs import LogsUnavailable
 from app.runtime.service import (
     AppFailed,
     admin_delete_app,
     admin_stop_app,
+    app_url,
     create_app,
     delete_app,
     get_app,
@@ -23,6 +27,7 @@ from app.runtime.service import (
     list_apps,
     read_app_logs,
     replace_app_image,
+    resize_app,
     restart_app,
     start_app,
     stop_app,
@@ -35,7 +40,7 @@ router = APIRouter()
 async def post_app(request: Request) -> JSONResponse:
     body = await _json(request)
     try:
-        payload = create_app(_session_id(request), body)
+        payload = await run_in_threadpool(create_app, _session_id(request), body)
     except AppFailed as exc:
         return _error(exc)
     return JSONResponse(status_code=201, content=payload)
@@ -47,12 +52,56 @@ def get_apps(request: Request) -> JSONResponse:
         payload = list_apps(_session_id(request))
     except AppFailed as exc:
         return _error(exc)
-    return JSONResponse(status_code=200, content=payload)
+    return JSONResponse(status_code=200, content=payload, headers={"X-App-URL": app_url("{slug}")})
+
+
+@router.get("/api/apps/{app_id}/monitoring")
+def get_monitoring(app_id: str, request: Request, period: str = "15m") -> JSONResponse:
+    return _call(lambda: monitoring(_session_id(request), app_id, period))
+
+
+@router.patch("/api/apps/{app_id}/settings")
+async def patch_settings(app_id: str, request: Request) -> JSONResponse:
+    body = await _json(request)
+    return await run_in_threadpool(_call, lambda: configure(_session_id(request), app_id, body))
+
+
+@router.patch("/api/apps/{app_id}/resources")
+async def patch_resources(app_id: str, request: Request) -> JSONResponse:
+    body = await _json(request)
+    return await run_in_threadpool(_call, lambda: resize_app(_session_id(request), app_id, body))
 
 
 @router.get("/api/apps/{app_id}/database")
 def get_app_database(app_id: str, request: Request) -> JSONResponse:
     return _call(lambda: read_app_database(_session_id(request), app_id))
+
+
+@router.get("/api/apps/{app_id}/database/download")
+def download_app_database(app_id: str, request: Request) -> Response:
+    try:
+        prefix, snapshot = open_sqlite_snapshot(_session_id(request), app_id)
+    except AppFailed as exc:
+        return _error(exc)
+    headers = {
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": f'attachment; filename="{UUID(app_id)}.sqlite"',
+    }
+    if snapshot.length is not None:
+        headers["Content-Length"] = str(snapshot.length + len(prefix))
+
+    def chunks():
+        with snapshot:
+            yield prefix
+            yield from iter(lambda: snapshot.read(65536), b"")
+
+    return StreamingResponse(
+        chunks(),
+        media_type="application/octet-stream",
+        headers=headers,
+        background=BackgroundTask(snapshot.close),
+    )
 
 
 @router.post("/api/apps/{app_id}/database/tunnel")
@@ -101,7 +150,7 @@ def post_restart(app_id: str, request: Request) -> JSONResponse:
 @router.put("/api/apps/{app_id}/image")
 async def put_image(app_id: str, request: Request) -> JSONResponse:
     body = await _json(request)
-    return _call(lambda: replace_app_image(_session_id(request), app_id, body))
+    return await run_in_threadpool(_call, lambda: replace_app_image(_session_id(request), app_id, body))
 
 
 @router.delete("/api/apps/{app_id}")

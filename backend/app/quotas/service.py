@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
@@ -14,12 +14,13 @@ from app import audit
 from app.audit import AuditEvent
 from app.auth.models import User
 from app.db import db_now, is_postgresql, use_session
+from app.images.usage import image_usage
 from app.nginx.body_limit import cabinet_client_max_body_size
 from app.nginx.jobs import enqueue_nginx_reload
 from app.quotas.directory_size import directory_size
 from app.quotas.effective import effective_limits
 from app.quotas.jobs import enqueue_quota_apply
-from app.quotas.models import QuotaProfile, UserQuotaOverride
+from app.quotas.models import Job, QuotaProfile, UserQuotaOverride
 from app.quotas.paths import volume_path
 from app.quotas.schemas import (
     CONFLICT_MESSAGE,
@@ -35,6 +36,8 @@ from app.quotas.schemas import (
     user_card_payload,
     user_list_payload,
 )
+from app.runtime.models import App
+from app.runtime.usage import RESOURCE_FIELDS, app_usage, assigned, holds_resources, reserved
 
 
 class QuotaFailed(Exception):
@@ -143,6 +146,25 @@ def create_profile(
         return profile_payload(profile)
 
 
+def _check_allocations(db, user, before, after):
+    reduced = [key for key in after if key in before and after[key] < before[key]]
+    if not any(key.startswith(("cpu_", "memory_")) for key in reduced):
+        return
+    running = list(db.scalars(select(App).where(App.user_id == user.id, holds_resources())))
+    if any(app.cpu_millicores is None for app in running):
+        raise QuotaFailed(409, "conflict", f"{user.username}: воркер уточняет лимиты контейнеров")
+    for index, (key, unit) in enumerate(zip(RESOURCE_FIELDS, ("мCPU", "байт памяти"))):
+        def reject(used, limit, label):
+            if used > limit:
+                message = f"{label}: нужно освободить {used - limit} {unit}"
+                raise QuotaFailed(409, "quota_shrink_rejected", message)
+        if key + "_total" in reduced:
+            reject(sum(reserved(a, before)[index] for a in running), after[key + "_total"], user.username)
+        if key + "_per_app" in reduced:
+            for app in running:
+                reject(reserved(app, before)[index], after[key + "_per_app"], f"{user.username} / {app.slug}")
+
+
 def update_profile(
     db: Session,
     profile_id: UUID,
@@ -163,6 +185,17 @@ def update_profile(
         inheritors: list[User] = []
         if disk_changed:
             inheritors = _inheritors_or_reject(db, profile.id, new_disk)
+        users = db.scalars(select(User).where(User.quota_profile_id == profile.id, User.deleted_at.is_(None))
+                           .order_by(User.id).with_for_update())
+        for user in users:
+            before = effective_limits(user)
+            override = db.get(UserQuotaOverride, user.id)
+            after = {**before, **{key: int(changes[key]) for key in LIMIT_KEYS if key in changes
+                                 and (override is None or getattr(override, key) is None)}}
+            if before != after:
+                _check_allocations(db, user, before, after)
+                record_audit(db, actor_id=actor_id, action="quota.inherited", object_type="user",
+                             object_id=user.id, details={"previous": before, "limits": after})
         if "name" in changes:
             profile.name = str(changes["name"])
         for key in LIMIT_KEYS:
@@ -232,6 +265,15 @@ def set_default_profile(db: Session, profile_id: UUID, actor_id: UUID) -> dict[s
         return profile_payload(refreshed)
 
 
+def remove_user_quota(db: Session, user_id: UUID) -> None:
+    previous_body = _image_body_limit(db)
+    db.execute(delete(UserQuotaOverride).where(UserQuotaOverride.user_id == user_id))
+    db.execute(delete(Job).where(
+        Job.kind == "quota.apply", Job.object_id == user_id, Job.status == "pending"
+    ))
+    _enqueue_body_limit(db, previous_body)
+
+
 def set_user_quota(
     db: Session,
     user_id: UUID,
@@ -243,16 +285,20 @@ def set_user_quota(
 
     with use_session(db):
         previous_body = _image_body_limit(db)
-        user = db.scalar(_lock(select(User).where(User.id == user_id), db))
+        profile = db.scalar(_lock(select(QuotaProfile).where(QuotaProfile.id == profile_id), db))
+        user = db.scalar(_lock(select(User).where(User.id == user_id, User.deleted_at.is_(None)), db))
         if user is None:
             raise QuotaFailed(404, "not_found", NOT_FOUND_MESSAGE)
-        profile = db.get(QuotaProfile, profile_id)
         if profile is None:
             raise QuotaFailed(404, "not_found", NOT_FOUND_MESSAGE)
         override = db.scalar(
             _lock(select(UserQuotaOverride).where(UserQuotaOverride.user_id == user_id), db)
         )
-        old_disk = effective_limits(user)["disk_bytes"]
+        previous_overrides = overrides_payload(override)
+        before = effective_limits(user)
+        old_disk = before["disk_bytes"]
+        after = {key: getattr(profile, key) if overrides[key] is None else overrides[key] for key in LIMIT_KEYS}
+        _check_allocations(db, user, before, after)
         raw_disk = overrides["disk_bytes"]
         new_disk = int(profile.disk_bytes) if raw_disk is None else int(raw_disk)
         used = directory_size(volume_path(user))
@@ -278,6 +324,8 @@ def set_user_quota(
             object_type="user",
             object_id=user.id,
             details={
+                "previous": before,
+                "previous_overrides": previous_overrides,
                 "profile_id": str(user.quota_profile_id),
                 "overrides": overrides_payload(override),
                 "limits": limits,
@@ -314,7 +362,7 @@ def list_users(db: Session) -> list[dict[str, object]]:
     items: list[dict[str, object]] = []
     for user, profile, override in _user_rows(db, None):
         used = directory_size(volume_path(user))
-        items.append(user_list_payload(user, profile, override, used))
+        items.append({**user_list_payload(user, profile, override, used), "account_type": user.account_type})
     return items
 
 
@@ -324,15 +372,43 @@ def user_card(db: Session, user_id: UUID) -> dict[str, object]:
         raise QuotaFailed(404, "not_found", NOT_FOUND_MESSAGE)
     user, profile, override = found[0]
     used = directory_size(volume_path(user))
-    return user_card_payload(user, profile, override, used, effective_limits(user))
+    limits = effective_limits(user)
+    with use_session(db):
+        image_count, image_bytes = image_usage(user.id)
+        usage = {**app_usage(user), "images": image_count, "image_bytes": image_bytes, "disk_bytes": used}
+    card = user_card_payload(user, profile, override, used, limits, usage)
+    apps = db.scalars(select(App).where(App.user_id == user.id).order_by(App.slug))
+    card["account_type"] = user.account_type
+    card["applications"] = [{"slug": a.slug, "status": a.runtime_status,
+        "cpu_millicores": assigned(a, limits)[0], "memory_bytes": assigned(a, limits)[1],
+        "allocated": a.desired_state == "running" or a.runtime_status in ("starting", "running", "stopping")} for a in apps]
+    events = db.execute(select(AuditEvent, User.username).outerjoin(User, User.id == AuditEvent.actor_id)
+        .where(AuditEvent.object_type == "user", AuditEvent.object_id == user.id,
+               AuditEvent.action.in_(("quota.assigned", "quota.inherited")))
+        .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()))
+    card["history"] = [{"date": format_created_at(event.created_at), "actor": actor or "Система",
+                        "previous": event.details.get("previous"), "limits": event.details.get("limits"),
+                        "action": event.action, "previous_overrides": event.details.get("previous_overrides"),
+                        "overrides": event.details.get("overrides")} for event, actor in events]
+    return card
 
 
-def audit_page(db: Session, *, limit: int, offset: int) -> dict[str, object]:
-    total = int(db.scalar(select(func.count()).select_from(AuditEvent)) or 0)
+def audit_page(
+    db: Session, *, limit: int, offset: int, actor: str | None = None,
+    event: str | None = None, since: datetime | None = None, until: datetime | None = None,
+) -> dict[str, object]:
+    query = select(AuditEvent, User.username).outerjoin(User, User.id == AuditEvent.actor_id)
+    if actor:
+        query = query.where(User.username.icontains(actor.strip(), autoescape=True))
+    if event:
+        query = query.where(AuditEvent.action == event)
+    if since:
+        query = query.where(AuditEvent.created_at >= since)
+    if until:
+        query = query.where(AuditEvent.created_at < until)
+    total = int(db.scalar(select(func.count()).select_from(query.subquery())) or 0)
     rows = db.execute(
-        select(AuditEvent, User.username)
-        .outerjoin(User, User.id == AuditEvent.actor_id)
-        .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+        query.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
         .offset(offset)
         .limit(limit)
     ).all()
@@ -391,7 +467,7 @@ def _name_taken(db: Session, name: str, profile_id: UUID | None) -> bool:
 
 def _inheritors_or_reject(db: Session, profile_id: UUID, new_disk: int) -> list[User]:
     users = list(
-        db.scalars(_lock(select(User).where(User.quota_profile_id == profile_id), db))
+        db.scalars(_lock(select(User).where(User.quota_profile_id == profile_id, User.deleted_at.is_(None)), db))
     )
     if not users:
         return []
@@ -435,6 +511,7 @@ def _user_rows(
         select(User, QuotaProfile, UserQuotaOverride)
         .join(QuotaProfile, QuotaProfile.id == User.quota_profile_id)
         .outerjoin(UserQuotaOverride, UserQuotaOverride.user_id == User.id)
+        .where(User.deleted_at.is_(None))
         .order_by(User.username, User.id)
     )
     if user_id is not None:

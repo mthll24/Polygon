@@ -1,5 +1,6 @@
 import { apiJson, apiRequest, readResponseBody } from "./client";
-import type { App, AppDatabase, CreateAppInput, DatabaseTunnel, Image, Me } from "./types";
+import type { Monitoring, SettingsPatch } from "./types";
+import type { App, AppDatabase, CreateAppInput, DatabaseTunnel, Image, Me, Resources } from "./types";
 
 export type ApiSuccess<T> = {
   ok: true;
@@ -83,10 +84,10 @@ export function listImages(): Promise<ApiResult<Image[]>> {
   return sendGet<Image[]>("/api/images");
 }
 
-export async function createImage(filename: string, sizeBytes: number): Promise<ApiResult<CreatedImage>> {
+export async function createImage(filename: string, sizeBytes: number, description = ""): Promise<ApiResult<CreatedImage>> {
   const response = await apiJson("/api/images", {
     method: "POST",
-    body: JSON.stringify({ filename, size_bytes: sizeBytes }),
+    body: JSON.stringify({ filename, size_bytes: sizeBytes, description: description || undefined }),
   });
   const body = await readResponseBody(response);
   if (!response.ok) {
@@ -103,16 +104,23 @@ export async function createImage(filename: string, sizeBytes: number): Promise<
   };
 }
 
+export function updateImageDescription(id: string, description: string): Promise<ApiResult<Image>> {
+  return sendJson<Image>(`/api/images/${encodeURIComponent(id)}`, "PATCH", { description });
+}
+
 export function deleteImage(id: string): Promise<ApiResult<null>> {
   return sendEmpty(`/api/images/${encodeURIComponent(id)}`, "DELETE");
 }
 
-export function listApps(): Promise<ApiResult<App[]>> {
-  return sendGet<App[]>("/api/apps");
+export async function listApps(): Promise<ApiResult<App[]> & { template?: string }> {
+  const response = await apiRequest("/api/apps");
+  return { ...await jsonResult<App[]>(response), template: response.headers.get("X-App-URL") ?? undefined };
 }
 
 export function createApp(body: CreateAppInput): Promise<ApiResult<App>> {
   return sendJson<App>("/api/apps", "POST", {
+    cpu_millicores: body.cpu_millicores,
+    memory_bytes: body.memory_bytes,
     image_id: body.image_id,
     slug: body.slug,
     container_port: body.container_port,
@@ -121,8 +129,24 @@ export function createApp(body: CreateAppInput): Promise<ApiResult<App>> {
   });
 }
 
+export function resizeApp(id: string, resources: Resources): Promise<ApiResult<App>> {
+  return sendJson<App>(appItemPath(id, "/resources"), "PATCH", resources);
+}
+
+export function updateSettings(id: string, patch: SettingsPatch) {
+  return sendJson<App>(appItemPath(id, "/settings"), "PATCH", patch);
+}
+
+export function getMonitoring(id: string, period: string) {
+  return sendGet<Monitoring>(appItemPath(id, "/monitoring") + "?period=" + encodeURIComponent(period));
+}
+
 export function getApp(id: string): Promise<ApiResult<App>> {
   return sendGet<App>(appItemPath(id));
+}
+
+export function databaseDownloadPath(id: string): string {
+  return appItemPath(id, "/database/download");
 }
 
 export function getAppDatabase(id: string): Promise<ApiResult<AppDatabase>> {

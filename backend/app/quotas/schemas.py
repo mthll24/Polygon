@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -100,10 +101,6 @@ class OverridesOut(_Strict):
     max_image_bytes: int | None
 
 
-class DiskUsedOut(_Strict):
-    disk_bytes: int
-
-
 class UserListOut(_Strict):
     id: UUID
     username: str
@@ -118,7 +115,7 @@ class UserListOut(_Strict):
 
 class UserCardOut(UserListOut):
     limits: LimitsOut
-    used: DiskUsedOut
+    used: UsedOut
 
 
 class QuotaPutOut(_Strict):
@@ -143,6 +140,10 @@ class QuotaPut:
 class AuditQuery:
     limit: int
     offset: int
+    actor: str | None = None
+    event: str | None = None
+    since: datetime | None = None
+    until: datetime | None = None
 
 
 def parse_profile_create(payload: object) -> tuple[NewProfile | None, dict[str, str]]:
@@ -227,13 +228,33 @@ def parse_audit_query(pairs: list[tuple[str, str]]) -> tuple[AuditQuery | None, 
         grouped.setdefault(key, []).append(value)
     fields: dict[str, str] = {}
     for key in grouped:
-        if key not in {"limit", "offset"}:
+        if key in {"actor", "event", "since", "until"}:
+            values = grouped[key]
+            if len(values) != 1 or not values[0].strip() or len(values[0]) > 256 or "\x00" in values[0]:
+                fields[key] = "invalid"
+        elif key not in {"limit", "offset"}:
             fields[key] = "unexpected"
     limit = _query_limit(grouped.get("limit"), fields)
     offset = _query_offset(grouped.get("offset"), fields)
+    def timestamp(key: str) -> datetime | None:
+        if key not in grouped:
+            return None
+        try:
+            value = datetime.fromisoformat(grouped[key][0])
+            if value.tzinfo is not None:
+                return value.astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            pass
+        fields[key] = "invalid"
+        return None
+
+    since, until = timestamp("since"), timestamp("until")
+    if since and until and since >= until:
+        fields["until"] = "invalid"
     if fields:
         return None, fields
-    return AuditQuery(limit=limit, offset=offset), {}
+    return AuditQuery(limit, offset, grouped.get("actor", [None])[0],
+                      grouped.get("event", [None])[0], since, until), {}
 
 
 def quota_payload(limits: dict[str, int], used: dict[str, int]) -> dict[str, object]:
@@ -290,6 +311,7 @@ def user_card_payload(
     override: object | None,
     disk_bytes_used: int,
     limits: dict[str, int],
+    used: dict[str, int],
 ) -> dict[str, object]:
     return UserCardOut(
         id=user.id,
@@ -302,7 +324,7 @@ def user_card_payload(
         overrides=OverridesOut(**overrides_payload(override)),
         disk_bytes_used=int(disk_bytes_used),
         limits=LimitsOut(**limits),
-        used=DiskUsedOut(disk_bytes=int(disk_bytes_used)),
+        used=UsedOut(**used),
     ).model_dump(mode="json")
 
 

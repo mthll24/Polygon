@@ -7,8 +7,10 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -70,6 +72,17 @@ class App(Base):
         JSON().with_variant(JSONB(), "postgresql"),
         nullable=False,
     )
+    cpu_millicores: Mapped[int | None] = mapped_column(BigInteger)
+    memory_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    pending_cpu: Mapped[int | None] = mapped_column(BigInteger)
+    pending_memory: Mapped[int | None] = mapped_column(BigInteger)
+    resource_error: Mapped[str | None] = mapped_column(Text)
+    health_path: Mapped[str | None] = mapped_column(Text)
+    auto_restart: Mapped[bool] = mapped_column(default=True, server_default="true")
+    settings_version: Mapped[int] = mapped_column(default=0, server_default="0")
+    last_exit_code: Mapped[int | None]
+    failure_reason: Mapped[str | None]
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     desired_state: Mapped[str] = mapped_column(Text, nullable=False)
     runtime_status: Mapped[str] = mapped_column(Text, nullable=False)
     restart_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -83,3 +96,20 @@ class App(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class AppSample(Base):
+    __tablename__ = "app_samples"
+    __table_args__ = (Index("ix_app_samples_at", "at"),)
+
+    app_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("apps.id", ondelete="CASCADE"), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    cpu: Mapped[float | None] = mapped_column(Float)
+    memory: Mapped[int | None] = mapped_column(BigInteger)
+    disk: Mapped[int | None] = mapped_column(BigInteger)
+    rx: Mapped[float | None] = mapped_column(Float)
+    tx: Mapped[float | None] = mapped_column(Float)
+    health: Mapped[str]
+    http_status: Mapped[int | None]
+    latency_ms: Mapped[int | None]
+    version: Mapped[int]

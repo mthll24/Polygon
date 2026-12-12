@@ -8,6 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from app import audit
 from app.auth.cookies import COOKIE_NAME, clear_session, set_session
@@ -48,10 +49,10 @@ async def post_session(request: Request) -> Response:
         return JSONResponse(status_code=403, content=error_body("forbidden", HEADER_MESSAGE))
     body = await _read_body(request)
     if not body.ok:
-        _record_invalid_body(body.username)
+        await run_in_threadpool(_record_invalid_body, body.username)
         return JSONResponse(status_code=401, content=error_body("unauthenticated", BAD_PASSWORD))
     try:
-        row = login(body.username, body.password)
+        row = await run_in_threadpool(login, body.username, body.password)
     except AccessError as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code, exc.message))
     response = Response(status_code=204)

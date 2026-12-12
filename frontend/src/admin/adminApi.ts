@@ -33,12 +33,12 @@ export const QUOTA_LABELS: Record<QuotaField, string> = {
   max_apps: "Приложений",
   max_running_apps: "Запущенных",
   cpu_millicores_per_app: "CPU на приложение, миллиядра",
-  memory_bytes_per_app: "Память на приложение, Мбайт",
+  memory_bytes_per_app: "Память на приложение, МиБ",
   cpu_millicores_total: "CPU суммарно, миллиядра",
-  memory_bytes_total: "Память суммарно, Мбайт",
-  disk_bytes: "Диск, Мбайт",
+  memory_bytes_total: "Память суммарно, МиБ",
+  disk_bytes: "Диск, МиБ",
   max_images: "Образов",
-  max_image_bytes: "Размер образа, Мбайт",
+  max_image_bytes: "Размер образа, МиБ",
 };
 
 export type QuotaProfile = {
@@ -48,6 +48,7 @@ export type QuotaProfile = {
 } & QuotaNumbers;
 
 export type AdminUser = {
+  account_type?: "ad" | "local" | "emergency";
   id: string;
   username: string;
   display_name: string;
@@ -59,7 +60,24 @@ export type AdminUser = {
   disk_bytes_used: number;
 };
 
+export type AccountRole = "user" | "admin";
+
+export type UserCard = AdminUser & {
+  account_type: "local" | "ad" | "emergency";
+  limits: QuotaNumbers;
+  used: { cpu_millicores: number; memory_bytes: number; apps: number; images: number; disk_bytes: number };
+  applications: { slug: string; status: string; allocated: boolean; cpu_millicores: number; memory_bytes: number }[];
+  history: { date: string; actor: string; previous: QuotaNumbers | null; limits: QuotaNumbers | null; action: string; previous_overrides?: QuotaOverrides | null; overrides?: QuotaOverrides | null }[];
+};
+
+export const QUOTA_GROUPS = [
+  { title: "Пул пользователя", fields: ["cpu_millicores_total", "memory_bytes_total"] },
+  { title: "Одно приложение", fields: ["cpu_millicores_per_app", "memory_bytes_per_app"] },
+  { title: "Приложения и хранилище", fields: ["max_apps", "max_running_apps", "disk_bytes", "max_images", "max_image_bytes"] },
+] as const;
+
 export type AdminApp = {
+  user_id?:string;
   id: string;
   owner_username: string;
   slug: string;
@@ -68,6 +86,8 @@ export type AdminApp = {
 };
 
 export type AdminImage = {
+  owner_id?:string;
+  filename?:string;
   id: string;
   owner_username: string;
   status: string;
@@ -332,6 +352,7 @@ function readUser(value: unknown): AdminUser | null {
     profile_name: value.profile_name,
     overrides,
     disk_bytes_used: disk,
+    account_type: value.account_type === "local" || value.account_type === "emergency" ? value.account_type : "ad",
   };
 }
 
@@ -348,6 +369,7 @@ function readApp(value: unknown): AdminApp | null {
   return {
     id: value.id,
     owner_username: value.owner_username,
+    user_id:typeof value.user_id==="string"?value.user_id:undefined,
     slug: value.slug,
     desired_state: value.desired_state,
     runtime_status: value.runtime_status,
@@ -369,6 +391,8 @@ function readImage(value: unknown): AdminImage | null {
     id: value.id,
     owner_username: value.owner_username,
     status: value.status,
+    owner_id:typeof value.owner_id==="string"?value.owner_id:undefined,
+    filename:typeof value.filename==="string"?value.filename:undefined,
     digest,
   };
 }
@@ -451,12 +475,34 @@ export function makeDefaultQuotaProfile(id: string): Promise<AdminResult<null>> 
   return requestEmpty(`${profilePath(id)}/default`, { method: "POST" });
 }
 
+export function createLocalUser(username: string, password: string, role: AccountRole) {
+  return requestData("/api/admin/users", jsonInit("POST", { username, password, role }),
+    body => isRecord(body) && typeof body.id === "string" ? body.id : null);
+}
+
+export function setUserRole(id: string, role: AccountRole) {
+  return requestEmpty("/api/admin/users/" + encodeURIComponent(id) + "/role", jsonInit("PUT", { role }));
+}
+
+export function setLocalPassword(id: string, password: string) {
+  return requestEmpty("/api/admin/users/" + encodeURIComponent(id) + "/password", jsonInit("PUT", { password }));
+}
+
+export function deleteLocalUser(id: string) {
+  return requestEmpty("/api/admin/users/" + encodeURIComponent(id), { method: "DELETE" });
+}
+
 export function listUsers(): Promise<AdminResult<AdminUser[]>> {
   return requestData("/api/admin/users", undefined, (body) => parseList(body, readUser));
 }
 
-export function getUser(id: string): Promise<AdminResult<AdminUser>> {
-  return requestData(`/api/admin/users/${encodeURIComponent(id)}`, undefined, readUser);
+export function getUser(id: string): Promise<AdminResult<UserCard>> {
+  return requestData(`/api/admin/users/${encodeURIComponent(id)}`, undefined, body => {
+    const user = readUser(body);
+    if (!user || !isRecord(body)) return null;
+    return { ...user, account_type: body.account_type, limits: body.limits, used: body.used,
+      applications: body.applications ?? [], history: body.history ?? [] } as UserCard;
+  });
 }
 
 export function putUserQuota(id: string, profileId: string, overrides: QuotaOverrides): Promise<AdminResult<null>> {
@@ -486,6 +532,11 @@ export function deleteAdminImage(id: string): Promise<AdminResult<null>> {
   return requestEmpty(`/api/admin/images/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-export function listAudit(offset: number): Promise<AdminResult<AuditEvent[]>> {
-  return requestData(`/api/admin/audit?limit=50&offset=${offset}`, undefined, (body) => parseList(body, readAudit));
+export function listAudit(offset: number, filters: Record<string,string> = {}) {
+  const query = new URLSearchParams({ limit:"50", offset:String(offset), ...filters });
+  return requestData("/api/admin/audit?"+query, undefined, body=>{
+    const items = parseList(body,readAudit);
+    if (!items || !isRecord(body)) return null;
+    return {items,total:readInteger(body.total)};
+  });
 }

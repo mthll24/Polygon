@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Реакции бота «Полигона»</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --text: #e7eff9;
+      --muted: #a2b2c8;
+      --line: #34465b;
+      --radius-sm: 8px;
+      --ease-out: cubic-bezier(0.2, 0, 0, 1);
+      background: #141e2b;
+      color: var(--text);
+      font: 15px/1.45 "Segoe UI", system-ui, sans-serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      min-height: 100dvh;
+      margin: 0;
+      padding: clamp(20px, 5vw, 68px);
+      display: grid;
+      place-items: center;
+      background: radial-gradient(ellipse at top left, #21364d, #141e2b 60%);
+    }
+
+    main { width: min(100%, 1000px); }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(24px, 4vw, 37px); font-weight: 650; letter-spacing: -0.025em; }
+
+    .demo {
+      display: grid;
+      grid-template-columns: 1.15fr minmax(0, 1fr);
+      gap: 22px;
+      margin-top: 22px;
+    }
+
+    .stage, .controls {
+      border: 1px solid var(--line);
+      border-radius: 14px;
+    }
+
+    .stage {
+      min-width: 0;
+      display: grid;
+      grid-template-rows: 270px 1fr;
+      overflow: hidden;
+      background: #162230;
+    }
+
+    .artwork-zone {
+      display: grid;
+      place-items: center;
+      isolation: isolate;
+      background: radial-gradient(ellipse at center, #233c51, transparent 72%);
+    }
+
+    .reaction-status {
+      min-height: 103px;
+      padding: 17px 21px 20px;
+      border-top: 1px solid var(--line);
+    }
+
+    h2 { font-size: 16px; line-height: 1.35; }
+    .reaction-status p { margin-top: 5px; color: var(--muted); font-size: 14px; }
+
+    .controls {
+      display: grid;
+      align-content: start;
+      gap: 14px;
+      padding: 18px;
+      background: #202d3d;
+    }
+
+    .reaction-buttons {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+    }
+
+    button:focus-visible {
+      outline: 2px solid #85defa;
+      outline-offset: 3px;
+    }
+
+    .reaction-button, .next-button {
+      min-height: 42px;
+      padding: 7px 9px;
+      border: 1px solid #405168;
+      border-radius: var(--radius-sm);
+      background: #172332;
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 550;
+    }
+
+    .reaction-button[aria-pressed="true"] {
+      background: #235066;
+      border-color: #6fcbe3;
+    }
+
+    .next-button { background: #30445b; }
+
+    @media (hover: hover) and (pointer: fine) {
+      .reaction-button:not([aria-pressed="true"]):hover, .next-button:hover {
+        background: #2b4055;
+        border-color: #607c91;
+      }
+    }
+
+    @media (max-width: 690px) {
+      .demo { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+      .stage { grid-template-rows: 174px auto; }
+      .reaction-status { min-height: 90px; }
+      .controls { padding: 12px; }
+    }
+
+    /* Artwork and reaction timings from the cabinet mascot. */
+    @property --launch-final-glow-strength {
+      syntax: "<number>";
+      inherits: true;
+      initial-value: 1;
+    }
+
+    .launch-hex .hexagon-contour,
+    .launch-hex .hexagon-layer,
+    .launch-hex .hexagon-ink {
+      position: absolute;
+      inset: 0;
+    }
+
+    .launch-hex .hexagon-ink {
+      overflow: hidden;
+      mask-repeat: no-repeat;
+    }
+
+    .launch-hex .hexagon-ink::before {
+      position: absolute;
+      inset: -70%;
+      content: "";
+      background: conic-gradient(
+        #22d3ee 0deg,
+        #3b82f6 70deg,
+        #7c3aed 140deg,
+        #d946ef 210deg,
+        #fb923c 280deg,
+        #22d3ee 360deg
+      );
+    }
+
+    .launch-hex .hexagon-aura {
+      opacity: 0.72;
+      filter: blur(5px) opacity(var(--launch-final-glow-strength));
+    }
+
+    .launch-hex .hexagon-bloom {
+      filter: blur(2px) opacity(var(--launch-final-glow-strength));
+    }
+
+    .launch-hex .hexagon-core {
+      filter: brightness(1.45);
+    }
+
+    .launch-hex {
+      --cyan-accent: #67d8f5;
+      --cyan-highlight: color-mix(in srgb, var(--cyan-accent) 72%, white);
+      --launch-final-glow-strength: 1;
+      --foreground-opacity: 0.8;
+      --eye-blink-wait: 700ms;
+      --eye-blink-interval: 3s;
+      position: relative;
+      width: 68px;
+      height: 60px;
+      mix-blend-mode: screen;
+    }
+
+    .launch-hex .hexagon-effects {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      pointer-events: none;
+    }
+
+    .launch-hex .hexagon-effects {
+      opacity: var(--foreground-opacity);
+    }
+
+    .launch-hex .terminal-eye {
+      transform-box: fill-box;
+      transform-origin: center;
+      fill: var(--cyan-highlight);
+    }
+
+    .launch-hex .eye-lid {
+      transform-box: fill-box;
+      transform-origin: 50% 65%;
+      filter:
+        drop-shadow(0 0 1.4px color-mix(in srgb, var(--cyan-accent) calc(85% * var(--launch-final-glow-strength)), transparent))
+        drop-shadow(0 0 3.3px color-mix(in srgb, var(--cyan-accent) calc(65% * var(--launch-final-glow-strength)), transparent));
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .launch-hex .hexagon-ink::before {
+        animation: launch-rotate-gradient 3600ms linear infinite;
+      }
+
+      .launch-hex .hexagon-aura {
+        animation: launch-pulse-aura 2800ms cubic-bezier(0.77, 0, 0.175, 1) infinite;
+      }
+    }
+
+    @keyframes launch-rotate-gradient {
+      to { transform: rotate(1turn); }
+    }
+
+    @keyframes launch-pulse-aura {
+      50% { opacity: 1; transform: scale(1.04); }
+    }
+
+    .cabinet-hex {
+      --hex-scale: 0.6;
+      position: relative;
+      width: calc(68px * var(--hex-scale));
+      height: calc(60px * var(--hex-scale));
+      padding: 0;
+      border: 0;
+      border-radius: var(--radius-sm);
+      background: transparent;
+    }
+
+    .cabinet-hex .bot-artwork {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%) scale(var(--hex-scale));
+      pointer-events: none;
+    }
+
+    .cabinet-hex .bot-face {
+      transform-origin: 34px 23.5px;
+    }
+
+    .cabinet-hex .bot-highlight,
+    .cabinet-hex .bot-smile-eyes {
+      opacity: 0;
+    }
+
+    .cabinet-hex .bot-highlight::before {
+      background: conic-gradient(transparent 0deg 260deg, var(--bot-tint, #96e9ff) 335deg, transparent 360deg);
+    }
+
+    .cabinet-hex .bot-smile-eyes {
+      fill: none;
+      stroke: var(--cyan-highlight);
+      stroke-width: 3.7px;
+      stroke-linecap: round;
+      filter: drop-shadow(0 0 2px var(--cyan-accent));
+    }
+
+    .cabinet-hex[data-expression="working"] .eye-lid {
+      transform: scaleY(0.72);
+    }
+
+    .cabinet-hex[data-expression="success"] {
+      --bot-tint: #6df7df;
+    }
+
+    .cabinet-hex[data-expression="success"] .terminal-eye {
+      opacity: 0;
+    }
+
+    .cabinet-hex[data-expression="success"] .bot-smile-eyes {
+      opacity: 1;
+    }
+
+    .cabinet-hex[data-expression="error"] .terminal-eye:first-child .eye-lid {
+      transform: rotate(-9deg) scaleY(0.52);
+    }
+
+    .cabinet-hex[data-expression="error"] .bot-highlight::before {
+      background: #ffbe68;
+    }
+
+    .cabinet-hex[data-expression="wink"] .bot-highlight::before {
+      background: #96e9ff;
+    }
+
+    .cabinet-hex:is([data-expression="working"], [data-expression="success"], [data-expression="error"], [data-expression="wink"]) .bot-highlight {
+      opacity: 0.75;
+    }
+
+    .cabinet-hex[data-expression="drowsy"] .eye-lid {
+      transform: translateY(1.8px) scaleY(0.5);
+    }
+
+    .cabinet-hex[data-expression="sleeping"] .eye-lid {
+      transform: translateY(2px) scaleY(0.12);
+    }
+
+    .cabinet-hex[data-expression="sleeping"] .hexagon-contour {
+      opacity: 0.36;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .cabinet-hex .eye-lid,
+      .cabinet-hex .bot-face {
+        transition: transform 170ms var(--ease-out);
+      }
+
+      .cabinet-hex .hexagon-contour,
+      .cabinet-hex .terminal-eye,
+      .cabinet-hex .bot-smile-eyes,
+      .cabinet-hex .bot-highlight {
+        transition: opacity 170ms var(--ease-out);
+      }
+
+      .cabinet-hex[data-expression="greeting"] .eye-lid {
+        animation: bot-greet var(--bot-reaction-duration) ease-in-out;
+      }
+
+      .cabinet-hex[data-expression="blink"] .eye-lid {
+        animation: bot-blink var(--bot-reaction-duration) ease-in-out;
+      }
+
+      .cabinet-hex[data-expression="wink"] .terminal-eye:first-child .eye-lid {
+        animation: bot-blink var(--bot-reaction-duration) ease-in-out;
+      }
+
+      .cabinet-hex[data-expression="look"] .bot-face {
+        transform: translateY(3.5px);
+      }
+
+      .cabinet-hex[data-expression="working"] .bot-highlight::before {
+        animation: launch-rotate-gradient 2.4s linear infinite;
+      }
+
+      .cabinet-hex[data-expression="success"] .bot-highlight::before {
+        animation: launch-rotate-gradient var(--bot-reaction-duration) var(--ease-out);
+      }
+
+      .cabinet-hex[data-expression="wake"] .eye-lid {
+        animation: bot-wake 360ms var(--ease-out) both;
+      }
+
+      .cabinet-hex[data-expression="wake"] .terminal-eye + .terminal-eye .eye-lid {
+        animation-delay: 115ms;
+      }
+    }
+
+    @media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+      .cabinet-hex[data-expression="idle"]:hover .bot-face {
+        transform: translate(var(--bot-look-x, 0px), var(--bot-look-y, 0px));
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .cabinet-hex[data-expression="greeting"] .eye-lid {
+        transform: scale(1.12);
+      }
+
+      .cabinet-hex[data-expression="wink"] .terminal-eye:first-child .eye-lid {
+        transform: scaleY(0.15);
+      }
+    }
+
+    .cabinet-hex[data-paused] .bot-artwork *,
+    .cabinet-hex[data-paused] .hexagon-ink::before,
+    .cabinet-hex[data-expression="sleeping"] .hexagon-aura,
+    .cabinet-hex[data-expression="sleeping"] .hexagon-layer .hexagon-ink::before {
+      animation-play-state: paused;
+    }
+
+    @keyframes bot-greet {
+      0%, 100% { transform: scale(1); }
+      27% { transform: scale(1.15); }
+      53% { transform: scaleY(0.1); }
+      72% { transform: scaleY(1); }
+    }
+
+    @keyframes bot-blink {
+      0%, 75%, 100% { transform: scaleY(1); }
+      27%, 38% { transform: scaleY(0.1); }
+    }
+
+    @keyframes bot-wake {
+      0% { transform: translateY(2px) scaleY(0.12); }
+      64% { transform: scaleY(1.12); }
+      100% { transform: scaleY(1); }
+    }
+
+    .cabinet-hex {
+      --hex-scale: 2.25;
+      border-radius: 20px;
+    }
+
+    .cabinet-hex[data-resetting] * {
+      transition: none;
+    }
+
+    @media (max-width: 690px) {
+      .cabinet-hex { --hex-scale: 1.65; }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .cabinet-hex[data-expression="curious"] .bot-face {
+        animation: demo-curious var(--bot-reaction-duration) ease-in-out;
+      }
+    }
+
+    @keyframes demo-curious {
+      0%, 100% { transform: translate(0, 0); }
+      30%, 68% { transform: translate(2.5px, -1.8px); }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Реакции бота «Полигона»</h1>
+    <div class="demo">
+      <section class="stage" aria-label="Предпросмотр бота">
+        <div class="artwork-zone">
+          <button id="bot" class="cabinet-hex" type="button" data-expression="idle" aria-label="Подмигнуть боту">
+            <span class="launch-hex bot-artwork" aria-hidden="true">
+              <span class="hexagon-contour">
+                <span class="hexagon-layer hexagon-aura"><span class="hexagon-ink" style="mask-image:url('#bot-outline')"></span></span>
+                <span class="hexagon-layer hexagon-bloom"><span class="hexagon-ink" style="mask-image:url('#bot-outline')"></span></span>
+                <span class="hexagon-layer hexagon-core"><span class="hexagon-ink" style="mask-image:url('#bot-outline')"></span></span>
+              </span>
+              <span class="hexagon-ink bot-highlight" style="mask-image:url('#bot-outline')"></span>
+              <svg class="hexagon-effects" viewBox="0 0 68 60">
+                <defs>
+                  <path id="bot-shape" d="M 64.0222 26 A 8 8 0 0 1 64.0222 34 L 52.4752 54 A 8 8 0 0 1 45.547 58 L 22.453 58 A 8 8 0 0 1 15.5248 54 L 3.9778 34 A 8 8 0 0 1 3.9778 26 L 15.5248 6 A 8 8 0 0 1 22.453 2 L 45.547 2 A 8 8 0 0 1 52.4752 6 L 64.0222 26 Z" />
+                  <mask id="bot-outline" maskUnits="userSpaceOnUse" x="0" y="0" width="68" height="60">
+                    <use href="#bot-shape" fill="none" stroke="white" stroke-width="3" stroke-linejoin="round" />
+                  </mask>
+                </defs>
+                <g class="bot-face">
+                  <g class="terminal-eye"><rect class="eye-lid" x="22.64" y="17.35" width="6.72" height="12.3" rx="3.36" /></g>
+                  <g class="terminal-eye"><rect class="eye-lid" x="38.64" y="17.35" width="6.72" height="12.3" rx="3.36" /></g>
+                  <path class="bot-smile-eyes" d="M21.5 25.5q4.5-8 9 0m7 0q4.5-8 9 0" />
+                </g>
+              </svg>
+            </span>
+          </button>
+        </div>
+        <div class="reaction-status" role="status" aria-atomic="true">
+          <h2 id="reaction-name">Спокойствие</h2>
+          <p id="reaction-detail">Ровное цветное свечение и открытые глаза.</p>
+        </div>
+      </section>
+      <section class="controls" aria-label="Выбор реакции">
+        <div id="reaction-buttons" class="reaction-buttons"></div>
+        <button type="button" id="next" class="next-button">Следующая реакция <span aria-hidden="true">→</span></button>
+      </section>
+    </div>
+  </main>
+  <script>
+    const reactions = [
+      ["idle", "Спокойствие", "Ровное цветное свечение и открытые глаза."],
+      ["greeting", "Приветствие", "При входе бот округляет глаза и один раз моргает."],
+      ["curious", "Любопытство", "Бот переводит взгляд к курсору и возвращает его в центр."],
+      ["look", "Смена раздела", "Бот коротко смотрит вниз, в сторону кнопок навигации."],
+      ["wink", "Подмигивание", "Одно подмигивание и мягкий голубой отблеск."],
+      ["blink", "Моргание", "Короткое моргание двумя глазами."],
+      ["working", "Работа", "Глаза сужаются, а по контуру бежит голубой блик."],
+      ["success", "Успех", "Глаза превращаются в улыбку. По контуру пробегает бирюзовый блик."],
+      ["error", "Ошибка", "Бот прищуривается, а контур на мгновение становится янтарным."],
+      ["drowsy", "Дрёма", "После 25 секунд простоя веки опускаются наполовину."],
+      ["sleeping", "Сон", "После 60 секунд простоя глаза закрываются, а свечение тускнеет."],
+      ["wake", "Пробуждение", "Бот открывает глаза по очереди. Контур снова светится ярче."],
+    ];
+    const durations = {"greeting":580,"look":340,"wink":420,"success":500,"error":550,"blink":170,"wake":520,"curious":660};
+    const bot = document.querySelector("#bot");
+    const statusTitle = document.querySelector("#reaction-name");
+    const detail = document.querySelector("#reaction-detail");
+    const controls = document.querySelector("#reaction-buttons");
+    let current = 0;
+    let resetTimer;
+
+    const buttons = reactions.map(([id, label], index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "reaction-button";
+      button.textContent = label;
+      button.dataset.reaction = id;
+      button.setAttribute("aria-pressed", String(index === current));
+      button.addEventListener("click", () => play(index));
+      controls.append(button);
+      return button;
+    });
+
+    function play(index) {
+      const [id, label, description] = reactions[index];
+      clearTimeout(resetTimer);
+
+      bot.dataset.resetting = "";
+      bot.dataset.expression = id === "wake" ? "sleeping" : "idle";
+      // Commit a neutral pose so clicking the same reaction replays its keyframes.
+      void bot.offsetWidth;
+      delete bot.dataset.resetting;
+
+      const duration = durations[id];
+      if (duration) bot.style.setProperty("--bot-reaction-duration", duration + "ms");
+      bot.dataset.expression = id;
+      if (duration) resetTimer = window.setTimeout(() => { bot.dataset.expression = "idle"; }, duration);
+
+      buttons[current].setAttribute("aria-pressed", "false");
+      current = index;
+      buttons[current].setAttribute("aria-pressed", "true");
+      statusTitle.textContent = label;
+      detail.textContent = description;
+    }
+
+    document.querySelector("#next").addEventListener("click", () => play((current + 1) % reactions.length));
+    bot.addEventListener("click", () => play(reactions.findIndex(([id]) => id === "wink")));
+    bot.addEventListener("pointermove", (event) => {
+      if (event.pointerType !== "mouse" || bot.dataset.expression !== "idle") return;
+      const bounds = bot.getBoundingClientRect();
+      bot.style.setProperty("--bot-look-x", ((event.clientX - bounds.left) / bounds.width * 5 - 2.5) + "px");
+      bot.style.setProperty("--bot-look-y", ((event.clientY - bounds.top) / bounds.height * 4 - 2) + "px");
+    });
+  </script>
+</body>
+</html>

@@ -33,12 +33,18 @@ def restart_window_seconds() -> int:
     return _configured_int(load_settings().restart_window_seconds, 300)
 
 
+def exit_info(container: object) -> tuple[int | None, str]:
+    state = getattr(container, "attrs", {}).get("State", {})
+    return state.get("ExitCode"), "oom" if state.get("OOMKilled") else "exit"
+
+
 def record_crash(
     db: Session,
     app: App,
     routing: RoutingPort,
     *,
     now: datetime | None = None,
+    diagnostic: tuple[int | None, str] = (None, "exit"),
 ) -> None:
     """Увеличить счётчик, пока намерение — запуск. Транзакцию не фиксирует.
 
@@ -56,9 +62,11 @@ def record_crash(
     if app.restart_window_started_at is None:
         app.restart_window_started_at = moment
     app.running_since = None
+    app.last_exit_code, app.failure_reason = diagnostic
+    app.failed_at = moment
     app.updated_at = moment
     count = int(app.restart_failures)
-    if should_fail(count, restart_max_failures()):
+    if app.auto_restart is False or should_fail(count, restart_max_failures()):
         app.runtime_status = "failed"
         db.flush()
         audit.record(
@@ -114,13 +122,15 @@ def supervise(
             continue
         if alive:
             continue
-        record_crash(db, app, routing, now=moment)
+        record_crash(db, app, routing, now=moment,
+                     diagnostic=getattr(inspector, "diagnostic", (None, "exit")))
 
 
 class DockerInspector:
     """Жив ли контейнер. Обрыв демона не считается падением."""
 
     def is_running(self, name: str) -> bool:
+        self.diagnostic: tuple[int | None, str] = (None, "missing")
         client = get_docker_client()
         if client is None:
             return True
@@ -140,7 +150,10 @@ class DockerInspector:
                 reload()
             except Exception:
                 return True
-        return getattr(container, "status", "") == "running"
+        if getattr(container, "status", "") == "running":
+            return True
+        self.diagnostic = exit_info(container)
+        return False
 
 
 def _blocking_job(db: Session, app_id: object) -> bool:

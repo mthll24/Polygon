@@ -1,10 +1,14 @@
+import { IconButton, Modal, cpu, bytes } from "../layout/Controls";
 import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
-import { counted, RackButton, RackHeading, RackMeta } from "../layout/Rack";
+import { counted, RackButton, RackHeading } from "../layout/Rack";
 import {
   createQuotaProfile,
   failureText,
   listQuotaProfiles,
+  listUsers,
+  type AdminUser,
+  QUOTA_GROUPS,
   makeDefaultQuotaProfile,
   patchQuotaProfile,
   QUOTA_FIELDS,
@@ -56,7 +60,7 @@ function parseRequired(draft: Draft): { values: QuotaNumbers | null; errors: Fie
 }
 
 function defaultMark(isDefault: boolean): string {
-  return isDefault ? "да" : "нет";
+  return isDefault ? "По умолчанию" : "Дополнительный";
 }
 
 function draftsFrom(items: readonly QuotaProfile[]): Record<string, Draft> {
@@ -69,6 +73,7 @@ function draftsFrom(items: readonly QuotaProfile[]): Record<string, Draft> {
 
 export function QuotasPage() {
   const aliveRef = useRef(true);
+  const [users, setUsers] = useState<AdminUser[] | null>(null);
   const listSeq = useRef(0);
   const [items, setItems] = useState<QuotaProfile[] | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -78,15 +83,17 @@ export function QuotasPage() {
   const [nameError, setNameError] = useState<string | null>(null);
   const [createErrors, setCreateErrors] = useState<FieldErrors>({});
   const [notice, setNotice] = useState<string | null>(null);
+  const [editor, setEditor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function loadList(): Promise<void> {
     const seq = listSeq.current + 1;
     listSeq.current = seq;
-    const result = await listQuotaProfiles();
+    const [result, members] = await Promise.all([listQuotaProfiles(), listUsers()]);
     if (!aliveRef.current || listSeq.current !== seq) {
       return;
     }
+    setUsers(members.ok ? members.data : null);
     if (!result.ok) {
       setNotice(failureText(result));
       return;
@@ -159,6 +166,7 @@ export function QuotasPage() {
       setBusy(false);
       return;
     }
+    setEditor(null);
     await loadList();
     if (!aliveRef.current) {
       return;
@@ -190,6 +198,7 @@ export function QuotasPage() {
       setBusy(false);
       return;
     }
+    setEditor(null);
     await loadList();
     if (!aliveRef.current) {
       return;
@@ -212,6 +221,7 @@ export function QuotasPage() {
       setBusy(false);
       return;
     }
+    setEditor(null);
     await loadList();
     if (!aliveRef.current) {
       return;
@@ -221,20 +231,42 @@ export function QuotasPage() {
 
   return (
     <section className="page" aria-label="Квоты">
-      <RackHeading title="Квоты" description="Профили лимитов. Новые значения применяются при следующем запуске контейнера; профили не удаляются." />
-      {notice !== null ? <p className="notice" role="alert">{notice}</p> : null}
+      <RackHeading
+        title="Квоты"
+        actions={
+          <IconButton
+            label="Новый профиль"
+            aria-haspopup="dialog"
+            code="+"
+            onClick={() => {
+              setName("");
+              setCreateDraft(emptyDraft());
+              setNameError(null);
+              setCreateErrors({});
+              setNotice(null);
+              setEditor("new");
+            }}
+          />
+        }
+        description="Профиль по умолчанию назначается при первом входе. Изменения действуют для всех пользователей, наследующих соответствующие лимиты."
+      />
+      {!editor && notice !== null ? (
+        <p className="notice" role="alert">
+          {notice}
+        </p>
+      ) : null}
       {items !== null ? (
-        <section className="sheet rack-module">
-          <RackMeta unit="ЛИМИТЫ" serial="ПРОФИЛИ КВОТ" revision={counted(items.length, ["профиль", "профиля", "профилей"])} />
-          <div className="card-section">
-            <div className="section-head"><h2>Девять параметров профиля</h2></div>
-            <p className="muted">Значения указаны в миллиядрах и мегабайтах. Имя профиля после создания не меняется.</p>
-          </div>
+        <section className="profiles">
           {items.map((profile) => {
             const draft = drafts[profile.id] ?? draftFromProfile(profile);
+            const initial = draftFromProfile(profile);
+            const changed = QUOTA_FIELDS.filter((field) => draft[field] !== initial[field]);
+            const affected = users?.filter(
+              (user) => user.profile_id === profile.id && changed.some((field) => user.overrides[field] === null),
+            ).length;
             const errors = rowErrors[profile.id] ?? {};
             return (
-              <div key={profile.id} className="card-section profile-quota" aria-label={profile.name}>
+              <div key={profile.id} className="sheet card-section stack profile-quota" aria-label={profile.name}>
                 <div className="section-head">
                   <h2>{profile.name}</h2>
                   <span className={`badge ${profile.is_default ? "ready" : "stopped"}`}>
@@ -242,66 +274,176 @@ export function QuotasPage() {
                     {defaultMark(profile.is_default)}
                   </span>
                 </div>
-                <span className="table-id">{profile.id}</span>
-                <div className="quota-editor">
-                  {QUOTA_FIELDS.map((field) => (
-                    <div key={field} className="field-with-error">
-                      <label className="field">
-                        <span>{QUOTA_LABELS[field]}</span>
-                        <input
-                          type="text"
-                          aria-label={`${profile.name}: ${QUOTA_LABELS[field]}`}
-                          value={draft[field]}
-                          onChange={(event) => setRowField(profile.id, field, event.target.value)}
-                          inputMode="numeric"
-                          autoComplete="off"
-                          spellCheck={false}
-                        />
-                      </label>
-                      {errors[field] !== undefined ? <p className="error-text">{errors[field]}</p> : null}
+                <strong>
+                  {cpu(profile.cpu_millicores_total)} · {bytes(profile.memory_bytes_total)} ·{" "}
+                  {bytes(profile.disk_bytes)} диска
+                </strong>
+                <p>
+                  {counted(profile.max_apps, ["приложение", "приложения", "приложений"])} · до{" "}
+                  {profile.max_running_apps} одновременно
+                </p>
+                <div className="section-head">
+                  <small>
+                    {users
+                      ? counted(users.filter((u) => u.profile_id === profile.id).length, [
+                          "пользователь",
+                          "пользователя",
+                          "пользователей",
+                        ])
+                      : "Список пользователей недоступен"}
+                  </small>
+                  <IconButton
+                    code="edit"
+                    aria-haspopup="dialog"
+                    label={"Изменить " + profile.name}
+                    onClick={() => {
+                      setDrafts((d) => ({ ...d, [profile.id]: initial }));
+                      setRowErrors({});
+                      setNotice(null);
+                      setEditor(profile.id);
+                    }}
+                  />
+                </div>
+                {editor === profile.id && (
+                  <Modal
+                    side
+                    title={profile.name}
+                    busy={busy}
+                    close={() => {
+                      setEditor(null);
+                      setNotice(null);
+                    }}
+                  >
+                    {notice && (
+                      <p className="notice" role="alert">
+                        {notice}
+                      </p>
+                    )}
+                    <div className="quota-editor">
+                      {QUOTA_GROUPS.map((group) => (
+                        <fieldset className="env-set" key={group.title}>
+                          <legend>{group.title}</legend>
+                          {group.fields.map((field) => (
+                            <div key={field} className="field-with-error">
+                              <label className="field">
+                                <span>{QUOTA_LABELS[field]}</span>
+                                <input
+                                  type="text"
+                                  aria-label={`${profile.name}: ${QUOTA_LABELS[field]}`}
+                                  value={draft[field]}
+                                  onChange={(event) => setRowField(profile.id, field, event.target.value)}
+                                  inputMode="numeric"
+                                  autoComplete="off"
+                                  spellCheck={false}
+                                />
+                              </label>
+                              {errors[field] !== undefined ? <p className="error-text">{errors[field]}</p> : null}
+                            </div>
+                          ))}
+                        </fieldset>
+                      ))}
                     </div>
-                  ))}
-                </div>
-                <div className="row-actions">
-                  <RackButton code="SAVE" disabled={busy} onClick={() => void onSave(profile.id)}>Сохранить</RackButton>
-                  {profile.is_default ? null : (
-                    <RackButton code="DEF" disabled={busy} onClick={() => void onMakeDefault(profile.id)}>
-                      Сделать профилем по умолчанию
-                    </RackButton>
-                  )}
-                </div>
+                    {changed.map((field) => (
+                      <small key={field}>
+                        {QUOTA_LABELS[field]} · {initial[field]} → {draft[field]}
+                      </small>
+                    ))}
+                    {changed.length > 0 && (
+                      <p role="status">
+                        {affected === undefined
+                          ? "Не удалось получить число затронутых пользователей"
+                          : "Изменения затронут пользователей: " + affected}
+                      </p>
+                    )}
+                    <div className="row-actions">
+                      <RackButton
+                        code="SAVE"
+                        variant="primary"
+                        disabled={busy || !changed.length}
+                        onClick={() => void onSave(profile.id)}
+                      >
+                        Сохранить
+                      </RackButton>
+                      {profile.is_default ? null : (
+                        <RackButton code="DEF" disabled={busy} onClick={() => void onMakeDefault(profile.id)}>
+                          Сделать профилем по умолчанию
+                        </RackButton>
+                      )}
+                    </div>
+                  </Modal>
+                )}
               </div>
             );
           })}
         </section>
       ) : null}
-      <form className="sheet form-sheet rack-module" aria-label="Новый профиль" onSubmit={(event) => void onCreate(event)}>
-        <RackMeta unit="НОВЫЙ ПРОФИЛЬ" serial="ЛИМИТЫ КВОТЫ" revision="СЛОТ СВОБОДЕН" />
-        <div className="card-section">
-          <div className="section-head"><h2>Новый профиль</h2></div>
-          <div className="field-with-error">
-            <label className="field">
-              <span>Имя</span>
-              <input type="text" value={name} onChange={(event) => { setName(event.target.value); setNameError(null); }} autoComplete="off" spellCheck={false} />
-            </label>
-            {nameError !== null ? <p className="error-text">{nameError}</p> : null}
-          </div>
-        </div>
-        <div className="card-section">
-          <div className="quota-editor quota-editor-create">
-            {QUOTA_FIELDS.map((field) => (
-              <div key={field} className="field-with-error">
+      {editor === "new" && (
+        <Modal
+          side
+          title="Новый профиль"
+          busy={busy}
+          close={() => {
+            setEditor(null);
+            setNotice(null);
+          }}
+        >
+          {notice && <p role="alert">{notice}</p>}
+          <form className="stack" aria-label="Новый профиль" onSubmit={(event) => void onCreate(event)}>
+            <div>
+              <div className="field-with-error">
                 <label className="field">
-                  <span>{QUOTA_LABELS[field]}</span>
-                  <input type="text" value={createDraft[field]} onChange={(event) => setCreateField(field, event.target.value)} inputMode="numeric" autoComplete="off" spellCheck={false} />
+                  <span>Имя</span>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(event) => {
+                      setName(event.target.value);
+                      setNameError(null);
+                    }}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
                 </label>
-                {createErrors[field] !== undefined ? <p className="error-text">{createErrors[field]}</p> : null}
+                {nameError !== null ? <p className="error-text">{nameError}</p> : null}
               </div>
-            ))}
-          </div>
-        </div>
-        <div className="card-section"><div className="panel-actions"><RackButton code="+" variant="primary" type="submit" disabled={busy}>{busy ? "Создание…" : "Создать"}</RackButton></div></div>
-      </form>
+            </div>
+            <div className="card-section">
+              <div className="quota-editor quota-editor-create">
+                {QUOTA_GROUPS.map((group) => (
+                  <fieldset className="env-set" key={group.title}>
+                    <legend>{group.title}</legend>
+                    {group.fields.map((field) => (
+                      <div key={field} className="field-with-error">
+                        <label className="field">
+                          <span>{QUOTA_LABELS[field]}</span>
+                          <input
+                            type="text"
+                            value={createDraft[field]}
+                            onChange={(event) => setCreateField(field, event.target.value)}
+                            inputMode="numeric"
+                            autoComplete="off"
+                            spellCheck={false}
+                          />
+                        </label>
+                        {createErrors[field] !== undefined ? (
+                          <p className="error-text">{createErrors[field]}</p>
+                        ) : null}
+                      </div>
+                    ))}
+                  </fieldset>
+                ))}
+              </div>
+            </div>
+            <div className="card-section">
+              <div className="panel-actions">
+                <RackButton code="+" variant="primary" type="submit" disabled={busy}>
+                  {busy ? "Создание…" : "Создать"}
+                </RackButton>
+              </div>
+            </div>
+          </form>
+        </Modal>
+      )}
     </section>
   );
 }

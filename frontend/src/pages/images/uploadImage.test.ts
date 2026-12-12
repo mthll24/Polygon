@@ -149,8 +149,11 @@ describe("uploadImage", () => {
 
     await uploadImage(file, (percent) => {
       percents.push(percent);
-    });
+    }, "Релиз 1.3");
 
+    expect(JSON.parse(tus.post.body)).toEqual({
+      filename: "app.tar", size_bytes: FILE_BYTES, description: "Релиз 1.3",
+    });
     expect(tus.patches.map((patch) => patch.offset)).toEqual([String(CHUNK), String(CHUNK * 2)]);
     expect(tus.patches.map((patch) => patch.size)).toEqual([CHUNK, 8 * 1024 * 1024]);
     expect(percents).toEqual([80, 100]);

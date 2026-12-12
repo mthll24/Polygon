@@ -34,6 +34,7 @@ export type Me = {
 export type ImageStatus = "uploading" | "validating" | "publishing" | "ready" | "rejected";
 
 export type Image = {
+  description?: string;
   id: string;
   filename: string;
   status: ImageStatus;
@@ -50,7 +51,17 @@ export type AppEnv = {
   value: string;
 };
 
+export type Resources = { cpu_millicores: number; memory_bytes: number };
+
 export type App = {
+  health?: string | null;
+  settings_version?: number;
+  auto_restart?: boolean;
+  health_path?: string | null;
+  cpu_millicores?: number | null;
+  memory_bytes?: number | null;
+  resources_pending?: boolean;
+  resource_error?: string | null;
   id: string;
   image_id: string;
   slug: string;
@@ -60,6 +71,36 @@ export type App = {
   desired_state: DesiredState;
   runtime_status: RuntimeStatus;
   url: string;
+};
+
+export type SettingsPatch = Partial<Pick<App, "container_port" | "data_path" | "env" | "health_path" | "auto_restart">> & {
+  settings_version: number;
+  restart_confirmed?: boolean;
+};
+export type Sample = {
+  at: string;
+  cpu: number | null;
+  memory: number | null;
+  disk: number | null;
+  rx: number | null;
+  tx: number | null;
+};
+export type Monitoring = {
+  now: string;
+  seconds: number;
+  step: number;
+  latest: (Sample & {
+    health: string;
+    http_status: number | null;
+    latency_ms: number | null;
+    stale: boolean;
+  }) | null;
+  points: Sample[];
+  uptime: number | null;
+  failures: number;
+  failure_reason: string | null;
+  last_exit_code: number | null;
+  failed_at: string | null;
 };
 
 export type AppDatabase =
@@ -84,7 +125,7 @@ export type DatabaseTunnel = {
   expires_at: string;
 };
 
-export type CreateAppInput = {
+export type CreateAppInput = Partial<Resources> & {
   image_id: string;
   slug: string;
   container_port: number;

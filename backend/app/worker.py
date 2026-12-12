@@ -1,4 +1,4 @@
-"""Воркер: четыре потока, захват задач и ремонт осиротевших строк."""
+"""Воркер: фоновые задачи и мониторинг приложений."""
 
 from __future__ import annotations
 
@@ -7,15 +7,16 @@ import threading
 import time
 
 import docker
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.pool import NullPool
 
 from app.config import load_settings
 from app.db import bound_session, db_now
+from app.events import configure_logging, event
 from app.images.paths import clear_skopeo_tmp, prepare_skopeo_tmp
 from app.images.worker import handle_image_delete, handle_image_publish
 from app.janitor import run_janitor
-from app.jobs import claim_next_job, release_stuck_jobs
+from app.jobs import MAX_ATTEMPTS, claim_next_job, release_stuck_jobs
 from app.nginx.handler import handle_nginx_reload
 from app.nginx.reconcile import ROUTING_RECONCILE_SECONDS, reconcile_routes
 from app.nginx.routing import RoutingPort
@@ -30,9 +31,12 @@ from app.runtime.handlers import (
     handle_app_stop,
 )
 from app.runtime.logs import LOG_SOCKET_PATH, serve_logs
+from app.runtime.monitoring import monitor_loop
 from app.runtime.quota_job import ensure_project_quotas, handle_quota_apply
+from app.runtime.resize import reconcile_resources
 from app.runtime.routing import get_routing, set_routing
 from app.runtime.supervisor import DockerInspector, supervise
+from app.worker_health import progress, publish
 
 _JANITOR_SECONDS = 60
 GENERAL_KINDS = ("app.stop", "app.delete", "quota.apply", "nginx.reload")
@@ -101,7 +105,8 @@ def _run_janitor() -> None:
         with bound_session() as db:
             run_janitor(db, db_now(db))
             db.commit()
-    except Exception:
+    except Exception as exc:
+        event("worker.janitor_failed", error=exc)
         return
 
 
@@ -110,7 +115,8 @@ def _reconcile() -> None:
         with bound_session() as db:
             reconcile_routes(db, get_routing(), db_now(db))
             db.commit()
-    except Exception:
+    except Exception as exc:
+        event("worker.reconcile_failed", error=exc)
         return
 
 
@@ -124,10 +130,25 @@ def _run_job(job: Job) -> None:
     handler = HANDLERS.get(job.kind)
     if handler is None:
         return
+    started = time.monotonic()
+    fields = dict(job_id=job.id, kind=job.kind, object_id=job.object_id, attempt=job.attempts)
+    event("job.started", **fields)
     try:
         handler(job)
-    except Exception:
+    except Exception as exc:
+        event("job.exception", error=exc, **fields)
         _recover(job)
+    try:
+        with bound_session() as db:
+            status = db.scalar(select(Job.status).where(Job.id == job.id))
+        event(
+            "job.finished",
+            **fields,
+            status=status,
+            duration_ms=round((time.monotonic() - started) * 1000),
+        )
+    except Exception as exc:
+        event("job.status_failed", error=exc, **fields)
 
 
 def _recover(job: Job) -> None:
@@ -137,7 +158,7 @@ def _recover(job: Job) -> None:
             if row is None or row.status != "running":
                 return
             now = db_now(db)
-            if int(row.attempts) < 3:
+            if int(row.attempts) < MAX_ATTEMPTS:
                 row.status = "pending"
             else:
                 row.status = "failed"
@@ -145,7 +166,8 @@ def _recover(job: Job) -> None:
             row.last_error = "worker error"
             row.updated_at = now
             db.commit()
-    except Exception:
+    except Exception as exc:
+        event("worker.recovery_failed", error=exc)
         return
 
 
@@ -160,13 +182,25 @@ def _open_docker() -> None:
     try:
         host = load_settings().docker_host.strip()
         client = docker.DockerClient(base_url=host) if host else docker.DockerClient()
-    except Exception:
+    except Exception as exc:
+        event("worker.docker_connect_failed", error=exc)
         return
     set_docker_client(client)
 
 
 def _wait(stop: threading.Event, seconds: float) -> None:
     stop.wait(seconds)
+
+
+def _dispatch(stop: threading.Event, lane: str, job: Job | None, poll: float) -> None:
+    idle_ttl = max(45, 3 * poll)
+    if job is None:
+        progress.beat(lane, idle_ttl)
+        _wait(stop, poll)
+        return
+    progress.beat(lane, 1800 if lane == "heavy" else 300)
+    _run_job(job)
+    progress.beat(lane, idle_ttl)
 
 
 def general_loop(stop: threading.Event) -> None:
@@ -184,18 +218,20 @@ def general_loop(stop: threading.Event) -> None:
             _reconcile()
             next_reconcile = time.monotonic() + ROUTING_RECONCILE_SECONDS
         try:
+            reconcile_resources()
+        except Exception as exc:
+            event("worker.resize_failed", error=exc)
+        try:
             _supervise()
-        except Exception:
-            pass
+        except Exception as exc:
+            event("worker.supervisor_failed", error=exc)
         try:
             job = claim_next_job(_kinds(GENERAL_KINDS))
-        except Exception:
+        except Exception as exc:
+            event("worker.poll_failed", error=exc, lane="general")
             _wait(stop, settings.worker_poll_seconds)
             continue
-        if job is None:
-            _wait(stop, settings.worker_poll_seconds)
-            continue
-        _run_job(job)
+        _dispatch(stop, "general", job, settings.worker_poll_seconds)
 
 
 def heavy_loop(stop: threading.Event) -> None:
@@ -205,13 +241,11 @@ def heavy_loop(stop: threading.Event) -> None:
     while not stop.is_set():
         try:
             job = claim_next_job(_kinds(HEAVY_KINDS))
-        except Exception:
+        except Exception as exc:
+            event("worker.poll_failed", error=exc, lane="heavy")
             _wait(stop, settings.worker_poll_seconds)
             continue
-        if job is None:
-            _wait(stop, settings.worker_poll_seconds)
-            continue
-        _run_job(job)
+        _dispatch(stop, "heavy", job, settings.worker_poll_seconds)
 
 
 def tunnels_loop(stop: threading.Event) -> None:
@@ -220,8 +254,9 @@ def tunnels_loop(stop: threading.Event) -> None:
     while not stop.is_set():
         try:
             serve_db_tunnels(stop)
-        except Exception:
-            _wait(stop, 1)
+        except Exception as exc:
+            event("worker.tunnels_failed", error=exc)
+            _wait(stop, 5)
             continue
         return
 
@@ -229,28 +264,64 @@ def tunnels_loop(stop: threading.Event) -> None:
 def logs_loop(stop: threading.Event, path: str = LOG_SOCKET_PATH) -> None:
     """Сокет логов. Нет каталога — поток ждёт, процесс не завершается."""
 
-    try:
-        serve_logs(path, stop, get_docker_client)
-    except Exception:
-        while not stop.is_set():
-            _wait(stop, 0.2)
+    while not stop.is_set():
+        try:
+            serve_logs(path, stop, get_docker_client)
+        except Exception as exc:
+            event("worker.logs_failed", error=exc)
+            _wait(stop, 5)
+
+
+def _wait_for_jobs(url: str, poll: float, timeout: float = 60) -> None:
+    deadline = time.monotonic() + timeout
+    delay = min(2, max(0.2, poll))
+    while not _jobs_table_ready(url):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            event("worker.schema_timeout", status="unavailable")
+            raise SystemExit(1)
+        event("worker.waiting_for_schema")
+        time.sleep(min(remaining, delay))
+        delay = min(5, delay * 2)
+
+
+def _watch(threads: tuple[threading.Thread, ...], stop: threading.Event) -> None:
+    previous = None
+    while not stop.is_set():
+        dead = [thread.name for thread in threads if not thread.is_alive()]
+        if dead:
+            event("worker.thread_exited", status="unavailable", threads=dead)
+            raise SystemExit(1)
+        try:
+            client = get_docker_client()
+            if client and client.ping():
+                progress.beat("docker", 15)
+        except Exception as exc:
+            event("worker.docker_ping_failed", error=exc)
+        stalled = progress.stalled()
+        if previous != stalled:
+            event("worker.health", status="unavailable" if stalled else "ok", stalled=stalled)
+            previous = stalled
+        publish(stalled)
+        _wait(stop, 5)
 
 
 def main() -> None:
+    configure_logging()
     ensure_project_quotas()
     settings = load_settings()
     if not _database_ok(settings.database_url):
         sys.stderr.write("database unavailable\n")
         raise SystemExit(1)
     _prepare_uploads()
-    if not _jobs_table_ready(settings.database_url):
-        while True:
-            time.sleep(settings.worker_poll_seconds)
-    release_stuck_jobs(tuple(HANDLERS))
+    _wait_for_jobs(settings.database_url, settings.worker_poll_seconds)
+    recovered = release_stuck_jobs(tuple(HANDLERS))
+    event("worker.starting", recovered=recovered)
     _open_docker()
     set_routing(RoutingPort())
     stop = threading.Event()
     threads = (
+        threading.Thread(target=monitor_loop, name="monitor", args=(stop,), daemon=True),
         threading.Thread(target=general_loop, name="general", args=(stop,), daemon=True),
         threading.Thread(target=heavy_loop, name="heavy", args=(stop,), daemon=True),
         threading.Thread(target=logs_loop, name="logs", args=(stop,), daemon=True),
@@ -258,8 +329,10 @@ def main() -> None:
     )
     for thread in threads:
         thread.start()
-    while True:
-        time.sleep(settings.worker_poll_seconds)
+    try:
+        _watch(threads, stop)
+    finally:
+        stop.set()
 
 
 if __name__ == "__main__":

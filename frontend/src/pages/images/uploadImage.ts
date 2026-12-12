@@ -33,9 +33,9 @@ function headerOffset(response: Response): number | null {
   return value;
 }
 
-export async function uploadImage(file: File, onPercent: (percent: number) => void): Promise<void> {
+export async function uploadImage(file: File, onPercent: (percent: number) => void, description = ""): Promise<void> {
   const sizeBytes = file.size;
-  const created = await createImage(file.name, sizeBytes);
+  const created = await createImage(file.name, sizeBytes, description);
   if (!created.ok) {
     throw new ApiError(created.status, created.body);
   }

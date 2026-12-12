@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from uuid import UUID
 
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -88,7 +89,8 @@ class AdminGateMiddleware:
             return
         request = Request(scope)
         try:
-            authorize(
+            await run_in_threadpool(
+                authorize,
                 request.method,
                 request.headers.get("X-Requested-With"),
                 request.cookies.get(COOKIE_NAME),

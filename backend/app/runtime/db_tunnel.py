@@ -28,6 +28,7 @@ from app.runtime.app_database import read_app_database
 from app.runtime.containers import container_name
 from app.runtime.models import App
 from app.runtime.service import AppFailed, get_app
+from app.worker_health import progress
 
 TUNNEL_PORT = 7600
 WORKER_HOST = "worker"
@@ -226,6 +227,7 @@ def serve_db_tunnels(
         if bound_port is not None:
             bound_port.append(int(server.getsockname()[1]))
         while not stop.is_set():
+            progress.beat("tunnels")
             try:
                 connection, _address = server.accept()
             except (TimeoutError, socket.timeout):
@@ -244,7 +246,7 @@ async def serve_database_socket(websocket: WebSocket, app_id: str, token: str) -
     """Склеить WebSocket владельца с каналом воркера, пока токен жив."""
 
     grant = acquire_grant(token, app_id)
-    if grant is None or not app_is_running(grant.app_id):
+    if grant is None or not await asyncio.to_thread(app_is_running, grant.app_id):
         if grant is not None:
             release_grant(grant.token)
         await _reject(websocket)
