@@ -30,6 +30,7 @@ const FORBIDDEN_PATHS = [
   `/admin/users/${USER_ID}`,
   "/admin/quotas",
   "/admin/apps",
+  "/admin/prompts",
   "/admin/audit",
 ];
 

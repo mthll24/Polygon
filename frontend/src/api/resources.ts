@@ -84,6 +84,18 @@ export function listImages(): Promise<ApiResult<Image[]>> {
   return sendGet<Image[]>("/api/images");
 }
 
+export const promptNames = ["preflight", "pack"] as const;
+export type PromptName = (typeof promptNames)[number];
+export type ImagePrompt = { content: string; version: number };
+
+export function getPrompt(name: PromptName): Promise<ApiResult<ImagePrompt>> {
+  return sendGet<ImagePrompt>(`/api/prompts/${name}`);
+}
+
+export function savePrompt(name: PromptName, prompt: ImagePrompt): Promise<ApiResult<ImagePrompt>> {
+  return sendJson<ImagePrompt>(`/api/admin/prompts/${name}`, "PUT", prompt);
+}
+
 export async function createImage(filename: string, sizeBytes: number, description = ""): Promise<ApiResult<CreatedImage>> {
   const response = await apiJson("/api/images", {
     method: "POST",

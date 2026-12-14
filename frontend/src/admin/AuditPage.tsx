@@ -29,6 +29,7 @@ const actions: Record<string, string> = {
   "admin.app_stopped": "Принудительная остановка",
   "admin.app_deleted": "Удаление приложения администратором",
   "admin.image_deleted": "Удаление образа администратором",
+  "admin.prompt_updated": "Изменение промта",
   "quota.assigned": "Изменение квоты",
   "quota.inherited": "Наследование квоты",
   "quota.profile_created": "Создание профиля",
@@ -41,6 +42,10 @@ const actions: Record<string, string> = {
 
 function describe(item: AuditEvent) {
   const d = redactDetails(item.details) as Record<string, unknown> | null;
+  if (item.action === "admin.prompt_updated") {
+    if (d?.name === "preflight") return "Проверка приложения";
+    if (d?.name === "pack") return "Упаковка приложения";
+  }
   const target = d?.slug ?? d?.filename ?? d?.username ?? d?.name ?? item.object_id;
   const from = d?.previous as Record<string, number> | undefined;
   const to = d?.limits as Record<string, number> | undefined;

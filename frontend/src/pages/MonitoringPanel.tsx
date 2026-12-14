@@ -154,6 +154,13 @@ function diagnosis(app: App, data: Monitoring) {
   return (last.health === "ok" ? "Доступно" : "Ошибка") + " · " + check + " · " + last.latency_ms + " мс";
 }
 
+function covered(reason: string | null | undefined, message: string): boolean {
+  if (reason === "oom" && message === "Превышен лимит памяти.") return true;
+  if (reason === "missing" && message === "Контейнер не найден.") return true;
+  if (reason === "exit" && message.startsWith("Процесс завершился")) return true;
+  return false;
+}
+
 export function MonitoringPanel({ app }: { app: App }) {
   const [period,setPeriod] = useState("15m");
   const [metric,setMetric] = useState<Metric>("cpu");
@@ -182,6 +189,8 @@ export function MonitoringPanel({ app }: { app: App }) {
   const issue = app.runtime_status === "failed" || (running && latest && latest.health !== "ok");
   const limits = {cpu: (app.cpu_millicores ?? 0)/1000, memory:app.memory_bytes ?? 0, disk:0, rx:0};
   const failure = data?.failure_reason;
+  const detail = data?.failure_message || app.failure_message || "";
+  const shown = detail && !covered(failure, detail) ? " · " + detail : "";
   return <section className="sheet card-section monitor">
     <div className="section-head">
       <div className="row-actions">
@@ -223,6 +232,7 @@ export function MonitoringPanel({ app }: { app: App }) {
       Последний сбой · {time(data.failed_at,true,true)} · {failure === "oom" ? "Превышен лимит памяти" :
         failure === "missing" ? "Контейнер не найден" : failure === "launch" ? "Не удалось создать или запустить контейнер" : "Процесс завершился"}
       {data.last_exit_code != null && " · Код выхода " + data.last_exit_code}
+      {shown}
       {app.runtime_status==="failed" && failure!=="launch" && (app.auto_restart===false ? ". Автоперезапуск отключён." : ". Лимит перезапусков исчерпан.")}
     </div>}
   </section>;

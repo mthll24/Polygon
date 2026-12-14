@@ -82,6 +82,7 @@ class App(Base):
     settings_version: Mapped[int] = mapped_column(default=0, server_default="0")
     last_exit_code: Mapped[int | None]
     failure_reason: Mapped[str | None]
+    failure_message: Mapped[str | None] = mapped_column(Text)
     failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     desired_state: Mapped[str] = mapped_column(Text, nullable=False)
     runtime_status: Mapped[str] = mapped_column(Text, nullable=False)

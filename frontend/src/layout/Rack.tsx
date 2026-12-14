@@ -250,7 +250,7 @@ export function QuotaRack({ me }: { me: Me }) {
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
       >
-        {expanded ? "Свернуть" : "Все ресурсы"} {expanded ? "⌃" : "⌄"}
+        {expanded ? "Свернуть" : "Все ресурсы"}
       </button>
     </section>
   );

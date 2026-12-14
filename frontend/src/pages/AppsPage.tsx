@@ -1,6 +1,6 @@
 import { useStartFeedback } from "./useStartFeedback";
 import { LifecycleButton } from "./LifecycleButton";
-import { IconButton, bytes, cpu, Empty, Sections, Retry } from "../layout/Controls";
+import { bytes, cpu, Empty, Sections, Retry } from "../layout/Controls";
 import { Link, useLocation } from "react-router";
 import { usePoll, POLL_INTERVAL_MS } from "./poll";
 import { startApp, stopApp } from "../api/resources";
@@ -287,7 +287,9 @@ export function AppsPage() {
         <h1>
           Приложения <small>{apps?.length}</small>
         </h1>
-        <IconButton code="+" label="Создать приложение" ref={createButtonRef} aria-haspopup="dialog" onClick={openForm} />
+        <RackButton code="+" variant="primary" ref={createButtonRef} aria-haspopup="dialog" onClick={openForm}>
+          Создать приложение
+        </RackButton>
       </div>
       {apps && apps.length > 0 && (
         <div className="toolbar">
@@ -343,6 +345,9 @@ export function AppsPage() {
                     <a className="addr" href={app.url} target="_blank" rel="noreferrer">
                       {app.url} ↗
                     </a>
+                    {app.runtime_status === "failed" && app.failure_message ? (
+                      <p className="error-text failure-line">{app.failure_message}</p>
+                    ) : null}
                   </div>
                   <div>
                     <small>{requested || running ? "Выделено" : "Настроено"} · CPU</small>

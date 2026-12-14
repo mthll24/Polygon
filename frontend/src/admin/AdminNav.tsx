@@ -5,6 +5,7 @@ const LINKS = [
   { to: "/admin/users", label: "Пользователи" },
   { to: "/admin/quotas", label: "Квоты" },
   { to: "/admin/apps", label: "Приложения" },
+  { to: "/admin/prompts", label: "Промты" },
   { to: "/admin/audit", label: "Журнал" },
 ] as const;
 

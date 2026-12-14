@@ -12,6 +12,7 @@ from app.jobs import enqueue_once
 from app.quotas.models import Job
 from app.quotas.service import format_created_at
 from app.runtime.models import AppSample
+from app.runtime.failure_text import visible_failure_message
 from app.runtime.service import (
     AppFailed,
     _app_id,
@@ -93,6 +94,7 @@ def monitoring(session_id: UUID | None, app_id: str, period: str) -> dict:
             else None,
             "failures": app.restart_failures,
             "failure_reason": app.failure_reason,
+            "failure_message": visible_failure_message(app),
             "last_exit_code": app.last_exit_code,
             "failed_at": format_created_at(app.failed_at) if app.failed_at else None,
         }

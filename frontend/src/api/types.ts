@@ -40,6 +40,7 @@ export type Image = {
   status: ImageStatus;
   size_bytes: number;
   error_message: string | null;
+  created_at?: string;
 };
 
 export type DesiredState = "running" | "stopped";
@@ -70,6 +71,7 @@ export type App = {
   env: AppEnv[];
   desired_state: DesiredState;
   runtime_status: RuntimeStatus;
+  failure_message?: string | null;
   url: string;
 };
 
@@ -99,6 +101,7 @@ export type Monitoring = {
   uptime: number | null;
   failures: number;
   failure_reason: string | null;
+  failure_message?: string | null;
   last_exit_code: number | null;
   failed_at: string | null;
 };

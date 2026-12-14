@@ -27,6 +27,7 @@ from app.quotas.models import Job
 from app.quotas.paths import volume_path
 from app.quotas.service import format_created_at
 from app.runtime.containers import container_name
+from app.runtime.failure_text import visible_failure_message
 from app.runtime.logs import get_log_port
 from app.runtime.models import App, AppSample
 from app.runtime.paths import app_directory, ensure_app_directory
@@ -402,6 +403,7 @@ def app_payload(app: App, username: str, *, owner: bool = False) -> dict[str, ob
         "resource_error": app.resource_error,
         "desired_state": app.desired_state,
         "runtime_status": app.runtime_status,
+        "failure_message": visible_failure_message(app),
         "url": app_url(app.slug),
         "created_at": format_created_at(app.created_at),
     }

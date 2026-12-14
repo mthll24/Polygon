@@ -16,6 +16,7 @@ import {
   type PendingImageDelete,
 } from "./images/imageListPolling";
 import { uploadImage } from "./images/uploadImage";
+import { PromptButtons } from "./images/PromptButtons";
 import { useTwoSecondPoll } from "./poll";
 import { deleteAllowed, imageTone, showsImageError, StatusBadge } from "./statusTone";
 
@@ -31,6 +32,33 @@ function clampPercent(value: number): number {
     return 100;
   }
   return whole;
+}
+
+const EMPTY_DESCRIPTION = "...";
+
+function descriptionLabel(value: string | undefined): string {
+  const text = value?.trim() ?? "";
+  return text === "" ? EMPTY_DESCRIPTION : text;
+}
+
+function uploadStamp(value: string | undefined): { iso: string; label: string } | null {
+  if (value === undefined || value === "") {
+    return null;
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return {
+    iso: value,
+    label: date.toLocaleString("ru-RU", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+  };
 }
 
 function thrownText(caught: unknown): string {
@@ -299,6 +327,7 @@ export function ImagesPage() {
           Загрузить образ
         </RackButton>
       </div>
+      <PromptButtons />
       {editing && (
         <DescriptionDialog
           image={editing}
@@ -436,13 +465,17 @@ export function ImagesPage() {
               <thead>
                 <tr>
                   <th scope="col">Имя</th>
+                  <th scope="col">Описание</th>
                   <th scope="col">Состояние</th>
                   <th scope="col">Размер</th>
                   <th scope="col">Действие</th>
                 </tr>
               </thead>
               <tbody>
-                {images.map((image) => (
+                {images.map((image) => {
+                  const stamp = uploadStamp(image.created_at);
+                  const deletingImage = deleting === image.id || pendingDeletesRef.current.some((item) => item.id === image.id);
+                  return (
                   <tr key={image.id}>
                     <td data-label="Имя">
                       <div className="image-info">
@@ -452,18 +485,24 @@ export function ImagesPage() {
                             {image.id.slice(0, 8)} <Copy label={"ID " + image.filename} value={image.id} />
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          className="image-description"
-                          aria-haspopup="dialog"
-                          aria-label={(image.description ? "Изменить описание " : "Добавить описание ") + image.filename}
-                          disabled={deleting === image.id || pendingDeletesRef.current.some((item) => item.id === image.id)}
-                          onClick={() => setEditing(image)}
-                        >
-                          <Icon name="edit" />
-                          <span>{image.description || "Добавить описание"}</span>
-                        </button>
+                        <span className="image-uploaded">
+                          <span className="sr-only">Загружен</span>
+                          {stamp === null ? "—" : <time dateTime={stamp.iso}>{stamp.label}</time>}
+                        </span>
                       </div>
+                    </td>
+                    <td className="image-description-cell" data-label="Описание">
+                      <button
+                        type="button"
+                        className="image-description"
+                        aria-haspopup="dialog"
+                        aria-label={(image.description?.trim() ? "Изменить описание " : "Добавить описание ") + image.filename}
+                        disabled={deletingImage}
+                        onClick={() => setEditing(image)}
+                      >
+                        <Icon name="edit" />
+                        <span>{descriptionLabel(image.description)}</span>
+                      </button>
                     </td>
                     <td data-label="Состояние">
                       <StatusBadge tone={imageTone(image.status)} value={image.status} />
@@ -478,32 +517,20 @@ export function ImagesPage() {
                       {bytes(image.size_bytes)}
                     </td>
                     <td data-label="Действие">
-                      <div className="row-actions">
-                        {image.status === "ready" && (
-                          <RackButton
-                            code="+"
-                            onClick={() => navigate(cabinetPaths.apps, { state: { imageId: image.id } })}
-                          >
-                            Создать приложение
-                          </RackButton>
-                        )}
-                        {deleteAllowed(image.status) && (
-                          <details className="extras">
-                            <summary aria-label={"Действия " + image.filename}>⋯</summary>
-                            <DeleteAction
-                              object="образ"
-                              name={image.filename || image.id}
-                              busy={deleting === image.id || pendingDeletesRef.current.some((item) => item.id === image.id)}
-                              disabled={!!deleting}
-                              failed={failedDelete === image.id}
-                              action={() => void onDelete(image.id)}
-                            />
-                          </details>
-                        )}
-                      </div>
+                      {deleteAllowed(image.status) && (
+                        <DeleteAction
+                          object="образ"
+                          name={image.filename || image.id}
+                          busy={deletingImage}
+                          disabled={!!deleting}
+                          failed={failedDelete === image.id}
+                          action={() => void onDelete(image.id)}
+                        />
+                      )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

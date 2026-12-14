@@ -319,7 +319,7 @@ def world(postgres_server: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
                 )
             )
         }
-    assert version == "0011_image_description"
+    assert version == "0013_image_prompts"
     assert "object_id" in columns
     assert "app_id" not in columns
     with TestClient(_app()) as client:
@@ -1214,6 +1214,45 @@ def test_e5_25_temporary_docker_then_failed_and_repair(world: World) -> None:
     repaired = jobs_for(world, UUID(app_id), "app.stop")[-1]
     assert repaired.status == "pending"
     assert int(repaired.attempts) == 1
+
+
+def test_e5_25_launch_failure_reaches_the_card(world: World) -> None:
+    image_id = add_image(world, world.member_id)
+    app_id = create(world, image_id).json()["id"]
+    assert call(world, "POST", f"/api/apps/{app_id}/start").status_code == 200
+    phrase = "Не удалось скачать образ: реестр 127.0.0.1:15000 не принимает соединения."
+
+    def pull(_ref: str) -> None:
+        raise ConnectionError(
+            "500 Server Error for http+docker://localhost/v1.56/images/create?fromImage=x: "
+            'Internal Server Error ("dial tcp 127.0.0.1:15000: connect: connection refused")'
+        )
+
+    world.docker.images.pull_hook = pull
+    try:
+        for _attempt in range(3):
+            finished = run_kind(world, HEAVY_KINDS, "app.start")
+            assert finished is not None
+        body = call(world, "GET", f"/api/apps/{app_id}").json()
+        assert body["failure_message"] == phrase
+        assert "http+docker" not in body["failure_message"]
+        listed = next(item for item in call(world, "GET", "/api/apps").json() if item["id"] == app_id)
+        assert listed["failure_message"] == phrase
+        monitor = call(world, "GET", f"/api/apps/{app_id}/monitoring").json()
+        assert monitor["failure_message"] == phrase
+        with Session(world.engine) as db:
+            app = db.get(App, UUID(app_id))
+            assert app is not None
+            app.failure_message = None
+            db.commit()
+        assert call(world, "GET", f"/api/apps/{app_id}").json()["failure_message"] == phrase
+        world.docker.images.pull_hook = None
+        assert call(world, "POST", f"/api/apps/{app_id}/restart").status_code == 200
+        restarted = run_kind(world, HEAVY_KINDS, "app.restart")
+        assert restarted is not None and restarted["status"] == "succeeded"
+        assert call(world, "GET", f"/api/apps/{app_id}").json()["failure_message"] is None
+    finally:
+        world.docker.images.pull_hook = None
 
 
 def test_e5_26_image_in_use_follows_apps(world: World) -> None:

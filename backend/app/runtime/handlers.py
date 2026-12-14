@@ -29,6 +29,7 @@ from app.runtime.docker_api import (
     get_docker_client,
     is_missing,
 )
+from app.runtime.failure_text import launch_message
 from app.runtime.failures import PermanentFailure, TemporaryFailure
 from app.runtime.models import App
 from app.runtime.outcome import fail, succeed
@@ -63,7 +64,7 @@ class _Plan:
 class _Outcome:
     probe: str
     exited: bool
-    diagnostic: tuple[int | None, str] = (None, "exit")
+    diagnostic: tuple[int | None, str, str | None] = (None, "exit", None)
 
 
 class _ContainerExited(Exception):
@@ -381,7 +382,12 @@ def _finish_launch(job_id: UUID, plan: _Plan, outcome: _Outcome) -> None:
         updated = db.execute(
             update(App)
             .where(App.id == plan.app_id, App.desired_state == "running")
-            .values(runtime_status="running", running_since=moment, updated_at=moment)
+            .values(
+                runtime_status="running",
+                running_since=moment,
+                updated_at=moment,
+                failure_message=None,
+            )
             .returning(App.id)
         ).first()
         if updated is None:
@@ -484,6 +490,7 @@ def _fail_job(job_id: UUID, exc: Exception, *, temporary: bool, card: bool) -> N
             if app is not None:
                 app.runtime_status = "failed"
                 app.failure_reason = "launch"
+                app.failure_message = launch_message(row.last_error or "")
                 app.last_exit_code = None
                 app.failed_at = db_now(db)
                 app.updated_at = db_now(db)

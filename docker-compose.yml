@@ -85,6 +85,8 @@ services:
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     environment: *platform-env
     volumes:
+      - "./docs/preflight-single-container-prompt.md:/docs/preflight-single-container-prompt.md:ro"
+      - "./docs/pack-single-container-prompt.md:/docs/pack-single-container-prompt.md:ro"
       - "${VOLUMES_ROOT}:${VOLUMES_ROOT}"
       - "${UPLOADS_ROOT}:${UPLOADS_ROOT}"
       - "${NGINX_APPS_DIR}:${NGINX_APPS_DIR}"

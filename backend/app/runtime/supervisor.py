@@ -14,6 +14,7 @@ from app.jobs import ACTIVE_STATUSES, enqueue_once
 from app.quotas.models import Job
 from app.runtime.containers import container_name
 from app.runtime.docker_api import get_docker_client, is_missing
+from app.runtime.failure_text import crash_message
 from app.runtime.models import App
 from app.runtime.restart import delay_seconds, should_fail
 from app.runtime.routing import RoutingPort
@@ -33,9 +34,19 @@ def restart_window_seconds() -> int:
     return _configured_int(load_settings().restart_window_seconds, 300)
 
 
-def exit_info(container: object) -> tuple[int | None, str]:
+def exit_info(container: object) -> tuple[int | None, str, str | None]:
+    """Код выхода, причина и фраза для владельца. ``State.Error`` входит в фразу."""
+
     state = getattr(container, "attrs", {}).get("State", {})
-    return state.get("ExitCode"), "oom" if state.get("OOMKilled") else "exit"
+    if not isinstance(state, dict):
+        state = {}
+    code = state.get("ExitCode")
+    if isinstance(code, bool) or not isinstance(code, int):
+        code = None
+    reason = "oom" if state.get("OOMKilled") else "exit"
+    error = state.get("Error")
+    text = error if isinstance(error, str) else ""
+    return code, reason, crash_message(reason, text, code)
 
 
 def record_crash(
@@ -44,7 +55,7 @@ def record_crash(
     routing: RoutingPort,
     *,
     now: datetime | None = None,
-    diagnostic: tuple[int | None, str] = (None, "exit"),
+    diagnostic: tuple[int | None, str, str | None] = (None, "exit", None),
 ) -> None:
     """Увеличить счётчик, пока намерение — запуск. Транзакцию не фиксирует.
 
@@ -62,7 +73,10 @@ def record_crash(
     if app.restart_window_started_at is None:
         app.restart_window_started_at = moment
     app.running_since = None
-    app.last_exit_code, app.failure_reason = diagnostic
+    code, reason, message = diagnostic
+    app.last_exit_code = code
+    app.failure_reason = reason
+    app.failure_message = message
     app.failed_at = moment
     app.updated_at = moment
     count = int(app.restart_failures)
@@ -123,14 +137,14 @@ def supervise(
         if alive:
             continue
         record_crash(db, app, routing, now=moment,
-                     diagnostic=getattr(inspector, "diagnostic", (None, "exit")))
+                     diagnostic=getattr(inspector, "diagnostic", (None, "exit", None)))
 
 
 class DockerInspector:
     """Жив ли контейнер. Обрыв демона не считается падением."""
 
     def is_running(self, name: str) -> bool:
-        self.diagnostic: tuple[int | None, str] = (None, "missing")
+        self.diagnostic: tuple[int | None, str, str | None] = (None, "missing", crash_message("missing", "", None))
         client = get_docker_client()
         if client is None:
             return True

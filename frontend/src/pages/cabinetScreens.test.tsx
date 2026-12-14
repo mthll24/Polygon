@@ -62,6 +62,7 @@ function imageRecord(id: string, status: string, filename: string, errorMessage:
     status,
     size_bytes: 12,
     error_message: errorMessage,
+    created_at: "2026-12-13T08:58:00Z",
   };
 }
 
@@ -445,7 +446,9 @@ describe("cabinet screens", () => {
     const dialog = screen.getByRole("dialog", { hidden: true }) as HTMLDialogElement;
     // jsdom does not put dialogs in the top layer.
     dialog.showModal = () => { dialog.open = true; };
-    fireEvent.click(screen.getByRole("button", { name: "Создать приложение" }));
+    const createButton = screen.getByRole("button", { name: "Создать приложение" });
+    expect(createButton.textContent).toContain("Создать приложение");
+    fireEvent.click(createButton);
     expect(screen.getByRole("dialog", { name: "Новое приложение" })).toBe(dialog);
 
     fireEvent.click(await screen.findByText("Дополнительные настройки"));
@@ -494,6 +497,67 @@ describe("cabinet screens", () => {
       env: [{ name: "MODE", value: "on" }],
     });
     expect(calls.some((call) => call.url.includes("/start"))).toBe(false);
+  });
+
+  it("copies the latest prompt for each step even with no images", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    let preflight = "Проверка\nвторая строка";
+    stubFetch((url) => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (url === "/api/images") return jsonResponse(200, []);
+      if (url === "/api/prompts/preflight") return jsonResponse(200, { content: preflight, version: 1 });
+      if (url === "/api/prompts/pack") return jsonResponse(200, { content: "Упаковка", version: 0 });
+      return jsonResponse(404, {});
+    });
+    renderRouter("/images");
+    const check = await screen.findByRole("button", { name: "Скопировать промт для проверки" });
+    fireEvent.click(check);
+    await screen.findByText(/Промт скопирован/);
+    expect(writeText).toHaveBeenLastCalledWith(preflight);
+    fireEvent.click(screen.getByRole("button", { name: "Скопировать промт для упаковки" }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("Упаковка"));
+    preflight = "Обновлённая проверка";
+    fireEvent.click(check);
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(preflight));
+    writeText.mockRejectedValueOnce(new Error("denied"));
+    fireEvent.click(check);
+    const manual = await screen.findByRole("textbox", { name: "Текст промта" }) as HTMLTextAreaElement;
+    expect(manual.value).toBe(preflight);
+    expect(manual.selectionEnd - manual.selectionStart).toBe(preflight.length);
+  });
+
+  it("keeps independent drafts and does not discard edits on a prompt version conflict", async () => {
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, owner(true));
+      if (url === "/api/prompts/preflight") return jsonResponse(200, { content: "Исходный", version: 0 });
+      if (url === "/api/prompts/pack") return jsonResponse(200, { content: "Упаковка", version: 2 });
+      if (url === "/api/admin/prompts/pack" && method === "PUT")
+        return jsonResponse(200, { content: "Второй", version: 3 });
+      if (url === "/api/admin/prompts/preflight" && method === "PUT")
+        return jsonResponse(409, envelope("conflict", "Версия изменилась"));
+      return jsonResponse(404, {});
+    });
+    renderRouter("/admin/prompts");
+    const first = await screen.findByRole("textbox", { name: "Проверка приложения" });
+    const save = () => screen.getByRole("button", { name: "Сохранить" }) as HTMLButtonElement;
+    fireEvent.change(first, { target: { value: "  " } });
+    expect(save().disabled).toBe(true);
+    fireEvent.change(first, { target: { value: "Первый" } });
+    fireEvent.click(screen.getByRole("button", { name: "Упаковка приложения" }));
+    const second = await screen.findByRole("textbox", { name: "Упаковка приложения" });
+    fireEvent.change(second, { target: { value: "Второй" } });
+    fireEvent.click(save());
+    await screen.findByText(/Новый текст доступен/);
+    expect(JSON.parse(requireCall(calls, "PUT", "/api/admin/prompts/pack").body!))
+      .toEqual({ content: "Второй", version: 2 });
+    fireEvent.click(screen.getByRole("button", { name: "Проверка приложения" }));
+    fireEvent.click(save());
+    await screen.findByText("Версия изменилась");
+    expect((first as HTMLTextAreaElement).value).toBe("Первый");
+    expect(save().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Отменить правки и загрузить/ }));
+    await screen.findByDisplayValue("Исходный");
   });
 
   it("test_e7_21_empty_lists", async () => {
@@ -573,8 +637,8 @@ describe("cabinet screens", () => {
     expect(screen.getByText("Отклонён")).toBeTruthy();
     expect(screen.getByText("битый архив")).toBeTruthy();
     expect(screen.queryByText("скрыто")).toBeNull();
-    fireEvent.click(screen.getByLabelText("Действия d.tar"));
-    fireEvent.click(screen.getByLabelText("Действия e.tar"));
+    expect(screen.queryByRole("button", { name: "Создать приложение" })).toBeNull();
+    expect(screen.queryByLabelText(/^Действия /)).toBeNull();
     expect(screen.getAllByRole("button", { name: /^Удалить/ })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Удалить a.tar" })).toBeNull();
 
@@ -600,14 +664,21 @@ describe("cabinet screens", () => {
         <CabinetSessionProvider><ImagesPage /></CabinetSessionProvider>
       </MemoryRouter>,
     );
-    fireEvent.click(await screen.findByText("Добавить описание"));
+    expect((await screen.findAllByRole("columnheader")).map((cell) => cell.textContent)).toEqual([
+      "Имя", "Описание", "Состояние", "Размер", "Действие",
+    ]);
+    expect(screen.getByRole("time").getAttribute("dateTime")).toBe("2026-12-13T08:58:00Z");
+    const emptyDescription = screen.getByRole("button", { name: "Добавить описание demo.tar" });
+    expect(emptyDescription.textContent).toContain("...");
+    fireEvent.click(emptyDescription);
     fireEvent.change(screen.getByRole("textbox", {name: "Описание"}), {target: {value: "  Сборка 2  "}});
     fireEvent.click(screen.getByText("Сохранить"));
     fireEvent.click(await screen.findByRole("button", {name: "Изменить описание demo.tar"}));
     expect(screen.getByDisplayValue("Сборка 2")).toBeTruthy();
     fireEvent.change(screen.getByDisplayValue("Сборка 2"), {target: {value: ""}});
     fireEvent.click(screen.getByText("Сохранить"));
-    expect(await screen.findByText("Добавить описание")).toBeTruthy();
+    const cleared = await screen.findByRole("button", { name: "Добавить описание demo.tar" });
+    expect(cleared.textContent).toContain("...");
     expect(calls.filter(c => c.method === "PATCH").map(c => JSON.parse(c.body!)))
       .toEqual([{ description: "Сборка 2" }, { description: "" }]);
   });
@@ -944,5 +1015,57 @@ describe("cabinet screens", () => {
     renderRouter("/login");
     expect(await screen.findByText("Приложений нет")).toBeTruthy();
     expect(screen.getByTestId("location").textContent).toBe("/apps");
+  });
+
+  it("shows the launch failure when the container wrote nothing", async () => {
+    const phrase = "Не удалось скачать образ: реестр 127.0.0.1:15000 не принимает соединения.";
+    const card = {
+      id: "app-1",
+      image_id: "image-1",
+      slug: "test-app",
+      container_port: 8080,
+      data_path: "/data",
+      env: [],
+      desired_state: "running",
+      runtime_status: "failed",
+      failure_message: phrase,
+      url: "http://test-app.apps-corp.example",
+      cpu_millicores: 1000,
+      memory_bytes: 1073741824,
+    };
+    stubFetch((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (url === "/api/apps" && method === "GET") return jsonResponse(200, [card]);
+      if (url === "/api/images") return jsonResponse(200, []);
+      if (url === "/api/apps/app-1" && method === "GET") return jsonResponse(200, card);
+      if (url === "/api/apps/app-1/logs?tail=200") return new Response("", { status: 200 });
+      if (url.startsWith("/api/apps/app-1/monitoring")) {
+        return jsonResponse(200, {
+          now: "2026-12-13T08:26:38Z",
+          seconds: 900,
+          step: 10,
+          points: [],
+          latest: null,
+          uptime: null,
+          failures: 0,
+          failure_reason: "launch",
+          failure_message: phrase,
+          last_exit_code: null,
+          failed_at: "2026-12-13T08:26:38Z",
+          runtime_status: "failed",
+          desired_state: "running",
+          settings_version: 0,
+        });
+      }
+      return jsonResponse(404, envelope("not_found", "нет"));
+    });
+    renderRouter("/apps");
+    expect(await screen.findByText(phrase)).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: "test-app" }));
+    expect(await screen.findByText("Последние события")).toBeTruthy();
+    expect(screen.getAllByText(phrase).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Записей пока нет")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Журнал" }));
+    expect(screen.getByRole("region", { name: "Журнал" }).textContent).toContain(phrase);
   });
 });

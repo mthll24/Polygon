@@ -356,6 +356,9 @@ export function AppPage() {
     Object.keys(draft).length > 0 &&
     (resources.cpu_millicores !== app.cpu_millicores || resources.memory_bytes !== app.memory_bytes);
   const image = readyImages.find((item) => item.id === app.image_id);
+  const failureNote = app.failure_message?.trim() ?? "";
+  const recentLogs = logs.trim() ? logs.trimEnd().split("\n").slice(-5).join("\n") : failureNote;
+  const journal = logs.trim() ? logs : failureNote;
   return (
     <section className="page">
       <div>
@@ -429,7 +432,7 @@ export function AppPage() {
           </dl>
           <h2>Последние события</h2>
           <pre className="log brief">
-            {logsError || logs.trimEnd().split("\n").slice(-5).join("\n") || "Записей пока нет"}
+            {logsError || recentLogs || "Записей пока нет"}
           </pre>
         </section>
       )}
@@ -608,7 +611,7 @@ export function AppPage() {
         </section>
       ) : null}
 
-      {current === "Журнал" && <Terminal logs={logs} error={logsError} clear={() => setLogs("")} />}
+      {current === "Журнал" && <Terminal logs={journal} error={logsError} clear={() => setLogs("")} />}
     </section>
   );
 }

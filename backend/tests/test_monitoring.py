@@ -114,3 +114,4 @@ def test_configuration_and_monitoring(world):
     view = call(world, "GET", monitor).json()
     assert view["runtime_status"] == "failed" and view["last_exit_code"] == 137
     assert view["failure_reason"] == "oom" and view["latest"] is None
+    assert view["failure_message"] == "Превышен лимит памяти."

@@ -645,10 +645,10 @@ html[data-theme="frosted"] section.rack-heading.sheet {background:transparent;bo
 .toolbar {justify-content:space-between}
 .toolbar label {display:flex;align-items:center;gap:8px}
 .sections {gap:4px}
-.sections button,.back-link,.more-resources {background:none;border:0;color:var(--text-secondary);padding:0}
+.sections button,.back-link {background:none;border:0;color:var(--text-secondary);padding:0}
 .sections button {padding:9px 13px;border-radius:8px;font-weight:550;font-size:13px}
 .sections button[aria-pressed=true] {background:var(--accent-signal-bg);color:#8bdcff}
-.sections button:hover,.back-link:hover,.more-resources:hover {color:white}
+.sections button:hover,.back-link:hover {color:white}
 html[data-theme="frosted"] :is(.field,.toolbar,.personal,.resource-line) :is(input,select):not([type=checkbox],[type=file],[type=range]) {
   background-color:var(--bg-input);min-width:0;min-height:39px;border:1px solid #ffffff29;border-radius:7px;
   padding:8px 11px;color:var(--text-primary);font:400 14px/1.4 var(--font-sans);max-width:100%;
@@ -756,7 +756,11 @@ html[data-theme="frosted"] .admin-tabs a {font-size:14px;min-height:38px;display
 .meter-card .segment-meter {height:6px;width:100%}
 .meter-card .segment-meter rect.segment-on {fill:var(--bar)}
 .segment-meter rect {transition:fill 300ms}
-.more-resources {justify-self:end;font-size:12px;padding:3px 0}
+.more-resources {
+  justify-self:end;padding:3px 0;background:none;border:0;cursor:pointer;
+  color:var(--accent-signal);font-size:12px;text-decoration:underline dotted;text-underline-offset:3px
+}
+.more-resources:hover {color:var(--accent-signal-hover)}
 .service-row {display:grid;position:relative;grid-template-columns:minmax(0,2.7fr) minmax(120px,1fr) minmax(110px,1fr) auto;align-items:center;gap:16px;padding:20px 22px}
 .service-row+.service-row,.timeline details+details {border-top:1px solid var(--line-row)}
 .service-row>div {display:grid;gap:6px}
@@ -772,6 +776,7 @@ html[data-theme="frosted"] .admin-tabs a {font-size:14px;min-height:38px;display
 .service-name {font-weight:600;font-size:17px;text-decoration:none;overflow-wrap:anywhere}
 .service-name::after {content:"";position:absolute;inset:0}
 .service-row .addr {position:relative;width:fit-content;max-width:100%}
+.failure-line {position:relative;margin:0;font-size:12px;line-height:1.4}
 html[data-theme="frosted"] .badge {font:550 12px/1.4 var(--font-sans);padding:4px 9px;letter-spacing:normal;text-transform:none;border:0}
 html[data-theme="frosted"] .badge.stopped {color:#c1cedf;background:#a7b6ca1f}
 .badge.accent {color:#7bd5ff;background:#50c8ff1c}
@@ -816,7 +821,9 @@ html[data-theme="frosted"] .data-table :is(th,td) {padding:14px 18px;overflow-wr
 .image-description-field>span {display:flex;align-items:center;justify-content:space-between}
 .image-description-field textarea {resize:vertical;font:400 14px/1.5 var(--font-sans)}
 .image-filename {overflow-wrap:anywhere}
-.image-info {display:grid;justify-items:start;min-width:0;max-width:60ch}
+.image-info {display:grid;justify-items:start;min-width:0;max-width:36ch}
+.image-description-cell {max-width:36ch}
+.image-uploaded {color:var(--text-secondary);font:400 12px/1.4 var(--font-mono);font-variant-numeric:tabular-nums;white-space:nowrap}
 .image-name {display:flex;align-items:center;flex-wrap:wrap;column-gap:12px;max-width:100%}
 .image-name .table-id {display:inline-flex;align-items:center;gap:2px;white-space:nowrap}
 .image-description {
@@ -827,15 +834,16 @@ html[data-theme="frosted"] .data-table :is(th,td) {padding:14px 18px;overflow-wr
 .image-description svg {width:14px;height:14px;flex:none}
 .image-description span {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:pre-wrap}
 .image-description:is(:hover,:focus-visible) {color:var(--accent-signal)}
-.image-list .row-actions .rack-button {white-space:nowrap}
-.image-list .row-actions:not(:has(.extras[open])) {flex-wrap:nowrap;gap:6px}
+.image-list th {min-width:0}
+.image-list td[data-label="Размер"] {white-space:nowrap}
+@media (min-width:769px) {
+  html[data-theme="frosted"] .image-list :is(th,td):last-child {width:1%;text-align:center}
+}
 .app-create-dialog:has(.image-description-field) {height:fit-content}
 .app-create-dialog .drop-slot-title {white-space:normal;overflow-wrap:anywhere}
 @media (min-width:769px) and (max-width:960px) {
   html[data-theme="frosted"] .image-list :is(th,td) {padding-inline:10px}
 }
-.extras summary {list-style:none;font-size:20px;text-align:center;color:var(--text-secondary);padding:4px 10px}
-.extras[open] {display:flex;gap:6px;flex-wrap:wrap}
 .personal input[type=text] {width:98px}
 .personal input[role=switch] {appearance:none;border:0;width:38px;height:22px;background:#586575;border-radius:12px;padding:3px}
 .personal input[role=switch]::before {content:"";display:block;border-radius:50%;background:white;width:16px;height:16px;transition:transform 140ms}
@@ -901,13 +909,13 @@ body:has(.expanded.terminal) {overflow:hidden}
   .rail-session {display:flex;align-items:center;border:none;padding:0}
   .rail-session .rail-item::after {display:none}
   .resource-strip {display:flex;flex-direction:column-reverse;gap:6px}
-  .more-resources {align-self:stretch;text-align:left;min-height:44px;font-size:14px;background:#ffffff0a;border-radius:8px;padding:10px}
+  .more-resources {align-self:stretch;text-align:left;min-height:44px;font-size:14px;background:none;border-radius:0;padding:10px 0}
   .meters[data-expanded=false] {display:none}
   .meters {gap:8px}
   .meter-card {padding:11px;gap:6px}
   .meter-card strong {font-size:14px}
   .meter-card small {display:block;position:static;background:none;padding:0;font-size:11px;color:var(--text-secondary)}
-  html[data-theme="frosted"] .app-frame :is(.btn,.presets .btn,.sections button,.admin-tabs a,.extras summary) {min-height:44px}
+  html[data-theme="frosted"] .app-frame :is(.btn,.presets .btn,.sections button,.admin-tabs a) {min-height:44px}
   html[data-theme="frosted"] .page h1 {font-size:23px}
   .page,.cabinet-body,.sections,.toolbar,.stack,.form-body,.modal,.section-head,.rack-heading-body {min-width:0}
   .sections,.toolbar {gap:6px}
@@ -939,10 +947,10 @@ body:has(.expanded.terminal) {overflow:hidden}
   .data-table td>* {min-width:0;max-width:100%}
   .app-create-dialog.modal:has(.image-description-field) {padding-bottom:calc(20px + env(safe-area-inset-bottom))}
   .drop-slot + .image-description-field {margin-inline:12px}
-  .image-list .image-info {width:100%}
+  .image-list .image-info {width:100%;max-width:none}
+  .image-list .image-description-cell {max-width:none}
   .image-list .image-name {justify-content:space-between;width:100%}
   .image-list .image-description {min-height:44px}
-  .image-list .row-actions {margin-left:auto}
   .timeline summary {grid-template-columns:1fr auto;padding:14px}
   .timeline summary span {grid-column:1/-1}
   .timeline summary::after {display:none}

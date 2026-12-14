@@ -471,6 +471,10 @@ code {
   color: var(--text-primary);
 }
 
+.admin-tabs a:last-child:nth-of-type(odd) {
+  grid-column: 1 / -1;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .sliding-tabs a:hover {
     background: transparent;
@@ -687,6 +691,67 @@ code {
   border-radius: var(--radius-sm);
   overflow: hidden;
   box-shadow: 0 8px 24px rgb(0 0 0 / 28%) !important;
+}
+
+.image-prompts,
+.prompt-editor {
+  padding: 16px 18px;
+}
+
+.image-prompts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+
+.image-prompts > div:first-child {
+  flex: 1 1 320px;
+}
+
+.image-prompts h2 {
+  font-size: 15px;
+  margin: 0 0 4px;
+}
+
+.image-prompts p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.prompt-editor .field textarea {
+  height: clamp(280px, 49vh, 720px);
+  padding: 14px;
+  resize: vertical;
+  font: 400 15px/1.6 var(--font-sans);
+}
+
+.page > header:has(+ .prompt-editor) p {
+  margin: 6px 0 0;
+}
+
+@media (max-width: 600px) {
+  .prompt-editor .sections button {
+    flex: 1 1 120px;
+  }
+
+  .prompt-editor .field textarea {
+    height: clamp(200px, 27dvh, 360px);
+    font-size: 16px;
+  }
+
+  .image-prompts > .row-actions,
+  .prompt-editor .row-actions {
+    width: 100%;
+  }
+
+  .image-prompts > .row-actions .btn,
+  .prompt-editor .row-actions .btn {
+    flex: 1 1 auto;
+    white-space: normal;
+  }
 }
 
 .rack-meta {

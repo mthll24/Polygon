@@ -57,6 +57,7 @@ function PageTitle() {
     "/admin/apps": "Все приложения",
     "/admin/users": "Пользователи",
     "/admin/quotas": "Квоты",
+    "/admin/prompts": "Промты",
     "/admin/audit": "Журнал",
   };
   const session = useCabinetSession();

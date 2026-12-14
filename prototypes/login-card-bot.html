@@ -1,0 +1,754 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Полигон · Бот в плашке входа</title>
+  <style>
+    @font-face {
+      font-family: Inter;
+      font-style: normal;
+      font-weight: 400 600;
+      font-display: swap;
+      src: url("../frontend/src/assets/fonts/inter-cyrillic.woff2") format("woff2");
+    }
+
+    :root {
+      color-scheme: dark;
+      --ease-out: cubic-bezier(0.2, 0, 0, 1);
+      --ink: #f4f8ff;
+      --dim: #b9cadd;
+      --line: #bcd8f03d;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      padding: 32px 20px 108px;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 8% 0%, rgb(43 144 217 / 22%), transparent 46%),
+        radial-gradient(circle at 100% 12%, rgb(92 78 140 / 28%), transparent 42%),
+        linear-gradient(135deg, #16222e 0%, #1f2a38 45%, #2c2538 100%);
+      font: 14px/1.4 Inter, "Segoe UI", sans-serif;
+    }
+
+    .honey {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      mask-image: radial-gradient(circle closest-side at 50% 46%, rgb(0 0 0 / 55%), transparent 78%);
+    }
+
+    .pair {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: stretch;
+      gap: 18px;
+      width: min(100%, 760px);
+    }
+
+    .bot-card {
+      position: relative;
+      flex: 0 0 340px;
+      min-height: 420px;
+      border-radius: 20px;
+      overflow: hidden;
+      background: #070b10;
+      box-shadow: 0 20px 52px -10px #060e2080, inset 0 0 0 1px #c3e3ff18;
+    }
+
+    .bot-card canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .card {
+      flex: 1 1 384px;
+      width: min(100%, 384px);
+      margin: 0;
+      padding: 36px 36px 22px;
+      border: 0;
+      border-radius: 20px;
+      background: linear-gradient(145deg, #30465bb1, #243246b1 55%, #272f44b1);
+      box-shadow: 0 20px 52px -10px #060e2080;
+      backdrop-filter: blur(1px) saturate(1.15);
+    }
+
+    .heading {
+      display: grid;
+      gap: 14px;
+      text-align: center;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 44px;
+      font-weight: 600;
+      line-height: 1.12;
+      letter-spacing: -0.04em;
+    }
+
+    .lead {
+      margin: 0;
+      color: var(--dim);
+      font-size: 14px;
+      font-weight: 400;
+      letter-spacing: -0.01em;
+    }
+
+    .field {
+      position: relative;
+      margin-top: 14px;
+    }
+
+    .heading + .field { margin-top: 28px; }
+
+    .field svg.icon {
+      position: absolute;
+      left: 14px;
+      top: 50%;
+      width: 19px;
+      height: 19px;
+      color: var(--dim);
+      transform: translateY(-50%);
+      pointer-events: none;
+    }
+
+    .field:focus-within svg.icon { color: #57cfff; }
+
+    input {
+      width: 100%;
+      min-height: 46px;
+      padding: 10px 14px 10px 44px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #142131bd;
+      color: var(--ink);
+      font: 400 16px/1.4 Inter, "Segoe UI", sans-serif;
+      transition: border-color 140ms, box-shadow 140ms, background-color 140ms;
+    }
+
+    .password input { padding-right: 46px; }
+
+    input::placeholder { color: #a4b5c9; }
+
+    input:focus {
+      outline: none;
+      border-color: #57cfff;
+      background: #162437;
+      box-shadow: 0 0 0 3px #50c8ff26;
+    }
+
+    .reveal {
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 46px;
+      height: 100%;
+      display: grid;
+      place-items: center;
+      border: 0;
+      border-radius: 10px;
+      background: none;
+      color: var(--dim);
+      cursor: pointer;
+    }
+
+    .submit {
+      width: 100%;
+      min-height: 48px;
+      margin-top: 20px;
+      border: 0;
+      border-radius: 10px;
+      background: linear-gradient(105deg, #57cfff, #86dcff);
+      box-shadow: inset 0 1px #d4f4ff70, 0 4px 14px #199dec16;
+      color: #0d2636;
+      font: 600 16px/1 Inter, "Segoe UI", sans-serif;
+      cursor: pointer;
+      transition: filter 140ms, transform 100ms var(--ease-out);
+    }
+
+    .toolbar {
+      position: fixed;
+      z-index: 2;
+      left: 50%;
+      bottom: 24px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 2px;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      margin: 0;
+      padding: 4px;
+      border-radius: 16px;
+      background: rgb(10 10 10 / 82%);
+      box-shadow: 0 0 0 1px rgb(255 255 255 / 8%) inset, 0 8px 24px rgb(0 0 0 / 24%);
+      backdrop-filter: blur(12px) saturate(1.4);
+      transform: translateX(-50%);
+    }
+
+    .toolbar button {
+      min-height: 28px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: rgb(255 255 255 / 55%);
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      transition: color 150ms var(--ease-out), transform 100ms var(--ease-out);
+    }
+
+    .toolbar button[aria-pressed="true"] {
+      background: rgb(255 255 255 / 12%);
+      color: #fff;
+    }
+
+    .toolbar .divider {
+      width: 1px;
+      height: 16px;
+      margin: 6px 4px;
+      background: rgb(255 255 255 / 12%);
+    }
+
+    .toolbar .replay { padding-inline: 10px; font-size: 15px; }
+
+    button:focus-visible {
+      outline: 2px solid #9cd9ff;
+      outline-offset: 2px;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .toolbar button:hover { color: rgb(255 255 255 / 85%); }
+      .reveal:hover { color: var(--ink); }
+      .submit:hover { filter: brightness(1.05); }
+    }
+
+    .submit:active,
+    .toolbar button:active { transform: scale(0.97); }
+
+    @media (max-width: 760px) {
+      .pair { flex-direction: column; }
+      .bot-card { flex-basis: auto; width: 100%; height: 300px; min-height: 0; }
+      .card { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <svg class="honey" aria-hidden="true"></svg>
+
+  <div class="pair">
+    <section class="bot-card" aria-hidden="true">
+      <canvas></canvas>
+    </section>
+
+    <form class="card" autocomplete="off">
+      <div class="heading">
+        <h1>Полигон</h1>
+        <p class="lead">платформа хостинга приложений</p>
+      </div>
+
+      <label class="field">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="8" r="3.5" />
+          <path d="M5 20v-1.5a7 7 0 0 1 14 0V20" />
+        </svg>
+        <input name="demo-name" aria-label="Имя" placeholder="Имя" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+
+      <div class="field password">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="5" y="10" width="14" height="10" rx="2" />
+          <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2.5" />
+        </svg>
+        <input name="demo-secret" type="password" aria-label="Пароль" placeholder="Пароль" autocomplete="off">
+        <button class="reveal" type="button" aria-label="Показать пароль">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12S6 5 12 5s10 7 10 7-4 7-10 7S2 12 2 12Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        </button>
+      </div>
+
+      <button class="submit" type="submit">Войти</button>
+    </form>
+  </div>
+
+  <nav class="toolbar" aria-label="Состояния анимации">
+    <button type="button" data-mode="idle" aria-pressed="true">Покой</button>
+    <button type="button" data-mode="look">Имя</button>
+    <button type="button" data-mode="squint">Пароль</button>
+    <button type="button" data-mode="working">Проверка</button>
+    <button type="button" data-mode="error">Ошибка</button>
+    <span class="divider" aria-hidden="true"></span>
+    <button type="button" class="reduce" aria-pressed="false">Без движения</button>
+    <button type="button" class="replay" aria-label="Повторить проявление">↻</button>
+  </nav>
+
+  <script>
+    const PITCH = 7;
+    const EMERGE = 900;
+    const BREATH = 3200;
+    const BLINK_DELAYS = [6000, 9000, 7000, 10000];
+    const GLANCES = [
+      [0.12, 0.04, 2400],
+      [-0.62, 0.08, 1300],
+      [0.55, 0.18, 1600],
+      [-0.08, -0.1, 2200],
+      [0.72, 0.24, 1100],
+      [-0.34, 0.1, 1900],
+    ];
+    const EASE = [0.2, 0, 0, 1];
+    const TAU = 170;
+
+    const card = document.querySelector(".bot-card");
+    const canvas = card.querySelector("canvas");
+    const context = canvas.getContext("2d");
+    const form = document.querySelector(".card");
+    const nameInput = form.querySelector("[name=demo-name]");
+    const secretInput = form.querySelector("[name=demo-secret]");
+    const reveal = form.querySelector(".reveal");
+    const modeButtons = [...document.querySelectorAll("[data-mode]")];
+    const reduceButton = document.querySelector(".reduce");
+    const honey = document.querySelector(".honey");
+
+    let mode = "idle";
+    let reduced = false;
+    let dots = [];
+    let field = { cx: 0, cy: 0, apothem: 1, eyeX: 1, eyeY: 0, eyeRx: 1, eyeRy: 1 };
+    let loop = 0;
+    let clock = 0;
+    let lastStamp = 0;
+    let emergeAt = 0;
+    let errorTimer = 0;
+    let blinkTimer = 0;
+    let blinkLate = 0;
+    let blinkEcho = 0;
+    let blinkIndex = 0;
+    let applying = false;
+    let blinking = false;
+    let gazeX = 0;
+    let gazeY = 0;
+    let glance = 0;
+    let glanceUntil = 1600;
+    let pointerOn = false;
+    let pointerX = 0;
+    let pointerY = 0;
+    let eyeOpen = 1;
+    let warm = 0;
+    let work = 0;
+    const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)");
+
+    function sdFlatHex(px, py, radius) {
+      const kx = -0.8660254037844386;
+      const ky = 0.5;
+      const kz = 0.5773502691896258;
+      let x = Math.abs(px);
+      let y = Math.abs(py);
+      const hit = Math.min(kx * x + ky * y, 0);
+      x -= 2 * hit * kx;
+      y -= 2 * hit * ky;
+      x -= Math.min(Math.max(x, -kz * radius), kz * radius);
+      y -= radius;
+      return Math.hypot(x, y) * Math.sign(y);
+    }
+
+    function sdHex(x, y) {
+      const corner = field.apothem * (8 / 28);
+      return sdFlatHex(x, y, field.apothem - corner) - corner;
+    }
+
+    function unitBezier(amount) {
+      if (amount <= 0) return 0;
+      if (amount >= 1) return 1;
+      const [x1, y1, x2, y2] = EASE;
+      let low = 0;
+      let high = 1;
+      let time = amount;
+      for (let step = 0; step < 8; step += 1) {
+        time = (low + high) / 2;
+        const sample = 3 * (1 - time) * (1 - time) * time * x1 + 3 * (1 - time) * time * time * x2 + time * time * time;
+        if (sample < amount) low = time;
+        else high = time;
+      }
+      time = (low + high) / 2;
+      return 3 * (1 - time) * (1 - time) * time * y1 + 3 * (1 - time) * time * time * y2 + time * time * time;
+    }
+
+    function approach(current, target, dt) {
+      return current + (target - current) * (1 - Math.exp(-dt / TAU));
+    }
+
+    function paintHoney() {
+      const tileW = 62 * Math.sqrt(3);
+      const tileH = 62;
+      const flat = 56;
+      const corner = 8;
+      const radius = flat / Math.sqrt(3);
+      const trim = corner / Math.sqrt(3);
+      const vertices = Array.from({ length: 6 }, (_, index) => {
+        const angle = (Math.PI / 3) * index;
+        return { x: radius * Math.cos(angle), y: radius * Math.sin(angle) };
+      });
+      const toward = (from, to) => {
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const length = Math.hypot(dx, dy);
+        return { x: dx / length, y: dy / length };
+      };
+      const corners = vertices.map((vertex, index) => {
+        const previous = vertices[(index + 5) % 6];
+        const next = vertices[(index + 1) % 6];
+        const back = toward(vertex, previous);
+        const forward = toward(vertex, next);
+        return {
+          startX: vertex.x + back.x * trim,
+          startY: vertex.y + back.y * trim,
+          endX: vertex.x + forward.x * trim,
+          endY: vertex.y + forward.y * trim,
+        };
+      });
+      const commands = [`M ${corners[0].startX} ${corners[0].startY}`];
+      for (let index = 0; index < corners.length; index += 1) {
+        const current = corners[index];
+        const next = corners[(index + 1) % corners.length];
+        commands.push(`A ${corner} ${corner} 0 0 1 ${current.endX} ${current.endY}`);
+        commands.push(`L ${next.startX} ${next.startY}`);
+      }
+      const path = `${commands.join(" ")} Z`;
+      const centers = [[0, 0], [tileW, 0], [0, tileH], [tileW, tileH], [tileW / 2, tileH / 2]];
+      honey.setAttribute("viewBox", `0 0 ${window.innerWidth} ${window.innerHeight}`);
+      honey.innerHTML = `<defs><pattern id="hive" width="${tileW}" height="${tileH}" patternUnits="userSpaceOnUse">${centers
+        .map(([x, y]) => `<path d="${path}" transform="translate(${x} ${y})" fill="none" stroke="rgb(216 216 212 / 25%)" stroke-width="1"/>`)
+        .join("")}</pattern></defs><rect width="100%" height="100%" fill="url(#hive)"/>`;
+    }
+
+    function layoutDots() {
+      const width = card.clientWidth;
+      const height = card.clientHeight;
+      const ratio = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.max(1, Math.round(width * ratio));
+      canvas.height = Math.max(1, Math.round(height * ratio));
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      field.cx = width / 2;
+      field.cy = height / 2;
+      field.apothem = Math.min(width, height) * 0.34;
+      field.eyeX = field.apothem * 0.42;
+      field.eyeY = field.apothem * -0.16;
+      field.eyeRx = field.apothem * 0.12;
+      field.eyeRy = field.apothem * 0.3;
+      const next = [];
+      const eps = 1.4;
+      for (let y = field.cy % PITCH; y < height + PITCH; y += PITCH) {
+        for (let x = field.cx % PITCH; x < width + PITCH; x += PITCH) {
+          const lx = x - field.cx;
+          const ly = y - field.cy;
+          const d = sdHex(lx, ly);
+          const dx = sdHex(lx + eps, ly) - sdHex(lx - eps, ly);
+          const dy = sdHex(lx, ly + eps) - sdHex(lx, ly - eps);
+          const length = Math.hypot(dx, dy) || 1;
+          next.push({ x, y, d, nx: dx / length, ny: dy / length, angle: Math.atan2(ly, lx) });
+        }
+      }
+      dots = next;
+    }
+
+    function emergeOf(elapsed) {
+      if (reduced) return 1;
+      return unitBezier(Math.min(1, Math.max(0, elapsed / EMERGE)));
+    }
+
+    function dome(x, y, centerX, centerY, rx, ry) {
+      const nx = (x - centerX) / rx;
+      const ny = (y - centerY) / ry;
+      const r2 = nx * nx + ny * ny;
+      if (r2 >= 1) return 0;
+      const falloff = 1 - r2;
+      return falloff * falloff;
+    }
+
+    function gazeAim(elapsed) {
+      if (mode === "look") return { x: field.eyeRx * 1.45, y: field.eyeRy * 0.58 };
+      if (mode === "squint") return { x: field.eyeRx * 0.7, y: field.eyeRy * 0.16 };
+      if (mode === "error") return { x: 0, y: field.eyeRy * 0.06 };
+      if (mode === "working") return { x: 0, y: 0 };
+      if (pointerOn && finePointer.matches) {
+        return {
+          x: Math.min(field.eyeRx * 1.5, Math.max(-field.eyeRx * 1.5, pointerX * 0.22)),
+          y: Math.min(field.eyeRy * 0.5, Math.max(-field.eyeRy * 0.28, pointerY * 0.16)),
+        };
+      }
+      if (elapsed >= glanceUntil) {
+        glance = (glance + 1) % GLANCES.length;
+        glanceUntil = elapsed + GLANCES[glance][2];
+      }
+      const [fx, fy] = GLANCES[glance];
+      return { x: fx * field.eyeRx * 1.7, y: fy * field.eyeRy * 1.35 };
+    }
+
+    function draw(elapsed, dt) {
+      const shut = mode === "squint" || mode === "error" || blinking;
+      const openTarget = shut ? 0.14 : 1;
+      const warmTarget = mode === "error" ? 1 : 0;
+      const workTarget = mode === "working" ? 1 : 0;
+      if (reduced) {
+        gazeX = 0;
+        gazeY = 0;
+        eyeOpen = openTarget;
+        warm = warmTarget;
+        work = workTarget;
+      } else {
+        const aim = gazeAim(elapsed);
+        gazeX = approach(gazeX, aim.x, dt);
+        gazeY = approach(gazeY, aim.y, dt);
+        eyeOpen = approach(eyeOpen, openTarget, dt);
+        warm = approach(warm, warmTarget, dt);
+        work = approach(work, workTarget, dt);
+      }
+
+      const emerge = emergeOf(elapsed);
+      const eyeWake = reduced ? 1 : emergeOf(elapsed - 160);
+      const breath = reduced ? 0 : Math.sin(elapsed * (Math.PI * 2 / BREATH));
+      const sway = reduced ? 0 : Math.sin(elapsed * 0.00078) * 1.7;
+      const width = card.clientWidth;
+      const height = card.clientHeight;
+      context.clearRect(0, 0, width, height);
+      const eyeY = field.cy + field.eyeY + gazeY;
+      const leftX = field.cx - field.eyeX + gazeX;
+      const rightX = field.cx + field.eyeX + gazeX;
+      const eyeRy = field.eyeRy * (0.16 + 0.84 * eyeOpen) * (1 + breath * 0.045 * eyeOpen);
+      const crest = reduced ? 0 : (elapsed / 2400) * Math.PI * 2;
+      const time = elapsed * 0.001;
+
+      for (const dot of dots) {
+        const rim = Math.exp(-(dot.d * dot.d) / (2 * 11 * 11));
+        const faceT = Math.min(1, Math.max(0, (6 - dot.d) / 22));
+        const face = faceT * faceT * (3 - 2 * faceT);
+        const eyes = Math.max(
+          dome(dot.x, dot.y, leftX, eyeY, field.eyeRx, eyeRy),
+          dome(dot.x, dot.y, rightX, eyeY, field.eyeRx, eyeRy),
+        );
+        const pulse = 0.5 + 0.5 * Math.cos(dot.angle - crest);
+        const presence = Math.max(face, rim * 0.8);
+        const lift = emerge * (face * 3 + rim * (12 + work * 10 * pulse) + eyes * 18 * eyeWake) + emerge * breath * (2.4 + face * 2.2);
+        const wave = reduced ? 0 : Math.sin(dot.x * 0.011 + time * 0.85) * 2.1 + Math.sin(dot.y * 0.009 + time * 0.5) * 1.6;
+        const px = dot.x + sway * presence * emerge;
+        const py = dot.y - lift + wave;
+        const radius = 1.12 + eyes * 1.15;
+        const mix = warm * Math.min(1, face * 0.72 + eyes + rim * 0.45);
+        context.fillStyle = `rgb(${210 + 45 * mix | 0} ${232 - 42 * mix | 0} ${255 - 151 * mix | 0})`;
+        context.globalAlpha = Math.min(1, 0.5 + face * 0.12 + rim * 0.28 + eyes * 0.42 + work * pulse * rim * 0.35);
+        context.beginPath();
+        context.arc(px, py, radius, 0, Math.PI * 2);
+        context.fill();
+      }
+      context.globalAlpha = 1;
+    }
+
+    function frame(stamp) {
+      if (document.hidden || reduced) {
+        loop = 0;
+        lastStamp = 0;
+        return;
+      }
+      if (lastStamp === 0) lastStamp = stamp;
+      const dt = Math.min(34, stamp - lastStamp);
+      lastStamp = stamp;
+      clock += dt;
+      draw(clock - emergeAt, dt);
+      loop = window.requestAnimationFrame(frame);
+    }
+
+    function startLoop() {
+      if (reduced || loop !== 0 || document.hidden) return;
+      lastStamp = 0;
+      loop = window.requestAnimationFrame(frame);
+    }
+
+    function stopBlink() {
+      window.clearTimeout(blinkTimer);
+      window.clearTimeout(blinkLate);
+      window.clearTimeout(blinkEcho);
+      blinkTimer = 0;
+      blinkLate = 0;
+      blinkEcho = 0;
+      blinking = false;
+    }
+
+    function closeLids(ms) {
+      window.clearTimeout(blinkLate);
+      blinking = true;
+      blinkLate = window.setTimeout(() => {
+        blinking = false;
+        blinkLate = 0;
+      }, ms);
+    }
+
+    function scheduleBlink() {
+      window.clearTimeout(blinkTimer);
+      blinkTimer = 0;
+      if (reduced || (mode !== "idle" && mode !== "look")) return;
+      blinkTimer = window.setTimeout(() => {
+        if (reduced || (mode !== "idle" && mode !== "look")) return;
+        const doubled = blinkIndex % 3 === 2;
+        closeLids(170);
+        blinkIndex = (blinkIndex + 1) % BLINK_DELAYS.length;
+        if (doubled) {
+          blinkEcho = window.setTimeout(() => {
+            blinkEcho = 0;
+            if (reduced || (mode !== "idle" && mode !== "look")) return;
+            closeLids(130);
+          }, 320);
+        }
+        scheduleBlink();
+      }, BLINK_DELAYS[blinkIndex]);
+    }
+
+    function paintModes() {
+      for (const button of modeButtons) {
+        button.setAttribute("aria-pressed", button.dataset.mode === mode ? "true" : "false");
+      }
+    }
+
+    function focusField(input) {
+      if (document.activeElement !== input) input.focus();
+    }
+
+    function setMode(next) {
+      if (applying) return;
+      applying = true;
+      window.clearTimeout(errorTimer);
+      mode = next;
+      paintModes();
+      if (next === "look") focusField(nameInput);
+      else if (next === "squint") focusField(secretInput);
+      else if (document.activeElement === nameInput || document.activeElement === secretInput) {
+        document.activeElement.blur();
+      }
+      if (next === "error") errorTimer = window.setTimeout(() => setMode("idle"), 550);
+      stopBlink();
+      scheduleBlink();
+      applying = false;
+    }
+
+    function setReduced(next) {
+      reduced = next;
+      reduceButton.setAttribute("aria-pressed", next ? "true" : "false");
+      if (next) {
+        if (loop !== 0) window.cancelAnimationFrame(loop);
+        loop = 0;
+        lastStamp = 0;
+        stopBlink();
+        pointerOn = false;
+        draw(EMERGE, TAU);
+        return;
+      }
+      if (clock - emergeAt < EMERGE) emergeAt = clock - EMERGE;
+      draw(clock - emergeAt, TAU);
+      startLoop();
+      scheduleBlink();
+    }
+
+    function replay() {
+      window.clearTimeout(errorTimer);
+      emergeAt = clock;
+      gazeX = 0;
+      gazeY = 0;
+      glance = 0;
+      glanceUntil = 1600;
+      eyeOpen = reduced ? 1 : 0.12;
+      warm = 0;
+      work = 0;
+      setMode("idle");
+      if (reduced) draw(EMERGE, TAU);
+      else startLoop();
+    }
+
+    paintHoney();
+    layoutDots();
+    draw(0, TAU);
+    startLoop();
+    scheduleBlink();
+
+    window.addEventListener("resize", () => {
+      paintHoney();
+      layoutDots();
+      draw(reduced ? EMERGE : clock - emergeAt, TAU);
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (loop !== 0) window.cancelAnimationFrame(loop);
+        loop = 0;
+        lastStamp = 0;
+        return;
+      }
+      startLoop();
+    });
+
+    for (const button of modeButtons) {
+      button.addEventListener("click", () => setMode(button.dataset.mode));
+    }
+    reduceButton.addEventListener("click", () => setReduced(!reduced));
+    document.querySelector(".replay").addEventListener("click", replay);
+
+    nameInput.addEventListener("focus", () => setMode("look"));
+    secretInput.addEventListener("focus", () => setMode("squint"));
+    for (const input of [nameInput, secretInput]) {
+      input.addEventListener("blur", (event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Element && next.closest(".toolbar, .field")) return;
+        if (mode === "look" || mode === "squint") setMode("idle");
+      });
+    }
+
+    reveal.addEventListener("click", () => {
+      const hidden = secretInput.type === "password";
+      secretInput.type = hidden ? "text" : "password";
+      reveal.setAttribute("aria-label", hidden ? "Скрыть пароль" : "Показать пароль");
+    });
+
+    card.addEventListener("pointermove", (event) => {
+      if (!finePointer.matches || reduced) return;
+      const rect = card.getBoundingClientRect();
+      pointerX = event.clientX - rect.left - field.cx;
+      pointerY = event.clientY - rect.top - field.cy;
+      pointerOn = true;
+    });
+    card.addEventListener("pointerleave", () => {
+      pointerOn = false;
+    });
+    finePointer.addEventListener("change", () => {
+      if (!finePointer.matches) pointerOn = false;
+    });
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      setMode("working");
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "r" && event.key !== "R") return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.closest("input, textarea") || target.isContentEditable)) return;
+      event.preventDefault();
+      replay();
+    });
+
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setReduced(true);
+  </script>
+</body>
+</html>
