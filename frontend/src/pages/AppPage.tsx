@@ -1,4 +1,5 @@
 import { AppStatus, lifecycle } from "./statusTone";
+import { FolderSummary } from "./FolderEditor";
 import { MonitoringPanel } from "./MonitoringPanel";
 import { SettingsEditor } from "./SettingsEditor";
 import { useStartFeedback } from "./useStartFeedback";
@@ -486,6 +487,7 @@ export function AppPage() {
             <span>Проверка · {app.health_path ? "HTTP "+app.health_path : "TCP"}</span>
             <span>Автоперезапуск · {app.auto_restart===false?"Выключен":"Включён"}</span>
           </div>
+          {!!app.shared_folders?.length && <FolderSummary folders={app.shared_folders} />}
           {settingsNotice && <p role="status">{settingsNotice}</p>}
           {editing && <SettingsEditor app={app} close={()=>setEditing(false)} saved={(updated,recreate)=>{
             setEditing(false);

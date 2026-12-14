@@ -23,6 +23,7 @@ from app.nginx.routing import RoutingPort
 from app.quotas.models import Job
 from app.runtime.db_tunnel import serve_db_tunnels
 from app.runtime.docker_api import get_docker_client, set_docker_client
+from app.runtime.folders import retry_revoked_stops
 from app.runtime.handlers import (
     handle_app_delete,
     handle_app_replace_image,
@@ -113,6 +114,7 @@ def _run_janitor() -> None:
 def _reconcile() -> None:
     try:
         with bound_session() as db:
+            retry_revoked_stops(db)
             reconcile_routes(db, get_routing(), db_now(db))
             db.commit()
     except Exception as exc:

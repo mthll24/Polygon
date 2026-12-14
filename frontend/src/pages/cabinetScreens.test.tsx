@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cabinetRouter } from "../router";
+import { FolderPermissions } from "../admin/FoldersPage";
 import { CabinetSessionProvider } from "../session/useCabinetSession";
 import { AppPage } from "./AppPage";
 import { AppsPage } from "./AppsPage";
@@ -404,6 +405,68 @@ describe("cabinet screens", () => {
     expect(JSON.parse(requireCall(calls, "POST", "/api/apps").body!)).toMatchObject({
       cpu_millicores: 150, memory_bytes: 32 * MiB,
     });
+  });
+
+  it("requires a deliberate grant downgrade and reports queued stops", async () => {
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/admin/users/owner/shared-folders") return jsonResponse(200, { items: [
+        { id: "a", name: "Архив", mode: "rw", available: true, path: "/mnt/network/archive" },
+      ] });
+      if (url === "/api/admin/users/owner/shared-folders/a" && method === "PUT")
+        return jsonResponse(200, { stopping: ["billing"] });
+      return jsonResponse(404, {});
+    });
+    render(<MemoryRouter><FolderPermissions userId="owner" /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText("Доступ к папке Архив"), { target: { value: "ro" } });
+    expect(screen.getByText(/будут остановлены/)).toBeTruthy();
+    expect(calls.some(c => c.method === "PUT")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Ограничить доступ" }));
+    await screen.findByText(/остановку — billing/);
+    expect(JSON.parse(requireCall(calls, "PUT", "/api/admin/users/owner/shared-folders/a").body!))
+      .toEqual({ previous: "rw", mode: "ro" });
+  });
+
+  it("connects only selected folders and defaults to read-only", async () => {
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (url === "/api/images") return jsonResponse(200, [imageRecord("i", "ready", "demo.tar", null)]);
+      if (url === "/api/apps" && method === "GET") return jsonResponse(200, []);
+      if (url === "/api/apps" && method === "POST") return jsonResponse(201, { id: "new-app" });
+      if (url === "/api/shared-folders") return jsonResponse(200, { items: [
+        { id: "one", name: "Входящие", mode: "ro", available: true },
+        { id: "two", name: "Отчёты", mode: "rw", available: true },
+        { id: "three", name: "Архив", mode: "rw", available: false },
+      ] });
+      return jsonResponse(404, {});
+    });
+    renderRouter("/apps");
+    await screen.findByText("Создать первое приложение");
+    const dialog = screen.getByRole("dialog", { hidden: true }) as HTMLDialogElement;
+    dialog.showModal = () => { dialog.open = true; };
+    fireEvent.click(screen.getByRole("button", { name: "Создать приложение" }));
+    const add = await screen.findByRole("button", { name: "Добавить папку" }) as HTMLButtonElement;
+    await waitFor(() => expect(add.disabled).toBe(false));
+    fireEvent.click(add);
+    const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    change("Сетевая папка 1", "one");
+    expect(screen.queryByRole("option", { name: "Чтение и запись" })).toBeNull();
+    expect((screen.getByRole("option", { name: /Архив/ }) as HTMLOptionElement).disabled).toBe(true);
+    fireEvent.click(add);
+    change("Сетевая папка 2", "two");
+    expect((screen.getByLabelText("Доступ 2") as HTMLSelectElement).value).toBe("ro");
+    change("Доступ 2", "rw");
+    change("Путь в приложении 2", "/shared/input");
+    expect(screen.getByText(/У каждой папки/)).toBeTruthy();
+    change("Путь в приложении 2", "/shared/output");
+    change("Образ", "i");
+    change("slug", "reports");
+    change("Порт", "8080");
+    fireEvent.click(screen.getByRole("button", { name: "Создать" }));
+    await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url === "/api/apps")).toBe(true));
+    expect(JSON.parse(requireCall(calls, "POST", "/api/apps").body!).shared_folders).toEqual([
+      { folder_id: "one", target: "/shared/input", mode: "ro" },
+      { folder_id: "two", target: "/shared/output", mode: "rw" },
+    ]);
   });
 
   it("test_e7_11_form_fields", async () => {

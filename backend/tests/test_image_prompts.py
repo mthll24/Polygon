@@ -101,6 +101,8 @@ def test_copy_default_and_edit_one_prompt(prompts, name, other):
     response = client.get(url)
     source = (DOCS / f"{name}-single-container-prompt.md").read_text(encoding="utf-8")
     assert response.json() == {"content": source.split("\n---\n", 1)[1].strip(), "version": 0}
+    for parameter in ("shared_folders", "/shared/input", "/shared/output", "`ro`", "`rw`"):
+        assert parameter in response.json()["content"]
     assert "no-store" in response.headers["cache-control"]
     unchanged = client.get(f"/api/prompts/{other}").json()
     client.cookies.set(COOKIE_NAME, logins["admin"])

@@ -1,5 +1,6 @@
 import { Sections } from "../layout/Controls";
 import { Initials } from "./UsersPage";
+import { FolderPermissions } from "./FoldersPage";
 import { StatusBadge, runtimeTone } from "../pages/statusTone";
 import type { RuntimeStatus } from "../api/types";
 import type { FormEvent } from "react";
@@ -467,10 +468,11 @@ export function UserCardPage() {
             </div>
           </section>
           <Sections
-            items={["Обзор", "Квоты", "Приложения", "Безопасность", "История"]}
+            items={["Обзор", "Квоты", "Приложения", "Сетевые папки", "Безопасность", "История"]}
             current={tab}
             select={setTab}
           />
+          {tab === "Сетевые папки" && <FolderPermissions key={user.id} userId={user.id} />}
           {tab === "Обзор" && (
             <section className="sheet">
               {" "}

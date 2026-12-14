@@ -99,6 +99,36 @@ class App(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class SharedFolder(Base):
+    __tablename__ = "shared_folders"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(Text, unique=True)
+    path: Mapped[str] = mapped_column(Text, unique=True)
+
+
+class FolderGrant(Base):
+    __tablename__ = "shared_folder_grants"
+    __table_args__ = (CheckConstraint("mode IN ('ro','rw')"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    folder_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shared_folders.id", ondelete="RESTRICT"), primary_key=True)
+    mode: Mapped[str] = mapped_column(Text)
+
+
+class AppFolder(Base):
+    __tablename__ = "app_shared_folders"
+    __table_args__ = (
+        CheckConstraint("mode IN ('ro','rw')"),
+        UniqueConstraint("app_id", "target"),
+    )
+
+    app_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("apps.id", ondelete="CASCADE"), primary_key=True)
+    folder_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shared_folders.id", ondelete="RESTRICT"), primary_key=True)
+    target: Mapped[str] = mapped_column(Text)
+    mode: Mapped[str] = mapped_column(Text)
+
+
 class AppSample(Base):
     __tablename__ = "app_samples"
     __table_args__ = (Index("ix_app_samples_at", "at"),)

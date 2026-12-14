@@ -27,6 +27,7 @@ from app.api.admin_gate import AdminGateMiddleware
 from app.api.admin_quotas import router as admin_router
 from app.api.apps import router as apps_router
 from app.api.sessions import router as sessions_router
+from app.api.shared_folders import router as folders_router
 from app.audit import AuditEvent
 from app.auth.cookies import COOKIE_NAME
 from app.auth.csrf import PlatformHeaderMiddleware
@@ -231,6 +232,7 @@ def _app() -> FastAPI:
     app.add_middleware(PlatformHeaderMiddleware)
     app.add_middleware(AdminGateMiddleware)
     app.include_router(sessions_router)
+    app.include_router(folders_router)
     app.include_router(apps_router)
     app.include_router(admin_router)
     return app
@@ -319,7 +321,7 @@ def world(postgres_server: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
                 )
             )
         }
-    assert version == "0013_image_prompts"
+    assert version == "0014_shared_folders"
     assert "object_id" in columns
     assert "app_id" not in columns
     with TestClient(_app()) as client:

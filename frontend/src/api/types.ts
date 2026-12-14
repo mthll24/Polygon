@@ -54,7 +54,13 @@ export type AppEnv = {
 
 export type Resources = { cpu_millicores: number; memory_bytes: number };
 
+export type FolderMode = "ro" | "rw";
+export type SharedFolder = { id: string; name: string; mode: FolderMode; available: boolean };
+export type FolderLink = { folder_id: string; target: string; mode: FolderMode };
+export type AppFolder = FolderLink & { name: string | null; permitted: boolean };
+
 export type App = {
+  shared_folders?: AppFolder[];
   health?: string | null;
   settings_version?: number;
   auto_restart?: boolean;
@@ -76,6 +82,7 @@ export type App = {
 };
 
 export type SettingsPatch = Partial<Pick<App, "container_port" | "data_path" | "env" | "health_path" | "auto_restart">> & {
+  shared_folders?: FolderLink[];
   settings_version: number;
   restart_confirmed?: boolean;
 };
@@ -129,6 +136,7 @@ export type DatabaseTunnel = {
 };
 
 export type CreateAppInput = Partial<Resources> & {
+  shared_folders?: FolderLink[];
   image_id: string;
   slug: string;
   container_port: number;

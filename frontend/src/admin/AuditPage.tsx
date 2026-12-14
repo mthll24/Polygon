@@ -30,6 +30,10 @@ const actions: Record<string, string> = {
   "admin.app_deleted": "Удаление приложения администратором",
   "admin.image_deleted": "Удаление образа администратором",
   "admin.prompt_updated": "Изменение промта",
+  "admin.folder_created": "Регистрация сетевой папки",
+  "admin.folder_updated": "Изменение сетевой папки",
+  "admin.folder_deleted": "Удаление папки из реестра",
+  "admin.folder_access": "Права на сетевую папку",
   "quota.assigned": "Изменение квоты",
   "quota.inherited": "Наследование квоты",
   "quota.profile_created": "Создание профиля",
@@ -42,6 +46,10 @@ const actions: Record<string, string> = {
 
 function describe(item: AuditEvent) {
   const d = redactDetails(item.details) as Record<string, unknown> | null;
+  if (item.action.startsWith("admin.folder_") && typeof d?.name === "string") {
+    const modes: Record<string, string> = { ro: "чтение", rw: "чтение и запись", none: "нет доступа" };
+    return d.name + (d.mode ? " · " + modes[String(d.previous)] + " → " + modes[String(d.mode)] : "");
+  }
   if (item.action === "admin.prompt_updated") {
     if (d?.name === "preflight") return "Проверка приложения";
     if (d?.name === "pack") return "Упаковка приложения";

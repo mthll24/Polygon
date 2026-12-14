@@ -30,7 +30,8 @@ from app.runtime.docker_api import (
     is_missing,
 )
 from app.runtime.failure_text import launch_message
-from app.runtime.failures import PermanentFailure, TemporaryFailure
+from app.runtime.failures import AppFailed, PermanentFailure, TemporaryFailure
+from app.runtime.folders import checked_mounts
 from app.runtime.models import App
 from app.runtime.outcome import fail, succeed
 from app.runtime.paths import app_directory, remove_app_directory
@@ -339,8 +340,27 @@ def _start_container(plan: _Plan) -> _Outcome:
     try:
         client.images.pull(ref)
         _remove_named(container_name(plan.app_id))
-        container = client.containers.create(**kwargs)
-        container.start()
+        # A pull can outlive a grant. Serialize the last check and start with
+        # the admin's stop intent so an already processed stop cannot be lost.
+        with bound_session() as db:
+            app = db.get(App, plan.app_id, with_for_update=True)
+            if app is None or app.desired_state != "running":
+                return _Outcome("", False)
+            mounts = checked_mounts(db, app)
+            if mounts:
+                kwargs["mounts"] = mounts
+            try:
+                container = client.containers.create(**kwargs)
+                container.start()
+            except Exception as exc:
+                if mounts:
+                    raise TemporaryFailure(
+                        "Не удалось запустить контейнер с сетевыми папками. Проверьте подключения."
+                    ) from exc
+                raise
+            db.commit()
+    except AppFailed as exc:
+        raise PermanentFailure(exc.message) from exc
     except (TemporaryFailure, PermanentFailure):
         raise
     except Exception as exc:

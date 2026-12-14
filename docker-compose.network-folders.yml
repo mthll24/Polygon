@@ -1,0 +1,17 @@
+# Linux Docker host. Mount the service account's SMB/NFS shares below this root.
+x-network-view: &network-view
+  type: bind
+  source: ${NETWORK_FOLDERS_ROOT:-/mnt/network}
+  target: /run/polygon-network
+  read_only: true
+  bind:
+    create_host_path: false
+    propagation: rslave
+
+services:
+  api:
+    volumes:
+      - *network-view
+  worker:
+    volumes:
+      - *network-view

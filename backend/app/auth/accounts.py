@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from argon2 import PasswordHasher
 from argon2.exceptions import Argon2Error, InvalidHashError
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, undefer
 
@@ -23,7 +23,7 @@ from app.quotas.service import (
     default_profile,
     remove_user_quota,
 )
-from app.runtime.models import App
+from app.runtime.models import App, FolderGrant
 
 LOCAL_PREFIX = ".\\"
 _hasher = PasswordHasher()
@@ -115,6 +115,7 @@ def delete_local(db: Session, actor_id: UUID, target: UUID) -> None:
     user.local_password_hash = None
     user.is_admin = False
     user.is_user = False
+    db.execute(delete(FolderGrant).where(FolderGrant.user_id == target))
     _revoke_sessions(db, target)
     remove_user_quota(db, target)
     audit.record(db, actor_id=actor_id, action="account.local_deleted", object_type="user",

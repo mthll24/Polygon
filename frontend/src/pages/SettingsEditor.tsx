@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { updateSettings } from "../api/resources";
 import { errorText } from "../api/errors";
-import type { App, SettingsPatch } from "../api/types";
+import type { App, FolderLink, SettingsPatch } from "../api/types";
+import { FolderEditor, folderProblem } from "./FolderEditor";
 import { Icon, Modal } from "../layout/Controls";
 
 type Props = { app: App; close: () => void; saved: (app: App, restart: boolean) => void };
@@ -9,6 +10,9 @@ type Props = { app: App; close: () => void; saved: (app: App, restart: boolean) 
 export function SettingsEditor({ app, close, saved }: Props) {
   // Keep a stable baseline even when the card refreshes while editing.
   const [original] = useState(app);
+  const initialFolders = (original.shared_folders ?? []).map(({ folder_id, target, mode }) => ({ folder_id, target, mode }));
+  const [folders, setFolders] = useState<FolderLink[]>(initialFolders);
+  const canEditFolders = app.desired_state === "stopped" && !["starting", "running", "stopping"].includes(app.runtime_status);
   const [port, setPort] = useState(String(original.container_port));
   const [path, setPath] = useState(original.data_path);
   const [health, setHealth] = useState(original.health_path ?? "");
@@ -20,6 +24,7 @@ export function SettingsEditor({ app, close, saved }: Props) {
   const patch: SettingsPatch = { settings_version: original.settings_version ?? 0 };
   if (Number(port)!==original.container_port) patch.container_port = Number(port);
   if (path!==original.data_path) patch.data_path = path;
+  if (JSON.stringify(folders) !== JSON.stringify(initialFolders)) patch.shared_folders = folders;
   if (JSON.stringify(env)!==JSON.stringify(original.env)) patch.env = env;
   if ((health||null)!==(original.health_path??null)) patch.health_path = health||null;
   if (restart!==(original.auto_restart??true)) patch.auto_restart = restart;
@@ -29,7 +34,8 @@ export function SettingsEditor({ app, close, saved }: Props) {
   const invalidPath = !path.startsWith("/") || path==="/" || path.startsWith("//") || path.split("/").includes("..") || path.includes(":");
   const invalidHealth = health!=="" && (!/^\/[a-zA-Z0-9._~/-]{0,255}$/.test(health) || health.includes("//") || health.split("/").includes(".."));
   const stale = app.settings_version !== original.settings_version;
-  const disabled = busy || stale || Object.keys(patch).length===1 || invalidName || invalidPath || invalidHealth || app.resources_pending;
+  const disabled = busy || stale || Object.keys(patch).length===1 || invalidName || invalidPath || invalidHealth ||
+    app.resources_pending || !!folderProblem(folders, path) || (!!patch.shared_folders && !canEditFolders);
   async function save() {
     if (disabled) return;
     setBusy(true);
@@ -54,6 +60,8 @@ export function SettingsEditor({ app, close, saved }: Props) {
         </div>
         {invalidPath && <small role="alert">Укажите абсолютный путь, например /data</small>}
         {patch.data_path && <small>Тот же каталог будет подключён по новому пути. Приложение должно использовать этот путь.</small>}
+        {canEditFolders ? <FolderEditor rows={folders} onChange={setFolders} dataPath={path} disabled={busy} /> :
+          <small>Для изменения сетевых папок остановите приложение.</small>}
         <label className="field">Путь HTTP-проверки
           <input value={health} placeholder="/health" maxLength={256} onChange={e=>setHealth(e.target.value)} aria-invalid={invalidHealth}/>
           <small>{invalidHealth ? "Нужен путь без домена и параметров" :
@@ -80,7 +88,7 @@ export function SettingsEditor({ app, close, saved }: Props) {
         })}
         {invalidName && <small role="alert">Используйте уникальные имена из A–Z, цифр и _. Начните с буквы или _.</small>}
       </fieldset>
-      {recreate && <div className="probe-help">Контейнер будет пересоздан. Приложение ненадолго станет недоступным. Файлы вне каталога данных будут потеряны.</div>}
+      {recreate && <div className="probe-help">Контейнер будет пересоздан. Приложение ненадолго станет недоступным. Сохранятся файлы в каталоге данных и сетевых папках.</div>}
       {(stale||error) && <div role="alert">{stale?"Настройки изменились в другой вкладке. Закройте форму и откройте её снова.":error}</div>}
       <div className="row-actions">
         <button className="btn" type="button" disabled={busy} onClick={close}>Отмена</button>

@@ -7,7 +7,8 @@ import { startApp, stopApp } from "../api/resources";
 import { AppStatus, lifecycle } from "./statusTone";
 import { useCabinetSession, useCabinetSessionActions } from "../session/useCabinetSession";
 import { AppResources, selectedResources } from "./AppResources";
-import type { Resources } from "../api/types";
+import type { FolderLink, Resources } from "../api/types";
+import { FolderEditor, folderProblem } from "./FolderEditor";
 import type { FormEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
@@ -84,6 +85,8 @@ export function AppsPage() {
   const [slug, setSlug] = useState("");
   const [portText, setPortText] = useState("");
   const [dataPath, setDataPath] = useState(DEFAULT_DATA_PATH);
+  const [folderRows, setFolderRows] = useState<FolderLink[]>([]);
+  const [formOpen, setFormOpen] = useState(false);
   const [envRows, setEnvRows] = useState<EnvDraft[]>([]);
 
   useEffect(() => {
@@ -132,6 +135,7 @@ export function AppsPage() {
   }, [load]);
 
   function openForm() {
+    setFormOpen(true);
     setChecked(false);
     setFormError(null);
     void reload();
@@ -222,7 +226,7 @@ export function AppsPage() {
       return;
     }
     setChecked(true);
-    if (!validPort || !validSlug || !validPath || invalidEnv || !imageId) {
+    if (!validPort || !validSlug || !validPath || invalidEnv || !imageId || folderProblem(folderRows, dataPath)) {
       setFormError(null);
       return;
     }
@@ -236,6 +240,7 @@ export function AppsPage() {
         slug,
         container_port: port,
         data_path: dataPath,
+        shared_folders: folderRows,
         env: envPayload(envRows),
       });
       if (!aliveRef.current) {
@@ -378,7 +383,10 @@ export function AppsPage() {
         className="app-create-dialog"
         aria-labelledby="app-create-title"
         aria-describedby="app-create-description"
-        onClose={() => createButtonRef.current?.focus({ preventScroll: true })}
+        onClose={() => {
+          setFormOpen(false);
+          createButtonRef.current?.focus({ preventScroll: true });
+        }}
         onCancel={(event) => {
           if (creating) event.preventDefault();
         }}
@@ -462,6 +470,7 @@ export function AppsPage() {
                   {checked && !validPort && <small role="alert">Укажите порт от 1 до 65535</small>}
                 </label>
                 {me && <AppResources quota={me.quota} draft={draft} onChange={setDraft} />}
+                {formOpen && <FolderEditor rows={folderRows} onChange={setFolderRows} dataPath={dataPath} disabled={creating} />}
                 <details className="advanced" open={(checked && (!validPath || invalidEnv)) || undefined}>
                   <summary>Дополнительные настройки</summary>
                   <label className="field">

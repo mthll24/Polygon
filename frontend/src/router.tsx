@@ -58,6 +58,7 @@ function PageTitle() {
     "/admin/users": "Пользователи",
     "/admin/quotas": "Квоты",
     "/admin/prompts": "Промты",
+    "/admin/shared-folders": "Сетевые папки",
     "/admin/audit": "Журнал",
   };
   const session = useCabinetSession();

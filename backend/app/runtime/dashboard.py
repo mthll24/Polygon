@@ -11,8 +11,9 @@ from app.db import bound_session, db_now
 from app.jobs import enqueue_once
 from app.quotas.models import Job
 from app.quotas.service import format_created_at
-from app.runtime.models import AppSample
 from app.runtime.failure_text import visible_failure_message
+from app.runtime.folders import checked_mounts, replace_connections
+from app.runtime.models import AppSample
 from app.runtime.service import (
     AppFailed,
     _app_id,
@@ -122,7 +123,7 @@ def configure(session_id: UUID | None, app_id: str, payload: object) -> dict:
         "auto_restart": bool,
     }
     if not isinstance(payload, dict) or (
-        set(payload) - validators.keys() - {"restart_confirmed"}
+        set(payload) - validators.keys() - {"restart_confirmed", "shared_folders"}
     ) != {"settings_version"}:
         _validation("body")
     with bound_session() as db:
@@ -154,6 +155,10 @@ def configure(session_id: UUID | None, app_id: str, payload: object) -> dict:
                 if value != getattr(app, key):
                     setattr(app, key, value)
                     changed.append(key)
+        if "shared_folders" in payload and replace_connections(db, app, payload["shared_folders"]):
+            if app.desired_state != "stopped" or app.runtime_status == "running":
+                raise AppFailed(409, "folder_running", "Остановите приложение перед изменением подключений.")
+            changed.append("shared_folders")
         if not changed:
             return app_payload(app, user.username)
         if app.data_path.startswith("//") or ":" in app.data_path:
@@ -161,6 +166,8 @@ def configure(session_id: UUID | None, app_id: str, payload: object) -> dict:
         restart = app.desired_state == "running" and bool(
             set(changed) & {"container_port", "data_path", "env"}
         )
+        if restart or "shared_folders" in changed or "data_path" in changed:
+            checked_mounts(db, app)
         if restart:
             if payload.get("restart_confirmed") is not True:
                 raise AppFailed(409, "conflict", "Подтвердите пересоздание контейнера")

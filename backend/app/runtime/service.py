@@ -28,6 +28,8 @@ from app.quotas.paths import volume_path
 from app.quotas.service import format_created_at
 from app.runtime.containers import container_name
 from app.runtime.failure_text import visible_failure_message
+from app.runtime.failures import AppFailed as AppFailed
+from app.runtime.folders import checked_mounts, connections, replace_connections
 from app.runtime.logs import get_log_port
 from app.runtime.models import App, AppSample
 from app.runtime.paths import app_directory, ensure_app_directory
@@ -74,27 +76,10 @@ _ENV_BYTES = 8192
 _ACTIVE = ("pending", "running")
 
 
-class AppFailed(Exception):
-    """Отказ маршрута приложения."""
-
-    def __init__(
-        self,
-        status_code: int,
-        code: str,
-        message: str,
-        details: dict[str, object] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-        self.code = code
-        self.message = message
-        self.details = {} if details is None else details
-
-
 def create_app(session_id: UUID | None, payload: object) -> dict[str, object]:
     """Строка и каталог. Контейнер и ``RoutingPort`` не вызываются."""
 
-    if not isinstance(payload, dict) or set(payload).difference(RESOURCE_FIELDS) != _CREATE_KEYS:
+    if not isinstance(payload, dict) or set(payload).difference(RESOURCE_FIELDS, {"shared_folders"}) != _CREATE_KEYS:
         _validation("body")
     image_id = _uuid_field(payload.get("image_id"), "image_id")
     created_dir = False
@@ -146,6 +131,9 @@ def create_app(session_id: UUID | None, payload: object) -> dict[str, object]:
                     db.flush()
             except IntegrityError as exc:
                 raise AppFailed(409, "slug_taken", SLUG_TAKEN_MESSAGE) from exc
+            if "shared_folders" in payload:
+                replace_connections(db, app, payload["shared_folders"])
+                checked_mounts(db, app)
             directory = app_directory(user, app.id)
             try:
                 ensure_app_directory(directory)
@@ -215,6 +203,7 @@ def start_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
             _conflict()
         if app.desired_state == "running" and app.runtime_status in {"starting", "running"}:
             return app_payload(app, user.username)
+        checked_mounts(db, app)
         from_stopped = app.desired_state == "stopped"
         from_exited = app.runtime_status == "exited"
         if from_stopped:
@@ -271,6 +260,7 @@ def restart_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
             _conflict()
         if app.desired_state != "running":
             _conflict()
+        checked_mounts(db, app)
         image = _own_image(db, user, app.image_id)
         if image.status != "ready":
             _not_ready()
@@ -306,6 +296,8 @@ def replace_app_image(
         if app.pending_cpu is not None:
             _conflict()
         if image_id != app.image_id:
+            if app.desired_state == "running":
+                checked_mounts(db, app)
             if app.runtime_status in {"starting", "stopping"} or db.scalar(
                 select(Job.id).where(Job.object_id == app.id, Job.status.in_(_ACTIVE)).limit(1)
             ):
@@ -394,6 +386,7 @@ def app_payload(app: App, username: str, *, owner: bool = False) -> dict[str, ob
         "container_port": int(app.container_port),
         "data_path": app.data_path,
         "env": [] if owner else env,
+        "shared_folders": connections(current_session(), app),
         "health_path": app.health_path,
         "auto_restart": app.auto_restart,
         "settings_version": app.settings_version,

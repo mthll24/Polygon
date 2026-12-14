@@ -31,6 +31,7 @@ const FORBIDDEN_PATHS = [
   "/admin/quotas",
   "/admin/apps",
   "/admin/prompts",
+  "/admin/shared-folders",
   "/admin/audit",
 ];
 
@@ -285,6 +286,21 @@ describe("admin screens", () => {
       expect(calls.some((call) => call.url.startsWith("/api/admin"))).toBe(false);
       cleanup();
     }
+  });
+
+  it("checks network folder status in the registry", async () => {
+    install(url => {
+      if (url === "/api/me") return jsonResponse(200, me(true));
+      if (url === "/api/admin/shared-folders") return jsonResponse(200, { root: "/mnt/network", items: [
+        { id: "one", name: "Отчёты", path: "/mnt/network/reports", users: 1, apps: 1, available: false },
+      ] });
+      if (url.endsWith("/one/check")) return jsonResponse(200, { available: true });
+      return jsonResponse(404, {});
+    });
+    renderAt("/admin/shared-folders");
+    expect(await screen.findByText("Недоступна")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
+    expect(await screen.findByText("Доступна")).toBeTruthy();
   });
 
   it("test_e8_06", async () => {

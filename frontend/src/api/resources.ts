@@ -1,5 +1,5 @@
 import { apiJson, apiRequest, readResponseBody } from "./client";
-import type { Monitoring, SettingsPatch } from "./types";
+import type { FolderMode, Monitoring, SettingsPatch, SharedFolder } from "./types";
 import type { App, AppDatabase, CreateAppInput, DatabaseTunnel, Image, Me, Resources } from "./types";
 
 export type ApiSuccess<T> = {
@@ -84,6 +84,21 @@ export function listImages(): Promise<ApiResult<Image[]>> {
   return sendGet<Image[]>("/api/images");
 }
 
+export type Access = FolderMode | "none";
+export type AdminFolder = { id: string; name: string; path: string; available: boolean; users: number; apps: number };
+export type UserFolder = Omit<AdminFolder, "users" | "apps"> & { mode: Access };
+const registry = "/api/admin/shared-folders";
+const grants = (id: string) => "/api/admin/users/" + encodeURIComponent(id) + "/shared-folders";
+export const listSharedFolders = () => sendGet<{ items: SharedFolder[] }>("/api/shared-folders");
+export const listAdminFolders = () => sendGet<{ root: string; configured: boolean; items: AdminFolder[] }>(registry);
+export const checkFolder = (id: string) => sendGet<{ available: boolean }>(registry + "/" + id + "/check");
+export const saveFolder = (id: string | null, name: string, path: string) =>
+  sendJson<{ id: string }>(id ? registry + "/" + id : registry, id ? "PUT" : "POST", { name, path });
+export const removeFolder = (id: string) => sendEmpty(registry + "/" + id, "DELETE");
+export const getGrants = (user: string) => sendGet<{ items: UserFolder[] }>(grants(user));
+export const putGrant = (user: string, id: string, previous: Access, mode: Access) =>
+  sendJson<{ stopping: string[] }>(grants(user) + "/" + id, "PUT", { previous, mode });
+
 export const promptNames = ["preflight", "pack"] as const;
 export type PromptName = (typeof promptNames)[number];
 export type ImagePrompt = { content: string; version: number };
@@ -137,6 +152,7 @@ export function createApp(body: CreateAppInput): Promise<ApiResult<App>> {
     slug: body.slug,
     container_port: body.container_port,
     data_path: body.data_path,
+    shared_folders: body.shared_folders?.length ? body.shared_folders : undefined,
     env: body.env,
   });
 }
