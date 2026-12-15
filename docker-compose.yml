@@ -19,6 +19,7 @@ x-platform-env: &platform-env
   AD_USER_FILTER: ${AD_USER_FILTER}
   BREAK_GLASS_ENABLED: ${BREAK_GLASS_ENABLED}
   BREAK_GLASS_USERNAME: ${BREAK_GLASS_USERNAME}
+  BREAK_GLASS_PASSWORD_HASH: ${BREAK_GLASS_PASSWORD_HASH}
   REGISTRY_URL: ${REGISTRY_URL}
   REGISTRY_NAMESPACE: ${REGISTRY_NAMESPACE}
   SKOPEO_BIN: ${SKOPEO_BIN}
@@ -82,6 +83,8 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      args:
+        - PROXY=${PROXY}
     image: dump-backend:local
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     environment: *platform-env
@@ -113,6 +116,8 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      args:
+        - PROXY=${PROXY:-http://10.42.85.197:3128}
     image: dump-backend:local
     command: python -m app.worker
     restart: unless-stopped
@@ -144,6 +149,8 @@ services:
     build:
       context: .
       dockerfile: nginx/Dockerfile
+      args:
+        - PROXY=${PROXY:-http://10.42.85.197:3128}
     image: dump-nginx:local
     container_name: ${NGINX_CONTAINER_NAME}
     ports:
@@ -171,7 +178,7 @@ services:
 networks:
   platform:
   apps:
-    name: ${PLATFORM_NETWORK}
+    name: ${PLATFORM_NETWORK:-dump-apps}
 
 volumes:
   postgres-data:
