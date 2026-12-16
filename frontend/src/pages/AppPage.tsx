@@ -4,12 +4,12 @@ import { MonitoringPanel } from "./MonitoringPanel";
 import { SettingsEditor } from "./SettingsEditor";
 import { useStartFeedback } from "./useStartFeedback";
 import { LifecycleButton } from "./LifecycleButton";
-import { IconButton, bytes, cpu, Copy, Value, DeleteAction, Sections, Retry } from "../layout/Controls";
+import { IconButton, ConfirmDialog, bytes, cpu, Copy, Value, DeleteAction, Sections, Retry } from "../layout/Controls";
 import { useCabinetSession, useCabinetSessionActions } from "../session/useCabinetSession";
 import { AppResources, selectedResources } from "./AppResources";
 import type { Resources } from "../api/types";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { errorText } from "../api/errors";
 import {
   databaseDownloadPath,
@@ -87,6 +87,11 @@ export function AppPage() {
   const [draft, setDraft] = useState<Partial<Resources>>({});
 
   const params = useParams();
+  const location = useLocation();
+  const settingsLink = new URLSearchParams(location.search).get("tab") === "settings";
+  const replaceSection = useRef<HTMLElement>(null);
+  const [commandsOpen, setCommandsOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState<"restart" | "replace" | null>(null);
   const id = params.id ?? "";
   const navigate = useNavigate();
   const navigateRef = useRef(navigate);
@@ -110,6 +115,14 @@ export function AppPage() {
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState("Обзор");
+  useEffect(() => {
+    if (settingsLink) setTab("Настройки");
+  }, [location.key, settingsLink]);
+  useEffect(() => {
+    if (!app || tab !== "Настройки" || location.hash !== "#replace-image") return;
+    replaceSection.current?.scrollIntoView?.({ block: "start" });
+    replaceSection.current?.focus({ preventScroll: true });
+  }, [app?.id, location.key, location.hash, tab]);
   const [editing, setEditing] = useState(false);
   const [settingsNotice, setSettingsNotice] = useState("");
   const watchStart = useStartFeedback(app);
@@ -201,7 +214,9 @@ export function AppPage() {
   }, []);
 
   useEffect(() => {
-    setTab("Обзор");
+    setTab(settingsLink ? "Настройки" : "Обзор");
+    setConfirmation(null);
+    setCommandsOpen(false);
     setEditing(false);
     setSettingsNotice("");
     setNextImageId("");
@@ -380,8 +395,13 @@ export function AppPage() {
             <Copy label="адрес" value={app.url} />
           </div>
         </div>
-        <div className="app-actions">
+        <div className="app-command-menu" data-expanded={commandsOpen}>
+          <button type="button" className="btn app-command-toggle" aria-expanded={commandsOpen}
+            aria-controls="app-lifecycle-commands" onClick={() => setCommandsOpen(!commandsOpen)}>Действия</button>
+          <div id="app-lifecycle-commands" className="app-actions app-lifecycle-commands">
           <LifecycleButton
+            name={app.slug}
+            labeled
             state={state}
             busy={busy && toggling}
             disabled={busy}
@@ -389,17 +409,34 @@ export function AppPage() {
             onClick={() => void mutate(() => canStart ? startApp(id) : stopApp(id), "reload", canStart ? "start" : "stop")}
           />
           {(canRestart || (busy && actionName === "restart")) && (
-            <IconButton
-              code="↻"
-              label="Перезапустить"
-              disabled={busy || app.resources_pending}
-              busy={busy && actionName === "restart"}
-              failed={!!actionError && actionName === "restart"}
-              onClick={() => void mutate(() => restartApp(id), "reload", "restart")}
-            />
+            <RackButton code="restart" aria-label={"Перезапустить " + app.slug} aria-haspopup="dialog"
+              disabled={busy || app.resources_pending} onClick={() => setConfirmation("restart")}>
+              {busy && actionName === "restart" ? "Перезапуск…" : "Перезапустить"}
+            </RackButton>
           )}
+          </div>
         </div>
       </div>
+      {confirmation && (() => {
+        const isRestart = confirmation === "restart";
+        const nextImage = readyImages.find((item) => item.id === nextImageId);
+        const available = !busy && !app.resources_pending && (isRestart ? canRestart : !!nextImage);
+        return <ConfirmDialog
+          title={(isRestart ? "Перезапустить" : "Заменить образ") + " · " + app.slug}
+          label={available ? (isRestart ? "Перезапустить" : "Заменить образ") : "Закрыть"}
+          close={() => setConfirmation(null)}
+          confirm={() => {
+            setConfirmation(null);
+            if (!available) return;
+            if (isRestart) void mutate(() => restartApp(id), "reload", "restart");
+            else void onReplace();
+          }}>
+          {!available ? <p>Состояние приложения изменилось. Проверьте доступные действия.</p> : <>
+            {!isRestart && <p>{image ? imageLabel(image) : app.image_id} → {nextImage && imageLabel(nextImage)}</p>}
+            <p>Приложение может ненадолго стать недоступным.</p>
+          </>}
+        </ConfirmDialog>;
+      })()}
       {error && <Retry message={error} retry={load} />}
       {actionError && (
         <p className="notice" role="alert">
@@ -457,6 +494,9 @@ export function AppPage() {
             >
               {saved ? "✓ Сохранено" : "Применить"}
             </RackButton>
+            {changed && <RackButton code="×" disabled={busy} onClick={() => setDraft({})}>Отменить изменения</RackButton>}
+            {changed && resources && <span className="meta">{cpu(app.cpu_millicores ?? 0)} → {cpu(resources.cpu_millicores ?? 0)}
+              {" · "}{bytes(app.memory_bytes ?? 0)} → {bytes(resources.memory_bytes ?? 0)}</span>}
             <small>
               {app.resources_pending
                 ? "Применяем лимиты…"
@@ -483,7 +523,7 @@ export function AppPage() {
             />
           </div>
           <div className="row-actions">
-            Порт · {app.container_port} <code>{app.data_path}</code>
+            <span>Порт · {app.container_port}</span> <span>Путь данных · <code>{app.data_path}</code></span>
             <span>Проверка · {app.health_path ? "HTTP "+app.health_path : "TCP"}</span>
             <span>Автоперезапуск · {app.auto_restart===false?"Выключен":"Включён"}</span>
           </div>
@@ -497,7 +537,7 @@ export function AppPage() {
             setNow(Date.now());
             void load();
           }}/>}
-          <section className="detail-pane" aria-label="Замена образа">
+          <section id="replace-image" ref={replaceSection} tabIndex={-1} className="detail-pane" aria-label="Замена образа">
             <div className="section-head">
               <h2>Замена образа</h2>
             </div>
@@ -520,7 +560,7 @@ export function AppPage() {
               <RackButton
                 code="SET"
                 disabled={busy || app.resources_pending || nextImageId === ""}
-                onClick={() => void onReplace()}
+                onClick={() => requested || running ? setConfirmation("replace") : void onReplace()}
               >
                 Заменить образ
               </RackButton>
@@ -588,13 +628,13 @@ export function AppPage() {
               <a className="addr" href={databaseDownloadPath(id)}>
                 Скачать файл базы
               </a>{" "}
-              Это копия для IDE, не живой сервер.
+              Копия для IDE. Откройте скачанный файл локально.
             </p>
           ) : null}
           {serverEngine(database.engine) && typeof database.listen_port === "number" ? (
             <div>
               <RackButton code="DB" disabled={tunnelBusy} onClick={() => void requestTunnel()}>
-                Команда туннеля
+                {tunnelBusy ? "Получаем команду…" : tunnelError ? "Повторить запрос" : "Команда туннеля"}
               </RackButton>
               {tunnelError !== null ? (
                 <p className="notice" role="alert">
@@ -624,54 +664,64 @@ function Terminal({ logs, error, clear }: { logs: string; error: string | null; 
   const [auto, setAuto] = useState(true);
   const [full, setFull] = useState(false);
   const ref = useRef<HTMLPreElement>(null);
-  const body = query
-    ? logs
-        .split("\n")
-        .filter((line) => line.toLowerCase().includes(query.toLowerCase()))
-        .join("\n")
-    : logs;
+  const expandButton = useRef<HTMLButtonElement>(null);
+  const term = query.toLocaleLowerCase("ru-RU");
+  const lines = term ? logs.split("\n").filter((line) => line.toLocaleLowerCase("ru-RU").includes(term)) : [];
+  const body = term ? lines.join("\n") : logs;
   useEffect(() => {
     if (auto && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
   }, [auto, body, full]);
   useEffect(() => {
-    function escape(e: KeyboardEvent) {
-      if (e.key === "Escape") setFull(false);
+    if (!full) return;
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setFull(false);
+        expandButton.current?.focus();
+      }
     }
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, []);
+  }, [full]);
+
+  function highlight(line: string) {
+    const lower = line.toLocaleLowerCase("ru-RU");
+    const parts: React.ReactNode[] = [];
+    let start = 0;
+    let match = lower.indexOf(term);
+    while (match >= 0) {
+      parts.push(line.slice(start, match), <mark key={match}>{line.slice(match, match + term.length)}</mark>);
+      start = match + term.length;
+      match = lower.indexOf(term, start);
+    }
+    parts.push(line.slice(start));
+    return parts;
+  }
+
   return (
     <section className={"terminal" + (full ? " expanded" : "")} aria-label="Журнал">
       <div className="toolbar">
         <h2>Журнал · 200 строк</h2>
-        <input
-          type="search"
-          placeholder="Поиск в журнале"
-          aria-label="Поиск в журнале"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <label>
-          <input type="checkbox" checked={wrap} onChange={() => setWrap(!wrap)} /> Перенос
-        </label>
-        <label>
-          <input type="checkbox" checked={auto} onChange={() => setAuto(!auto)} /> Автопрокрутка
-        </label>
+        <input type="search" placeholder="Поиск в журнале" aria-label="Поиск в журнале" value={query}
+          onChange={(event) => setQuery(event.target.value)} />
+        {term && <small aria-live="polite">Найдено строк · {lines.length}</small>}
+        <label><input type="checkbox" checked={wrap} onChange={() => setWrap(!wrap)} /> Перенос</label>
+        <label><input type="checkbox" checked={auto} onChange={() => setAuto(!auto)} /> Автопрокрутка</label>
+        {!auto && <button className="btn" onClick={() => setAuto(true)}>К последним записям</button>}
         <Copy value={body} label="журнал" />
-        <button className="btn" onClick={clear}>
-          Очистить
-        </button>
-        <button className="btn" onClick={() => setFull(!full)}>
+        <button className="btn" title="Убрать строки с экрана" onClick={clear}>Очистить экран</button>
+        <button className="btn" ref={expandButton} aria-expanded={full} onClick={() => setFull(!full)}>
           {full ? "Свернуть" : "На весь экран"}
         </button>
       </div>
-      {error && (
-        <p className="notice" role="alert">
-          {error}
-        </p>
-      )}
-      <pre ref={ref} className="log" tabIndex={0} style={{ whiteSpace: wrap ? "pre-wrap" : "pre" }}>
-        {body || (query ? "Совпадений нет" : "Записей пока нет")}
+      {error && <p className="notice" role="alert">{error}</p>}
+      <pre ref={ref} className="log" tabIndex={0} style={{ whiteSpace: wrap ? "pre-wrap" : "pre" }}
+        onScroll={(event) => {
+          const area = event.currentTarget;
+          if (area.scrollHeight - area.scrollTop - area.clientHeight > 24) setAuto(false);
+        }}>
+        {body ? (term ? lines.map((line, index) => <span key={index}>
+          {index > 0 && "\n"}{highlight(line)}
+        </span>) : body) : term ? "Совпадений нет" : "Записей пока нет"}
       </pre>
     </section>
   );

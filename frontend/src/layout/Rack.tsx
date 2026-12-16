@@ -1,4 +1,4 @@
-import { bytes, cpu, Icon, Modal } from "./Controls";
+import { bytes, cpu, Icon, Modal, Value } from "./Controls";
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import type { Me } from "../api/types";
@@ -309,7 +309,7 @@ export function SlidingTabs({
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  const style = box === null ? undefined : { transform: `translateX(${box.x}px)`, width: `${box.w}px` };
+  const style = box === null ? undefined : { transform: `translateX(${box.x}px) scaleX(${box.w / 100})` };
   return (
     <nav
       className={className === undefined ? "tabs sliding-tabs" : `tabs sliding-tabs ${className}`}
@@ -396,13 +396,14 @@ export function CabinetRail({ me, isAdmin }: { me: Me; isAdmin: boolean }) {
         </button>
         {profile && (
           <Modal title="Мой профиль" close={() => setProfile(false)}>
-            <h2>{me.display_name}</h2>
-            <code>{me.username}</code>
-            <p>{me.is_admin ? "Администратор" : "Пользователь"}</p>
-            <p>
-              Максимум на приложение · {cpu(me.quota.limits.cpu_millicores_per_app)} ·{" "}
-              {bytes(me.quota.limits.memory_bytes_per_app)}
-            </p>
+            <dl className="facts">
+              <div><dt>Имя</dt><dd>{me.display_name}</dd></div>
+              <div><dt>Логин</dt><dd><Value label="логин" value={me.username} /></dd></div>
+              <div><dt>Роль</dt><dd>{me.is_admin ? "Администратор" : "Пользователь"}</dd></div>
+              <div><dt>На приложение</dt><dd>{cpu(me.quota.limits.cpu_millicores_per_app)} · {bytes(me.quota.limits.memory_bytes_per_app)}</dd></div>
+              <div><dt>Общая квота</dt><dd>{cpu(me.quota.limits.cpu_millicores_total)} · {bytes(me.quota.limits.memory_bytes_total)}</dd></div>
+            </dl>
+            <button type="button" className="btn mobile-profile-logout" onClick={() => void onLogout()}>Выйти</button>
           </Modal>
         )}
         <button type="button" className="rail-item" aria-label="Выйти" onClick={() => void onLogout()}>

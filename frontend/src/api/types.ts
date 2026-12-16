@@ -31,13 +31,17 @@ export type Me = {
   };
 };
 
-export type ImageStatus = "uploading" | "validating" | "publishing" | "ready" | "rejected";
+export const imageStatuses = [
+  "uploading", "validating", "publishing", "ready", "rejected", "deleting", "delete_failed",
+] as const;
+export type ImageStatus = (typeof imageStatuses)[number];
 
 export type Image = {
   description?: string;
   id: string;
   filename: string;
   status: ImageStatus;
+  used_by?: { id: string; slug: string }[];
   size_bytes: number;
   error_message: string | null;
   exposed_ports?: number[];

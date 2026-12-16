@@ -3,6 +3,7 @@ import { LifecycleButton } from "./LifecycleButton";
 import { bytes, cpu, Empty, Sections, Retry } from "../layout/Controls";
 import { Link, useLocation } from "react-router";
 import { usePoll, POLL_INTERVAL_MS } from "./poll";
+import { imageListNeedsPolling } from "./images/imageListPolling";
 import { startApp, stopApp } from "../api/resources";
 import { AppStatus, lifecycle } from "./statusTone";
 import { useCabinetSession, useCabinetSessionActions } from "../session/useCabinetSession";
@@ -134,6 +135,11 @@ export function AppsPage() {
     void load();
   }, [load]);
 
+  function selectImage(image: Image | undefined) {
+    setImageId(image?.id ?? "");
+    setPortText(String(image?.exposed_ports?.[0] ?? ""));
+  }
+
   function openForm() {
     setFormOpen(true);
     setChecked(false);
@@ -145,8 +151,11 @@ export function AppsPage() {
   useEffect(() => {
     if (!opened.current && fromImage && images) {
       opened.current = true;
-      if (images.some((i) => i.id === fromImage && i.status === "ready")) setImageId(fromImage);
-      openForm();
+      const image = images.find((item) => item.id === fromImage && imageIsReady(item.status));
+      if (image) {
+        selectImage(image);
+        openForm();
+      }
       navigate(cabinetPaths.apps, { replace: true, state: null });
     }
   }, [images, fromImage]);
@@ -157,8 +166,9 @@ export function AppsPage() {
         (a.desired_state === "running" && ["pending", "exited"].includes(a.runtime_status)) ||
         (a.desired_state === "stopped" && a.runtime_status === "running"),
     );
-  usePoll(!busy && !!(transitioning || apps?.some(a => a.runtime_status === "running")),
-    load, transitioning ? POLL_INTERVAL_MS : 10000);
+  const imagesPending = images !== null && imageListNeedsPolling(images);
+  usePoll(!busy && !!(imagesPending || transitioning || apps?.some(a => a.runtime_status === "running")),
+    load, imagesPending || transitioning ? POLL_INTERVAL_MS : 10000);
   async function toggle(app: App) {
     if (busy) return;
     const start = lifecycle(app).canStart;
@@ -282,6 +292,8 @@ export function AppsPage() {
   const selectedImage = readyImages.find((image) => image.id === imageId);
   const declaredPorts = selectedImage?.exposed_ports ?? [];
 
+  const imageAction = images === null ? null : images.length === 0 ? "Загрузить первый образ"
+    : images.every((image) => image.status === "rejected") ? "Посмотреть причины отклонения" : "Проверить образы";
   const filtered = (apps ?? []).filter(
     (a) =>
       (filter === "Все" ||
@@ -294,10 +306,15 @@ export function AppsPage() {
         <h1>
           Приложения <small>{apps?.length}</small>
         </h1>
-        <RackButton code="+" variant="primary" ref={createButtonRef} aria-haspopup="dialog" onClick={openForm}>
+        <RackButton code="+" variant="primary" ref={createButtonRef} aria-haspopup="dialog"
+          disabled={readyImages.length === 0} onClick={openForm}
+          style={readyImages.length === 0 ? { opacity: 0.5 } : undefined}>
           Создать приложение
         </RackButton>
       </div>
+      {apps && apps.length > 0 && readyImages.length === 0 && imageAction && (
+        <Link className="addr" to={cabinetPaths.images}>{imageAction}</Link>
+      )}
       {apps && apps.length > 0 && (
         <div className="toolbar">
           <Sections items={["Все", "Запущенные", "Остановленные"]} current={filter} select={setFilter} />
@@ -314,14 +331,8 @@ export function AppsPage() {
         <section className="sheet" aria-label="Список приложений">
           {!apps.length ? (
             <Empty title="Приложений нет">
-              {readyImages.length ? (
-                <button className="btn" onClick={openForm}>
-                  Создать первое приложение
-                </button>
-              ) : (
-                <Link className="addr" to={cabinetPaths.images}>
-                  {images?.length ? "Проверить образы" : "Загрузить первый образ"}
-                </Link>
+              {!readyImages.length && imageAction && (
+                <Link className="addr" to={cabinetPaths.images}>{imageAction}</Link>
               )}
             </Empty>
           ) : !filtered.length ? (
@@ -366,6 +377,7 @@ export function AppsPage() {
                   </div>
                   <div>
                     <LifecycleButton
+                      name={app.slug}
                       state={state}
                       busy={busy === app.id}
                       disabled={!!busy}
@@ -427,14 +439,9 @@ export function AppsPage() {
                     aria-label="Образ"
                     name="image_id"
                     value={imageId}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      setImageId(value);
-                      const next = readyImages.find((image) => image.id === value);
-                      if (next?.exposed_ports?.length) {
-                        setPortText(String(next.exposed_ports[0]));
-                      }
-                    }}
+                    onChange={(event) =>
+                      selectImage(readyImages.find((image) => image.id === event.target.value))
+                    }
                   >
                     <option value="">Выберите образ</option>
                     {readyImages.map((image) => (
@@ -474,7 +481,7 @@ export function AppsPage() {
                     inputMode="numeric"
                     autoComplete="off"
                     spellCheck={false}
-                    placeholder="8080"
+                    placeholder="Укажите порт"
                   />
                   {checked && !validPort && <small role="alert">Укажите порт от 1 до 65535</small>}
                   {declaredPorts.length > 0 && (

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CreatedImage } from "../../api/resources";
 import { TUS_CHUNK_BYTES, uploadImage } from "./uploadImage";
 
 const FILE_BYTES = 40 * 1024 * 1024;
@@ -110,6 +111,38 @@ function installTus(headOffset: string): {
 describe("uploadImage", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("uses the same upload and the server offset after a broken transfer", async () => {
+    const file = fileOfSize(9);
+    let session: CreatedImage | undefined;
+    const tus = installTus("0");
+    const fetchTus = fetch;
+    vi.stubGlobal("fetch", vi.fn((url, init) => {
+      if (init?.method === "PATCH") return Promise.reject(new TypeError("offline"));
+      return fetchTus(url, init);
+    }));
+    await expect(uploadImage(file, vi.fn(), "", { onCreated: (item) => { session = item; } }))
+      .rejects.toThrow("offline");
+    expect(tus.post.body).not.toBe("");
+    const retry = installTus("4");
+    await uploadImage(file, vi.fn(), "", { session });
+    expect(retry.post.body).toBe("");
+    expect(retry.patches.map((patch) => [patch.offset, patch.size])).toEqual([["4", 5]]);
+  });
+
+  it("keeps the id for cleanup if cancelled before the POST response", async () => {
+    const controller = new AbortController();
+    const tus = installTus("0");
+    const created = vi.fn();
+    const pending = uploadImage(fileOfSize(5), vi.fn(), "", { signal: controller.signal, onCreated: created });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(created).toHaveBeenCalledWith(expect.objectContaining({
+      image: expect.objectContaining({ id: "image-1" }),
+    }));
+    expect(tus.head.tus).toBeNull();
+    expect(tus.patches).toEqual([]);
   });
 
   it("test_e7_24_chunk_size", async () => {

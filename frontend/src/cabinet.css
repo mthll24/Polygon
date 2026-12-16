@@ -431,7 +431,8 @@ code {
   bottom: 3px;
   left: 0;
   height: auto;
-  width: 0;
+  width: 100px;
+  transform-origin: left center;
   border-radius: 4px;
   background: var(--bg-inverse);
   pointer-events: none;
@@ -443,7 +444,7 @@ code {
 }
 
 .nav-fill.is-ready {
-  transition: transform 250ms var(--ease-in-out), width 250ms var(--ease-in-out), opacity 160ms var(--ease-out);
+  transition: transform 220ms var(--ease-in-out), opacity 160ms var(--ease-out);
 }
 
 .admin-tabs a {

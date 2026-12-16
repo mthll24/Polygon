@@ -28,16 +28,22 @@ describe("Кнопки с пиктограммами", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
-  it("сохраняет кнопку и фокус, блокирует повторный запрос до остановки", () => {
+  it("сохраняет кнопку и фокус, блокирует повторный запрос до остановки", async () => {
+    if (!HTMLDialogElement.prototype.showModal) {
+      HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+      HTMLDialogElement.prototype.close = function () { this.open = false; };
+    }
     const click = vi.fn();
     const control = (desired_state: string, runtime_status: string, busy = false) => (
-      <LifecycleButton state={lifecycle({ desired_state, runtime_status })}
+      <LifecycleButton name="demo" state={lifecycle({ desired_state, runtime_status })}
         disabled={busy} busy={busy} failed={false} onClick={click} />
     );
     const { rerender } = render(control("running", "running"));
-    const button = screen.getByRole("button", { name: "Остановить" });
+    const button = screen.getByRole("button", { name: "Остановить demo" });
     act(() => button.focus());
     fireEvent.click(button);
+    expect(click).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Остановить" }));
     rerender(control("running", "running", true));
     fireEvent.click(button);
     expect(button.querySelector(".icon-surface")?.getAttribute("rx")).toBe("9");
@@ -46,7 +52,8 @@ describe("Кнопки с пиктограммами", () => {
     fireEvent.click(button);
     expect(click).toHaveBeenCalledTimes(1);
     rerender(control("stopped", "exited"));
-    expect(screen.getByRole("button", { name: "Запустить" })).toBe(button);
+    expect(screen.getByRole("button", { name: "Запустить demo" })).toBe(button);
+    await act(async () => {});
     expect(document.activeElement).toBe(button);
     expect(button.querySelector(".icon-glint")).toBeNull();
     fireEvent.click(button);

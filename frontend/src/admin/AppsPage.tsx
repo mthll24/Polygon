@@ -1,7 +1,8 @@
 import { Link } from "react-router";
 import { Sections, DeleteAction, Empty, Copy, Retry } from "../layout/Controls";
-import { AppStatus, lifecycle, imageTone, StatusBadge } from "../pages/statusTone";
-import type { ImageStatus } from "../api/types";
+import { AppStatus, lifecycle } from "../pages/statusTone";
+import { ImageActions, ImageState } from "../pages/images/ImageActions";
+import { useImageList } from "../pages/images/useImageList";
 import { useEffect, useRef, useState } from "react";
 import { LifecycleButton } from "../pages/LifecycleButton";
 import { useTwoSecondPoll } from "../pages/poll";
@@ -13,34 +14,20 @@ import {
   listAdminImages,
   stopAdminApp,
   type AdminApp,
-  type AdminFailure,
-  type AdminImage,
 } from "./adminApi";
-
-function imageFailure(failure: AdminFailure): string {
-  if (failure.network) {
-    return failureText(failure);
-  }
-  if (failure.code === "image_in_use") {
-    return "Образ используется приложением";
-  }
-  return failure.message;
-}
 
 export function AppsPage() {
   const aliveRef = useRef(true);
   const [apps, setApps] = useState<AdminApp[] | null>(null);
-  const [images, setImages] = useState<AdminImage[] | null>(null);
+  const { images, loadImages: reloadImages, error: imagesNotice, busy, errors, onDelete, deletedNotice } =
+    useImageList(listAdminImages, deleteAdminImage);
   const [appsNotice, setAppsNotice] = useState<string | null>(null);
-  const [imagesNotice, setImagesNotice] = useState<string | null>(null);
   const [failedStop, setFailedStop] = useState("");
   const [failedAppDelete, setFailedAppDelete] = useState("");
-  const [failedImageDelete, setFailedImageDelete] = useState("");
   const [stoppingId, setStoppingId] = useState<string | null>(null);
   const [tab, setTab] = useState("Приложения");
   const [search, setSearch] = useState("");
   const [deletingAppId, setDeletingAppId] = useState<string | null>(null);
-  const [deletingImageId, setDeletingImageId] = useState<string | null>(null);
 
   async function reloadApps(): Promise<void> {
     const result = await listAdminApps();
@@ -55,23 +42,9 @@ export function AppsPage() {
     setApps(result.data);
   }
 
-  async function reloadImages(): Promise<void> {
-    const result = await listAdminImages();
-    if (!aliveRef.current) {
-      return;
-    }
-    if (!result.ok) {
-      setImagesNotice(failureText(result));
-      return;
-    }
-    setImagesNotice(null);
-    setImages(result.data);
-  }
-
   useEffect(() => {
     aliveRef.current = true;
     void reloadApps();
-    void reloadImages();
     return () => {
       aliveRef.current = false;
     };
@@ -133,30 +106,6 @@ export function AppsPage() {
     setDeletingAppId(null);
   }
 
-  async function onDeleteImage(id: string): Promise<void> {
-    if (deletingImageId !== null) {
-      return;
-    }
-    setFailedImageDelete("");
-    setDeletingImageId(id);
-    setImagesNotice(null);
-    const result = await deleteAdminImage(id);
-    if (!aliveRef.current) {
-      return;
-    }
-    if (!result.ok) {
-      setImagesNotice(imageFailure(result));
-      setFailedImageDelete(id);
-      setDeletingImageId(null);
-      return;
-    }
-    await reloadImages();
-    if (!aliveRef.current) {
-      return;
-    }
-    setDeletingImageId(null);
-  }
-
   const q = search.trim().toLowerCase();
   const rows = apps?.filter((a) => (a.slug + " " + a.owner_username).toLowerCase().includes(q));
   const files = images?.filter((i) =>
@@ -172,9 +121,12 @@ export function AppsPage() {
     );
   return (
     <section className="page" aria-label="Приложения и образы">
-      <h1>Приложения и образы</h1>
+      <h1 tabIndex={-1} data-image-heading>Приложения и образы</h1>
       <div className="toolbar">
-        <Sections current={tab} select={setTab} items={["Приложения", "Образы"]} />
+        <Sections current={tab} select={(next) => {
+          setTab(next);
+          if (next === "Образы") void reloadImages();
+        }} items={["Приложения", "Образы"]} />
         <input
           type="search"
           aria-label="Поиск по владельцу или названию"
@@ -216,6 +168,8 @@ export function AppsPage() {
                         <td>
                           <div className="app-actions">
                             <LifecycleButton
+                              name={a.slug}
+                              owner={a.owner_username}
                               stopOnly
                               state={state}
                               disabled={!!stoppingId || !!deletingAppId}
@@ -224,7 +178,7 @@ export function AppsPage() {
                               onClick={() => void onStop(a.id)}
                             />
                             <DeleteAction
-                              name={a.slug}
+                              name={a.slug + " · " + a.owner_username}
                               object="приложение"
                               disabled={!!deletingAppId || !!stoppingId}
                               busy={deletingAppId === a.id}
@@ -243,6 +197,7 @@ export function AppsPage() {
         </section>
       ) : (
         <section className="sheet" aria-label="Образы">
+          {deletedNotice && <p role="status" className="meta">{deletedNotice}</p>}
           {imagesNotice && <Retry message={imagesNotice} retry={reloadImages} />}
           {files &&
             (!files.length ? (
@@ -260,13 +215,13 @@ export function AppsPage() {
                 </thead>
                 <tbody>
                   {files.map((i) => (
-                    <tr key={i.id}>
+                    <tr key={i.id} data-image-row={i.id}>
                       <td>
                         {i.filename || i.id.slice(0, 8)} <Copy label="ID образа" value={i.id} />
                       </td>
                       <td data-label="Владелец">{owner(i.owner_username, i.owner_id)}</td>
                       <td data-label="Состояние">
-                        <StatusBadge value={i.status} tone={imageTone(i.status as ImageStatus)} />
+                        <ImageState image={i} error={errors[i.id]} />
                       </td>
                       <td data-label="Digest">
                         {i.digest ? (
@@ -277,15 +232,9 @@ export function AppsPage() {
                           "—"
                         )}
                       </td>
-                      <td>
-                        <DeleteAction
-                          object="образ"
-                          name={(i.filename || i.id) + " · " + i.owner_username}
-                          action={() => void onDeleteImage(i.id)}
-                          busy={deletingImageId === i.id}
-                          failed={failedImageDelete === i.id}
-                          disabled={!!deletingImageId}
-                        />
+                      <td data-label="Действия" data-image-actions>
+                        <ImageActions image={i} busy={busy.has(i.id)} failed={!!errors[i.id]}
+                          onDelete={onDelete} refresh={reloadImages} />
                       </td>
                     </tr>
                   ))}

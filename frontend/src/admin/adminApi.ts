@@ -1,4 +1,5 @@
 import { apiRequest } from "../api/client";
+import { imageStatuses, type Image } from "../api/types";
 
 export const QUOTA_FIELDS = [
   "max_apps",
@@ -85,12 +86,10 @@ export type AdminApp = {
   runtime_status: string;
 };
 
-export type AdminImage = {
+export type AdminImage = Pick<Image, "id" | "status" | "used_by" | "error_message"> & {
   owner_id?:string;
   filename?:string;
-  id: string;
   owner_username: string;
-  status: string;
   digest: string | null;
 };
 
@@ -383,14 +382,21 @@ function readImage(value: unknown): AdminImage | null {
   if (typeof value.id !== "string" || typeof value.owner_username !== "string" || typeof value.status !== "string") {
     return null;
   }
+  const status = imageStatuses.find((item) => item === value.status);
   const digest = readNullableString(value.digest);
-  if (digest === undefined) {
+  if (!status || digest === undefined) {
     return null;
   }
+  const used_by = value.used_by ?? [];
+  if (!Array.isArray(used_by) || !used_by.every((item) =>
+    isRecord(item) && typeof item.id === "string" && typeof item.slug === "string"
+  )) return null;
   return {
     id: value.id,
     owner_username: value.owner_username,
-    status: value.status,
+    status,
+    used_by,
+    error_message: readNullableString(value.error_message) ?? null,
     owner_id:typeof value.owner_id==="string"?value.owner_id:undefined,
     filename:typeof value.filename==="string"?value.filename:undefined,
     digest,
@@ -525,11 +531,11 @@ export function deleteAdminApp(id: string): Promise<AdminResult<null>> {
 }
 
 export function listAdminImages(): Promise<AdminResult<AdminImage[]>> {
-  return requestData("/api/admin/images", undefined, (body) => parseList(body, readImage));
+  return requestData("/api/admin/images", { signal: AbortSignal.timeout(15_000) }, (body) => parseList(body, readImage));
 }
 
 export function deleteAdminImage(id: string): Promise<AdminResult<null>> {
-  return requestEmpty(`/api/admin/images/${encodeURIComponent(id)}`, { method: "DELETE" });
+  return requestEmpty(`/api/admin/images/${encodeURIComponent(id)}`, { method: "DELETE", signal: AbortSignal.timeout(15_000) });
 }
 
 export function listAudit(offset: number, filters: Record<string,string> = {}) {

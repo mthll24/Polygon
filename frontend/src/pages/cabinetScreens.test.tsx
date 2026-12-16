@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cabinetRouter } from "../router";
@@ -88,7 +88,7 @@ function emptyResponse(status: number): Response {
   return new Response(null, { status });
 }
 
-function stubFetch(handler: (url: string, method: string, body: string | null) => Response): Call[] {
+function stubFetch(handler: (url: string, method: string, body: string | null) => Response | Promise<Response>): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal(
     "fetch",
@@ -179,6 +179,8 @@ describe("cabinet screens", () => {
     fireEvent.change(screen.getByLabelText("Порт контейнера"),{target:{value:"9010"}});
     expect(calls.some(c=>c.method==="PATCH")).toBe(false);
     fireEvent.click(screen.getByText("Сохранить и пересоздать"));
+    expect(calls.some(c=>c.method==="PATCH")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Подтвердить пересоздание" }));
     await waitFor(()=>expect(JSON.parse(requireCall(calls,"PATCH","/api/apps/a/settings").body!))
       .toEqual({settings_version:3,container_port:9010,restart_confirmed:true}));
   });
@@ -390,7 +392,10 @@ describe("cabinet screens", () => {
     </Routes></CabinetSessionProvider></MemoryRouter>);
     const dialog = screen.getByRole("dialog", { hidden: true }) as HTMLDialogElement;
     dialog.showModal = () => { dialog.open = true; };
-    fireEvent.click(screen.getByRole("button", {name: "Создать приложение"}));
+    const create = screen.getByRole("button", {name: "Создать приложение"}) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    await waitFor(() => expect(create.disabled).toBe(false));
+    fireEvent.click(create);
     const cpu = await screen.findByRole("slider", {name: "CPU"});
     const memory = screen.getByRole("slider", {name: "Память"});
     expect(cpu.getAttribute("max")).toBe("300");
@@ -421,6 +426,8 @@ describe("cabinet screens", () => {
     expect(screen.getByText(/будут остановлены/)).toBeTruthy();
     expect(calls.some(c => c.method === "PUT")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Ограничить доступ" }));
+    expect(calls.some(c => c.method === "PUT")).toBe(false);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Ограничить доступ" }));
     await screen.findByText(/остановку — billing/);
     expect(JSON.parse(requireCall(calls, "PUT", "/api/admin/users/owner/shared-folders/a").body!))
       .toEqual({ previous: "rw", mode: "ro" });
@@ -440,7 +447,7 @@ describe("cabinet screens", () => {
       return jsonResponse(404, {});
     });
     renderRouter("/apps");
-    await screen.findByText("Создать первое приложение");
+    await waitFor(() => expect((screen.getByRole("button", { name: "Создать приложение" }) as HTMLButtonElement).disabled).toBe(false));
     const dialog = screen.getByRole("dialog", { hidden: true }) as HTMLDialogElement;
     dialog.showModal = () => { dialog.open = true; };
     fireEvent.click(screen.getByRole("button", { name: "Создать приложение" }));
@@ -467,6 +474,43 @@ describe("cabinet screens", () => {
       { folder_id: "one", target: "/shared/input", mode: "ro" },
       { folder_id: "two", target: "/shared/output", mode: "rw" },
     ]);
+  });
+
+  it("clears the previous port when the next image has no EXPOSE", async () => {
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (url === "/api/images") return jsonResponse(200, [
+        { ...imageRecord("web", "ready", "web.tar", null), exposed_ports: [8080, 9000] },
+        { ...imageRecord("plain", "ready", "plain.tar", null), exposed_ports: [] },
+        imageRecord("legacy", "ready", "legacy.tar", null),
+      ]);
+      if (url === "/api/apps" && method === "GET") return jsonResponse(200, []);
+      if (url === "/api/shared-folders") return jsonResponse(200, { items: [] });
+      return jsonResponse(404, {});
+    });
+    renderRouter("/apps");
+    await waitFor(() => expect((screen.getByRole("button", { name: "Создать приложение" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Создать приложение" }));
+    const image = screen.getByLabelText("Образ");
+    const port = screen.getByLabelText("Порт") as HTMLInputElement;
+    const selectImage = (value: string) => fireEvent.change(image, { target: { value } });
+
+    fireEvent.change(screen.getByLabelText("slug"), { target: { value: "demo" } });
+    selectImage("web");
+    expect(port.value).toBe("8080");
+    selectImage("plain");
+    expect(port.value).toBe("");
+    expect(screen.queryByText(/Образ объявляет порты/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Создать" }));
+    expect(screen.getByText("Укажите порт от 1 до 65535")).toBeTruthy();
+    expect(calls.some((call) => call.method === "POST" && call.url === "/api/apps")).toBe(false);
+
+    fireEvent.change(port, { target: { value: "7000" } });
+    expect(port.value).toBe("7000");
+    selectImage("web");
+    expect(port.value).toBe("8080");
+    selectImage("legacy");
+    expect(port.value).toBe("");
   });
 
   it("test_e7_11_form_fields", async () => {
@@ -511,6 +555,7 @@ describe("cabinet screens", () => {
     dialog.showModal = () => { dialog.open = true; };
     const createButton = screen.getByRole("button", { name: "Создать приложение" });
     expect(createButton.textContent).toContain("Создать приложение");
+    await waitFor(() => expect((createButton as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(createButton);
     expect(screen.getByRole("dialog", { name: "Новое приложение" })).toBe(dialog);
 
@@ -704,13 +749,92 @@ describe("cabinet screens", () => {
     expect(screen.queryByLabelText(/^Действия /)).toBeNull();
     expect(screen.getAllByRole("button", { name: /^Удалить/ })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Удалить a.tar" })).toBeNull();
+    for (const name of ["Отменить загрузку a.tar", "Отменить обработку b.tar", "Отменить публикацию c.tar"]) {
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+    }
 
     fireEvent.click(screen.getByRole("button", { name: "Удалить d.tar" }));
     expect(calls.some(c=>c.method==="DELETE")).toBe(false);
     fireEvent.click(screen.getByText("Подтвердить удаление"));
     expect(await screen.findByText("Образ используется приложением")).toBeTruthy();
+    await act(async () => { fireEvent.focus(window); });
+    expect(screen.getByText("Образ используется приложением")).toBeTruthy();
     expect(screen.queryByText("сервер")).toBeNull();
     expect(calls.some((call) => call.method === "DELETE" && call.url === "/api/images/ready-id")).toBe(true);
+  });
+
+  it("preserves deletion status across failed and out-of-order list requests, then retries", async () => {
+    const row = imageRecord("id", "publishing", "demo.tar", null);
+    let oldResponse!: (response: Response) => void;
+    const delayed = new Promise<Response>((resolve) => { oldResponse = resolve; });
+    let reads = 0;
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (method === "DELETE") return emptyResponse(202);
+      if (url !== "/api/images") return emptyResponse(404);
+      reads++;
+      if (reads === 1) return jsonResponse(200, [row]);
+      if (reads === 2) return delayed;
+      if (reads === 3) return jsonResponse(503, envelope("unavailable", "Сбой"));
+      if (reads === 4) return jsonResponse(200, [{ ...row, status: "delete_failed", error_message: "Сбой очистки" }]);
+      return jsonResponse(200, []);
+    });
+    render(<MemoryRouter><CabinetSessionProvider><ImagesPage /></CabinetSessionProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Отменить публикацию demo.tar" }));
+    fireEvent.focus(window);
+    fireEvent.click(screen.getByText("Остановить и удалить"));
+    expect(await screen.findByText("Удаляется")).toBeTruthy();
+    await act(async () => oldResponse(jsonResponse(200, [row])));
+    expect(screen.queryByText("Публикуется")).toBeNull();
+    fireEvent.click(screen.getByText("Обновить статус"));
+    expect(await screen.findByText("Ошибка удаления")).toBeTruthy();
+    expect(screen.getByText("Сбой очистки")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Повторить удаление demo.tar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Повторить удаление" }));
+    expect(await screen.findByText("Образов нет")).toBeTruthy();
+    expect(calls.filter((item) => item.method === "DELETE")).toHaveLength(2);
+  });
+
+  it("keeps another image actionable during a slow DELETE and reconciles a lost response", async () => {
+    let first = imageRecord("first", "ready", "one.tar", null);
+    const second = imageRecord("second", "ready", "two.tar", null);
+    let reject!: (error: Error) => void;
+    const pending = new Promise<Response>((_, fail) => { reject = fail; });
+    stubFetch((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (method === "DELETE") return pending;
+      return jsonResponse(200, [first, second]);
+    });
+    render(<MemoryRouter><CabinetSessionProvider><ImagesPage /></CabinetSessionProvider></MemoryRouter>);
+    const button = await screen.findByRole("button", { name: "Удалить one.tar" });
+    fireEvent.click(button);
+    fireEvent.click(screen.getByText("Подтвердить удаление"));
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+    expect(screen.queryByText("Подтвердить удаление")).toBeNull();
+    const other = screen.getByRole("button", { name: "Удалить two.tar" });
+    expect(other.getAttribute("aria-disabled")).toBe("false");
+    fireEvent.click(other);
+    expect(screen.getByText("Подтвердить удаление")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Отмена" }));
+    first = { ...first, status: "deleting" };
+    await act(async () => reject(new Error("connection reset")));
+    expect(await screen.findByText("Удаляется")).toBeTruthy();
+    expect(screen.queryByText("Нет ответа от сервера")).toBeNull();
+  });
+
+  it("links to stopped apps that still use the image", async () => {
+    const row = imageRecord("id", "ready", "demo.tar", null);
+    stubFetch((url) => url === "/api/me" ? jsonResponse(200, owner(false)) :
+      jsonResponse(200, [{ ...row, used_by: [{ id: "app-1", slug: "store" }] }]));
+    render(<MemoryRouter><CabinetSessionProvider><ImagesPage /></CabinetSessionProvider></MemoryRouter>);
+    const dependencies = await screen.findByRole("button", { name: "Показать зависимости образа demo.tar" });
+    expect(dependencies.getAttribute("data-warning")).toBe("true");
+    act(() => dependencies.focus());
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.click(dependencies);
+    expect(screen.getByRole("link", { name: "store" }).getAttribute("href")).toBe("/apps/app-1?tab=settings#replace-image");
+    expect(screen.queryByRole("button", { name: "Удалить demo.tar" })).toBeNull();
   });
 
   it("edits and clears an existing image description", async () => {
@@ -792,14 +916,16 @@ describe("cabinet screens", () => {
     fireEvent.change(input);
     fireEvent.change(screen.getByRole("textbox", {name: "Описание"}), {target: {value: "Релиз"}});
     fireEvent.submit(screen.getByRole("form", { name: "Загрузка образа" }));
-    expect(uploadImage).toHaveBeenCalledWith(file, expect.any(Function), "Релиз");
+    expect(uploadImage).toHaveBeenCalledWith(file, expect.any(Function), "Релиз", expect.objectContaining({
+      signal: expect.any(AbortSignal), onCreated: expect.any(Function),
+    }));
     expect(await screen.findByText("40")).toBeTruthy();
     expect(dialog.open).toBe(true);
     finishUpload();
     await waitFor(() => expect(dialog.open).toBe(false));
     expect(uploadImage).toHaveBeenCalledTimes(1);
     fireEvent.click(open);
-    expect(screen.getByText(/Перетащите архив сюда/)).toBeTruthy();
+    expect(screen.getByText("Выбрать архив")).toBeTruthy();
     expect(screen.queryByDisplayValue("Релиз")).toBeNull();
     expect(screen.queryByText("100")).toBeNull();
   });
@@ -860,7 +986,7 @@ describe("cabinet screens", () => {
     expect(link.getAttribute("href")).toBe("http://published.example/open");
     expect(screen.getByRole("heading", { name: "ledger" })).toBeTruthy();
     expect(screen.getByText("Остановлено")).toBeTruthy();
-    expect(screen.queryByRole("button",{name:"Остановить"})).toBeNull();
+    expect(screen.queryByRole("button",{name:/^Остановить /})).toBeNull();
     expect(screen.getByText(/stderr line/)).toBeTruthy();
     fireEvent.click(screen.getByText("Настройки"));
     expect(screen.getByText(/Порт · 8080/)).toBeTruthy();
@@ -876,15 +1002,19 @@ describe("cabinet screens", () => {
     expect(await screen.findByRole("option", { name: "ledger.tar" })).toBeTruthy();
     expect(screen.queryByRole("option", { name: "bad.tar" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Запустить" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Запустить / }));
     await waitFor(() => {
       expect(calls.some((call) => call.method === "POST" && call.url === "/api/apps/app-1/start")).toBe(true);
     });
-    fireEvent.click(await screen.findByRole("button",{name:"Перезапустить"}));
+    fireEvent.click(await screen.findByRole("button",{name:/^Перезапустить /}));
+    expect(calls.some(c=>c.url.endsWith("/restart"))).toBe(false);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", {name:"Перезапустить"}));
     await waitFor(()=>expect(calls.some(c=>c.url.endsWith("/restart") && c.method==="POST")).toBe(true));
-    await waitFor(()=>expect((screen.getByRole("button",{name:"Остановить"}) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByRole("button",{name:"Остановить"}));
-    await screen.findByRole("button",{name:"Запустить"});
+    await waitFor(()=>expect((screen.getByRole("button",{name:/^Остановить /}) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button",{name:/^Остановить /}));
+    expect(calls.some(c=>c.url.endsWith("/stop"))).toBe(false);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", {name:"Остановить"}));
+    await screen.findByRole("button",{name:/^Запустить /});
     expect(calls.some(c=>c.url.endsWith("/stop") && c.method==="POST")).toBe(true);
     fireEvent.change(screen.getByLabelText("Новый образ"), { target: { value: "image-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Заменить образ" }));
@@ -1041,7 +1171,7 @@ describe("cabinet screens", () => {
       return jsonResponse(404, envelope("not_found", "нет"));
     });
     renderRouter("/");
-    expect(screen.getByRole("heading", { name: "Платформа" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Загружаем Полигон…");
     expect(await screen.findByLabelText("Имя")).toBeTruthy();
     await waitFor(() => {
       expect(screen.getByTestId("location").textContent).toBe("/login");

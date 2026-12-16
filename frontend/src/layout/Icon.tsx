@@ -13,6 +13,7 @@ const paths: Record<string, string> = {
   "←": "M20 12H4m7-7-7 7 7 7",
   "↑": "M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5",
   "↻": "M20 10a8 8 0 1 0 0 5M20 4v6h-6",
+  restart: "M20 9A8 8 0 1 0 20 16M20 4v5h-5M10 9l5 3-5 3z",
   play: "M6 4l13 8-13 8z",
   stop: "M5 5h14v14H5z",
   copy: "M9 9h11v12H9zM15 6V3H4v12h2",

@@ -1,4 +1,4 @@
-import { IconButton, Modal, Empty, Retry } from "../layout/Controls";
+import { Icon, Modal, Empty, Retry } from "../layout/Controls";
 export function Initials({ name }: { name: string }) {
   return (
     <span aria-hidden="true" className="avatar">
@@ -27,6 +27,7 @@ export function UsersPage() {
   const [profile, setProfile] = useState("");
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [search, setSearch] = useState("");
   const aliveRef = useRef(true);
   const [items, setItems] = useState<AdminUser[] | null>(null);
@@ -64,16 +65,14 @@ export function UsersPage() {
         title="Пользователи"
         description="Локальные учётные записи и пользователи Active Directory."
         actions={
-          <IconButton
-            label="Создать пользователя"
-            aria-haspopup="dialog"
-            code="+"
-            disabled={creating}
+          <RackButton aria-haspopup="dialog" code="+" variant="primary"
             onClick={() => {
+              setShowPassword(false);
               setCreating(true);
               setNotice(null);
-            }}
-          />
+            }}>
+            Создать пользователя
+          </RackButton>
         }
       />
       {creating && (
@@ -118,14 +117,12 @@ export function UsersPage() {
             </label>
             <label className="field">
               Пароль
-              <input
-                name="password"
-                type="password"
-                autoComplete="new-password"
-                required
-                minLength={8}
-                maxLength={128}
-              />
+              <span className="password-entry">
+                <input name="password" type={showPassword ? "text" : "password"} aria-label="Пароль"
+                  autoComplete="new-password" required minLength={8} maxLength={128} />
+                <button type="button" className="btn square" aria-label={showPassword ? "Скрыть пароль" : "Показать пароль"}
+                  onClick={() => setShowPassword(!showPassword)}><Icon name={showPassword ? "hide" : "eye"} /></button>
+              </span>
               <small>От 8 до 128 символов</small>
             </label>
             <label className="field">
@@ -135,10 +132,7 @@ export function UsersPage() {
                 <option value="admin">Администратор</option>
               </select>
             </label>
-            <div className="panel-actions">
-              <RackButton code="+" variant="primary" type="submit" disabled={saving}>
-                Создать
-              </RackButton>
+            <div className="panel-actions dialog-actions">
               <RackButton
                 code="×"
                 disabled={saving}
@@ -149,6 +143,7 @@ export function UsersPage() {
               >
                 Отмена
               </RackButton>
+              <RackButton code="+" variant="primary" type="submit" disabled={saving}>Создать</RackButton>
             </div>
           </form>
         </Modal>

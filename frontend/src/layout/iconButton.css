@@ -36,6 +36,21 @@
   transition: fill-opacity 140ms ease, stroke-opacity 140ms ease;
 }
 .icon-button[data-icon="stop"] .icon-surface { color: #b0c7df; }
+.icon-button[data-warning] .icon-glyph { opacity: .5; }
+.icon-warning {
+  position: absolute;
+  inset-block-start: calc((var(--icon-size) - 40px) / 2 + 4px);
+  inset-inline-end: calc((var(--icon-size) - 40px) / 2 + 4px);
+  display: grid;
+  place-items: center;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fbbf24;
+  color: #1f2937;
+  font: 700 9px/1 var(--font-sans);
+  pointer-events: none;
+}
 .icon-button[data-quiet] .icon-surface { stroke: none; fill-opacity: 0; }
 @media (hover: hover) and (pointer: fine) {
   .icon-button:not([aria-disabled="true"]):hover .icon-surface {

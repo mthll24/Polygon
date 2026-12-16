@@ -166,6 +166,7 @@ export function MonitoringPanel({ app }: { app: App }) {
   const [metric,setMetric] = useState<Metric>("cpu");
   const [data,setData] = useState<Monitoring | null>(null);
   const [error,setError] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
   useEffect(() => {
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -183,7 +184,7 @@ export function MonitoringPanel({ app }: { app: App }) {
     setError(false);
     void refresh();
     return () => { disposed = true; clearTimeout(timer); };
-  },[app.id,period,app.runtime_status,app.settings_version,app.desired_state]);
+  },[app.id,period,app.runtime_status,app.settings_version,app.desired_state,refreshKey]);
   const latest = !error && data?.latest && !data.latest.stale ? data.latest : null;
   const running = app.desired_state === "running" && app.runtime_status === "running";
   const issue = app.runtime_status === "failed" || (running && latest && latest.health !== "ok");
@@ -195,6 +196,9 @@ export function MonitoringPanel({ app }: { app: App }) {
     <div className="section-head">
       <div className="row-actions">
         <h2>Мониторинг</h2>
+        <button type="button" className="btn" onClick={() => setRefreshKey((key) => key + 1)}>
+          <Icon name="↻" /> Обновить метрики
+        </button>
         <span className={"probe-status " + (error || issue ? "bad" : running && latest ? "good" : "")} role="status">
           {error ? "Не удалось обновить данные" : data ? diagnosis(app,data) : "Загрузка…"}
         </span>

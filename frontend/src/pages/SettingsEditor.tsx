@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { updateSettings } from "../api/resources";
 import { errorText } from "../api/errors";
 import type { App, FolderLink, SettingsPatch } from "../api/types";
@@ -18,6 +18,8 @@ export function SettingsEditor({ app, close, saved }: Props) {
   const [health, setHealth] = useState(original.health_path ?? "");
   const [restart, setRestart] = useState(original.auto_restart ?? true);
   const [rows,setRows] = useState(() => original.env.map(pair => ({ ...pair, visible:false })));
+  const [confirming, setConfirming] = useState(false);
+  const submitRef = useRef<HTMLButtonElement>(null);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const env = rows.map(({name,value}) => ({name,value}));
@@ -43,12 +45,41 @@ export function SettingsEditor({ app, close, saved }: Props) {
     try {
       const result = await updateSettings(app.id, { ...patch, restart_confirmed:recreate });
       if (result.ok) saved(result.data,recreate);
-      else setError(errorText(result.status,result.body));
-    } catch { setError("Нет ответа от сервера"); }
+      else {
+        setConfirming(false);
+        setError(errorText(result.status,result.body));
+      }
+    } catch { setConfirming(false); setError("Нет ответа от сервера"); }
     finally { setBusy(false); }
   }
-  return <Modal title={"Настройки · "+app.slug} close={close} busy={busy}>
-    <form className="config-edit stack" onSubmit={e=>{e.preventDefault();void save();}}>
+  function backToForm() {
+    setConfirming(false);
+    requestAnimationFrame(() => submitRef.current?.focus({ preventScroll: true }));
+  }
+  const changes = [
+    patch.container_port !== undefined ? "Порт контейнера" : "",
+    patch.data_path !== undefined ? "Путь данных" : "",
+    patch.env !== undefined ? "Переменные окружения" : "",
+    patch.health_path !== undefined ? "Проверка доступности" : "",
+    patch.auto_restart !== undefined ? "Автоперезапуск" : "",
+  ].filter(Boolean);
+  return <Modal title={(confirming ? "Подтвердить пересоздание · " : "Настройки · ") + app.slug}
+    close={confirming ? backToForm : close} busy={busy} compact={confirming}>
+    {confirming ? <>
+      <p>Контейнер будет пересоздан. Приложение ненадолго станет недоступным.</p>
+      <ul>{changes.map((item) => <li key={item}>{item}</li>)}</ul>
+      {stale && <p role="alert">Настройки изменились. Вернитесь к форме и проверьте правки.</p>}
+      <div className="row-actions dialog-actions">
+        <button className="btn" autoFocus disabled={busy} type="button" onClick={backToForm}>Назад</button>
+        <button className="btn dialog-warning" type="button" disabled={disabled || !recreate} onClick={() => void save()}>
+          {busy ? "Сохраняем…" : "Подтвердить пересоздание"}
+        </button>
+      </div>
+    </> : <form className="config-edit stack" onSubmit={e=>{
+      e.preventDefault();
+      if (!disabled && recreate) setConfirming(true);
+      else void save();
+    }}>
       <fieldset disabled={busy} className="stack">
         <div className="config-pair">
           <label className="field">Порт контейнера
@@ -92,8 +123,8 @@ export function SettingsEditor({ app, close, saved }: Props) {
       {(stale||error) && <div role="alert">{stale?"Настройки изменились в другой вкладке. Закройте форму и откройте её снова.":error}</div>}
       <div className="row-actions">
         <button className="btn" type="button" disabled={busy} onClick={close}>Отмена</button>
-        <button className="btn primary" disabled={disabled} type="submit">{busy?"Сохраняем…":recreate?"Сохранить и пересоздать":"Сохранить"}</button>
+        <button ref={submitRef} className="btn primary" disabled={disabled} type="submit">{busy?"Сохраняем…":recreate?"Сохранить и пересоздать":"Сохранить"}</button>
       </div>
-    </form>
+    </form>}
   </Modal>;
 }

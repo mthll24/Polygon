@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useBotReaction } from "../brand/CabinetBot";
 import { CabinetHexArtwork } from "../brand/LoginLaunchHex";
 import { Icon } from "./Icon";
@@ -23,44 +23,102 @@ export function cpu(n: number) {
   return cores.toLocaleString("ru-RU") + " " + unit;
 }
 
+export function DialogCloseButton({ disabled, onClick }: {
+  disabled?: boolean;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
+}) {
+  return (
+    <button type="button" aria-label="Закрыть" className="dialog-close" disabled={disabled} onClick={onClick}>
+      <Icon name="×" />
+    </button>
+  );
+}
+
 export function Modal({
   title,
   children,
   close,
   busy = false,
   side = false,
+  compact = false,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   busy?: boolean;
   side?: boolean;
+  compact?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
+  const closeTimer = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     const dialog = ref.current!;
+    const opener = document.activeElement;
+    dialog.classList.toggle("dialog-keyboard", opener instanceof HTMLElement && opener.matches(":focus-visible"));
     dialog.showModal();
-    return () => dialog.close();
+    const first = dialog.querySelector<HTMLElement>(
+      "[data-dialog-initial], [autofocus], input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled)",
+    );
+    first?.focus({ preventScroll: true });
+    return () => {
+      window.clearTimeout(closeTimer.current);
+      if (dialog.open) dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected) {
+        queueMicrotask(() => {
+          if (!document.querySelector("dialog[open]")) opener.focus({ preventScroll: true });
+        });
+      }
+    };
   }, []);
+  function dismiss(keyboard: boolean) {
+    if (busy || closeTimer.current !== undefined) return;
+    const dialog = ref.current;
+    if (!dialog || keyboard || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      close();
+      return;
+    }
+    dialog.classList.remove("dialog-keyboard");
+    dialog.close();
+    closeTimer.current = window.setTimeout(close, 200);
+  }
   return (
     <dialog
-      className={"app-create-dialog modal" + (side ? " drawer" : "")}
+      className={"app-create-dialog modal managed-dialog" + (side ? " drawer" : "") + (compact ? " compact-dialog" : "")}
       ref={ref}
       aria-labelledby={id}
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) close();
+        dismiss(true);
       }}
     >
-      <div className="section-head">
+      <header className="dialog-header">
         <h2 id={id}>{title}</h2>
-        <button type="button" aria-label="Закрыть" className="btn square" disabled={busy} onClick={close}>
-          <Icon name="×" />
+        <DialogCloseButton disabled={busy} onClick={(event) => dismiss(event.detail === 0)} />
+      </header>
+      <div className="dialog-content">{children}</div>
+    </dialog>
+  );
+}
+
+export function ConfirmDialog({ title, children, label, close, confirm, danger = false }: {
+  title: string;
+  children: ReactNode;
+  label: string;
+  close: () => void;
+  confirm: () => void;
+  danger?: boolean;
+}) {
+  return (
+    <Modal title={title} close={close} compact>
+      {children}
+      <div className="row-actions dialog-actions">
+        <button type="button" className="btn" data-dialog-initial onClick={close}>Отмена</button>
+        <button type="button" className={"btn " + (danger ? "destructive" : "dialog-warning")} onClick={confirm}>
+          {label}
         </button>
       </div>
-      {children}
-    </dialog>
+    </Modal>
   );
 }
 
@@ -94,12 +152,12 @@ export function DeleteAction({
         onClick={() => setOpen(true)}
       />
       {open && (
-        <Modal title={"Удалить " + object + "?"} close={() => setOpen(false)}>
+        <Modal title={"Удалить " + object + "?"} close={() => setOpen(false)} compact>
           <p>
             Удалить {object} «<strong>{name}</strong>»? Это действие нельзя отменить.
           </p>
           <div className="row-actions">
-            <button className="btn" onClick={() => setOpen(false)}>
+            <button className="btn" type="button" data-dialog-initial onClick={() => setOpen(false)}>
               Отмена
             </button>
             <button

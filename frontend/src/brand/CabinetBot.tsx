@@ -285,7 +285,7 @@ export function CabinetBot() {
     const x = from.left + from.width / 2 - target.left - target.width / 2;
     const y = from.top + from.height / 2 - target.top - target.height / 2;
     button.animate([{ transform: "translate(" + x + "px," + y + "px) scale(1.5)" }, { transform: "none" }], {
-      duration: 450,
+      duration: 250,
       easing: "cubic-bezier(.23,1,.32,1)",
     });
   }, []);

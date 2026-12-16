@@ -43,8 +43,8 @@ async function emptyResult(response: Response): Promise<ApiResult<null>> {
   return { ok: false, status: response.status, body };
 }
 
-async function sendGet<T>(path: string): Promise<ApiResult<T>> {
-  const response = await apiRequest(path);
+async function sendGet<T>(path: string, signal?: AbortSignal): Promise<ApiResult<T>> {
+  const response = await apiRequest(path, { signal });
   return jsonResult<T>(response);
 }
 
@@ -56,8 +56,8 @@ async function sendJson<T>(path: string, method: "POST" | "PUT" | "PATCH", paylo
   return jsonResult<T>(response);
 }
 
-async function sendEmpty(path: string, method: "POST" | "DELETE"): Promise<ApiResult<null>> {
-  const response = await apiRequest(path, { method });
+async function sendEmpty(path: string, method: "POST" | "DELETE", signal?: AbortSignal): Promise<ApiResult<null>> {
+  const response = await apiRequest(path, { method, signal });
   return emptyResult(response);
 }
 
@@ -81,7 +81,7 @@ export function getMe(): Promise<ApiResult<Me>> {
 }
 
 export function listImages(): Promise<ApiResult<Image[]>> {
-  return sendGet<Image[]>("/api/images");
+  return sendGet<Image[]>("/api/images", AbortSignal.timeout(15_000));
 }
 
 export type Access = FolderMode | "none";
@@ -113,6 +113,7 @@ export function savePrompt(name: PromptName, prompt: ImagePrompt): Promise<ApiRe
 
 export async function createImage(filename: string, sizeBytes: number, description = ""): Promise<ApiResult<CreatedImage>> {
   const response = await apiJson("/api/images", {
+    signal: AbortSignal.timeout(15_000),
     method: "POST",
     body: JSON.stringify({ filename, size_bytes: sizeBytes, description: description || undefined }),
   });
@@ -136,7 +137,7 @@ export function updateImageDescription(id: string, description: string): Promise
 }
 
 export function deleteImage(id: string): Promise<ApiResult<null>> {
-  return sendEmpty(`/api/images/${encodeURIComponent(id)}`, "DELETE");
+  return sendEmpty(`/api/images/${encodeURIComponent(id)}`, "DELETE", AbortSignal.timeout(15_000));
 }
 
 export async function listApps(): Promise<ApiResult<App[]> & { template?: string }> {

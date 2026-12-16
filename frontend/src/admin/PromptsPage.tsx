@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { errorText } from "../api/errors";
 import { getPrompt, promptNames, savePrompt, type ImagePrompt, type PromptName } from "../api/resources";
-import { Retry } from "../layout/Controls";
+import { Copy, Retry } from "../layout/Controls";
 import { RackButton } from "../layout/Rack";
 import { cabinetPaths } from "../paths";
 
@@ -80,13 +80,14 @@ function PromptEditor({ name }: { name: PromptName }) {
           }} />
       </label>
       {error && <p className="error-text" role="alert">{error}</p>}
-      <div className="section-head">
+      <div className="section-head prompt-actions">
         <small role="status" className="muted">
           {saved ? "Сохранено. Новый текст доступен в «Образах»." :
             !draft.trim() ? "Текст промта не может быть пустым" :
             changed ? "Есть несохранённые изменения" : `${draft.length.toLocaleString("ru-RU")} символов`}
         </small>
         <div className="row-actions">
+          {conflict && <Copy value={draft} label="черновик промта" />}
           {conflict ? (
             <button type="button" className="btn" onClick={() => {
               setCurrent(null);

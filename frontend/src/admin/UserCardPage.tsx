@@ -1,4 +1,4 @@
-import { Sections } from "../layout/Controls";
+import { DialogCloseButton, Sections } from "../layout/Controls";
 import { Initials } from "./UsersPage";
 import { FolderPermissions } from "./FoldersPage";
 import { StatusBadge, runtimeTone } from "../pages/statusTone";
@@ -241,15 +241,18 @@ function DeleteLocalUser({ user, busy }: { user: UserCard; busy: boolean }) {
       </RackButton>
       <dialog
         ref={dialog}
-        className="app-create-dialog"
+        className="app-create-dialog managed-dialog compact-dialog"
         aria-labelledby="delete-account-title"
         aria-describedby="delete-account-description"
         onCancel={(event) => {
           if (deleting) event.preventDefault();
         }}
       >
-        <div className="card-section">
+        <header className="dialog-header">
           <h2 id="delete-account-title">Удалить учётную запись {user.username}?</h2>
+          <DialogCloseButton disabled={deleting} onClick={() => dialog.current?.close()} />
+        </header>
+        <div className="dialog-content">
           <p id="delete-account-description">
             Все сеансы пользователя завершатся. Восстановить учётную запись будет нельзя.
           </p>

@@ -1,24 +1,18 @@
-import { Icon, Modal, bytes, Copy, DeleteAction, Empty, Retry } from "../layout/Controls";
+import { DialogCloseButton, Icon, Modal, bytes, Copy, Empty, Retry } from "../layout/Controls";
 import { useCabinetSession, useCabinetSessionActions } from "../session/useCabinetSession";
 import type { DragEvent, FormEvent } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { ApiError, errorText } from "../api/errors";
-import { deleteImage, listImages, updateImageDescription } from "../api/resources";
+import { deleteImage, listImages, updateImageDescription, type CreatedImage } from "../api/resources";
 import type { Image } from "../api/types";
 import { useCabinetBotOperation } from "../brand/CabinetBot";
 import { cabinetPaths } from "../paths";
 import { RackButton, SegmentedMeter } from "../layout/Rack";
-import {
-  IMAGE_DELETE_WAIT_MS,
-  imageListNeedsPolling,
-  settlePendingDeletes,
-  type PendingImageDelete,
-} from "./images/imageListPolling";
+import { ImageActions, ImageState } from "./images/ImageActions";
+import { useImageList } from "./images/useImageList";
 import { uploadImage } from "./images/uploadImage";
 import { PromptButtons } from "./images/PromptButtons";
-import { useTwoSecondPoll } from "./poll";
-import { deleteAllowed, imageTone, showsImageError, StatusBadge } from "./statusTone";
 
 function clampPercent(value: number): number {
   if (!Number.isFinite(value)) {
@@ -65,9 +59,7 @@ function thrownText(caught: unknown): string {
   if (caught instanceof ApiError) {
     return caught.message;
   }
-  if (caught instanceof Error && caught.message !== "") {
-    return caught.message;
-  }
+  if (caught instanceof DOMException && caught.name === "TimeoutError") return "Сервер не ответил вовремя";
   return "Нет ответа от сервера";
 }
 
@@ -142,7 +134,7 @@ function DescriptionDialog({ image, close, saved }: {
 
 export function ImagesPage() {
   const { me } = useCabinetSession();
-  const { reload } = useCabinetSessionActions();
+  const { refreshQuota } = useCabinetSessionActions();
   const startBotOperation = useCabinetBotOperation();
   const navigate = useNavigate();
   const navigateRef = useRef(navigate);
@@ -150,20 +142,18 @@ export function ImagesPage() {
   const aliveRef = useRef(true);
   const uploadDialogRef = useRef<HTMLDialogElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const pendingDeletesRef = useRef<PendingImageDelete[]>([]);
+  const { images, error, loadImages, updateImage, busy, errors, onDelete, deletedNotice } =
+    useImageList(listImages, deleteImage, refreshQuota);
+  const transfer = useRef<AbortController | null>(null);
+  const [session, setSession] = useState<CreatedImage>();
+  const [cancelling, setCancelling] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploadDescription, setUploadDescription] = useState("");
   const [editing, setEditing] = useState<Image | null>(null);
-  const listRequest = useRef(0);
-  const [images, setImages] = useState<Image[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [percent, setPercent] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [deleting, setDeleting] = useState("");
-  const [failedDelete, setFailedDelete] = useState("");
-  const [waitingForDelete, setWaitingForDelete] = useState(false);
   const slots = me ? Math.max(0, me.quota.limits.max_images - (images?.length ?? me.quota.used.images)) : null;
   const tooLarge = !!(selectedFile && me && selectedFile.size > me.quota.limits.max_image_bytes);
 
@@ -171,44 +161,9 @@ export function ImagesPage() {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      transfer.current?.abort();
     };
   }, []);
-
-  const loadImages = useCallback(async () => {
-    const request = listRequest.current;
-    try {
-      const result = await listImages();
-      if (!aliveRef.current || request !== listRequest.current) {
-        return;
-      }
-      if (!result.ok) {
-        if (result.status === 401) {
-          navigateRef.current(cabinetPaths.login, { replace: true });
-          return;
-        }
-        setError(errorText(result.status, result.body));
-        return;
-      }
-      setImages(result.data);
-      const settled = settlePendingDeletes(result.data, pendingDeletesRef.current, Date.now());
-      if (settled.pending.length < pendingDeletesRef.current.length) void reload();
-      pendingDeletesRef.current = settled.pending;
-      setWaitingForDelete(settled.pending.length > 0);
-      setError(settled.expired ? "Удаление образа не завершилось" : null);
-    } catch {
-      if (!aliveRef.current || request !== listRequest.current) {
-        return;
-      }
-      setError("Нет ответа от сервера");
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadImages();
-  }, [loadImages]);
-
-  const polling = waitingForDelete || (images !== null && imageListNeedsPolling(images));
-  useTwoSecondPoll(polling, loadImages);
 
   function selectFile(file: File | null): void {
     setSelectedFile(file);
@@ -217,6 +172,8 @@ export function ImagesPage() {
   }
 
   function resetUpload(): void {
+    setSession(undefined);
+    setCancelling(false);
     selectFile(null);
     setUploadDescription("");
     setDragging(false);
@@ -227,20 +184,33 @@ export function ImagesPage() {
     event.preventDefault();
     setDragging(false);
     const file = event.dataTransfer.files.item(0);
-    if (uploading || file === null) {
+    if (uploading || session || file === null) {
       return;
     }
     selectFile(file);
   }
 
+  function cancelUpload() {
+    if (transfer.current) {
+      setCancelling(true);
+      transfer.current.abort();
+    } else if (session) {
+      uploadDialogRef.current?.close();
+      void onDelete(session.image.id);
+    }
+  }
+
   async function onUpload(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (uploading || tooLarge || slots === 0) return;
+    if (uploading || tooLarge || (slots === 0 && !session)) return;
     const file = selectedFile;
     if (file === null) {
       setUploadError("Выберите файл");
       return;
     }
+    const controller = new AbortController();
+    transfer.current = controller;
+    let current = session;
     setUploading(true);
     setUploadError(null);
     setPercent(0);
@@ -251,14 +221,29 @@ export function ImagesPage() {
           return;
         }
         setPercent(clampPercent(value));
-      }, uploadDescription.trim());
+      }, uploadDescription.trim(), {
+        signal: controller.signal,
+        session,
+        onCreated: (created) => {
+          current = created;
+          if (aliveRef.current) setSession(created);
+        },
+      });
+      controller.signal.throwIfAborted();
       if (!aliveRef.current) return;
       finishBotOperation("success");
       uploadDialogRef.current?.close();
-      void reload();
+      void refreshQuota();
       void loadImages();
     } catch (caught: unknown) {
       if (!aliveRef.current) {
+        return;
+      }
+      if (controller.signal.aborted) {
+        uploadDialogRef.current?.close();
+        if (current) void onDelete(current.image.id);
+        else void loadImages();
+        void refreshQuota();
         return;
       }
       if (caught instanceof ApiError && caught.status === 401) {
@@ -267,7 +252,11 @@ export function ImagesPage() {
       }
       finishBotOperation("error");
       setUploadError(thrownText(caught));
+      if (caught instanceof ApiError && caught.status === 404) setSession(undefined);
+      void loadImages();
+      void refreshQuota();
     } finally {
+      transfer.current = null;
       finishBotOperation();
       if (aliveRef.current) {
         setUploading(false);
@@ -275,44 +264,10 @@ export function ImagesPage() {
     }
   }
 
-  async function onDelete(id: string): Promise<void> {
-    setDeleting(id);
-    setFailedDelete("");
-    try {
-      const result = await deleteImage(id);
-      if (!aliveRef.current) {
-        return;
-      }
-      if (!result.ok) {
-        if (result.status === 401) {
-          navigate(cabinetPaths.login, { replace: true });
-          return;
-        }
-        setFailedDelete(id);
-        setError(errorText(result.status, result.body));
-        return;
-      }
-      pendingDeletesRef.current = [
-        ...pendingDeletesRef.current.filter((item) => item.id !== id),
-        { id, deadline: Date.now() + IMAGE_DELETE_WAIT_MS },
-      ];
-      setWaitingForDelete(true);
-      await loadImages();
-    } catch {
-      if (!aliveRef.current) {
-        return;
-      }
-      setFailedDelete(id);
-      setError("Нет ответа от сервера");
-    } finally {
-      if (aliveRef.current) setDeleting("");
-    }
-  }
-
   return (
     <section className="page">
       <div className="section-head">
-        <h1>
+        <h1 tabIndex={-1} data-image-heading>
           Мои образы <small>{images?.length}</small>
         </h1>
         <RackButton
@@ -333,9 +288,7 @@ export function ImagesPage() {
           image={editing}
           close={() => setEditing(null)}
           saved={(updated) => {
-            // Ignore older list responses already in flight when the edit completed.
-            listRequest.current++;
-            setImages((rows) => rows?.map((row) => row.id === updated.id ? updated : row) ?? null);
+            updateImage(updated);
             setEditing(null);
           }}
         />
@@ -343,7 +296,7 @@ export function ImagesPage() {
       {error && <Retry message={error} retry={loadImages} />}
       <dialog
         ref={uploadDialogRef}
-        className="app-create-dialog"
+        className="app-create-dialog managed-dialog upload-dialog"
         aria-labelledby="upload-title"
         aria-describedby="upload-description"
         onClose={resetUpload}
@@ -351,30 +304,21 @@ export function ImagesPage() {
           if (uploading) event.preventDefault();
         }}
       >
-        <form aria-labelledby="upload-title" onSubmit={onUpload}>
-          <div className="card-section">
-            <div className="section-head">
-              <h2 id="upload-title">Загрузка образа</h2>
-              <button
-                type="button"
-                className="btn app-dialog-icon"
-                aria-label="Закрыть"
-                disabled={uploading}
-                onClick={() => uploadDialogRef.current?.close()}
-              >
-                <span aria-hidden="true">×</span>
-              </button>
-            </div>
+        <header className="dialog-header">
+          <h2 id="upload-title">Загрузка образа</h2>
+          <DialogCloseButton disabled={uploading} onClick={() => uploadDialogRef.current?.close()} />
+        </header>
+        <form className="dialog-content upload-form" aria-labelledby="upload-title" onSubmit={onUpload}>
+          <div className="upload-details">
             <p id="upload-description" className="muted">
-              Выберите архив docker save в формате .tar, .tar.gz или .tgz. После загрузки платформа проверит и
-              опубликует образ.
+              После загрузки платформа проверит и опубликует образ.
             </p>
             {me && (
               <small>
                 До {bytes(me.quota.limits.max_image_bytes)} на файл · Свободных мест {slots}
               </small>
             )}
-            {slots === 0 && (
+            {slots === 0 && !session && (
               <p className="notice" role="alert">
                 Достигнут лимит образов. Освободите место перед загрузкой.
               </p>
@@ -394,7 +338,7 @@ export function ImagesPage() {
             className={`drop-slot ${dragging ? "is-dragging" : ""}`}
             onDragEnter={(event) => {
               event.preventDefault();
-              setDragging(!uploading);
+              setDragging(!uploading && !session);
             }}
             onDragOver={(event) => event.preventDefault()}
             onDragLeave={(event) => {
@@ -412,23 +356,24 @@ export function ImagesPage() {
                 type="file"
                 aria-label="Файл"
                 accept=".tar,.gz,.tgz,application/x-tar,application/gzip"
-                disabled={uploading}
+                disabled={uploading || !!session}
                 onChange={(event) => selectFile(event.currentTarget.files?.item(0) ?? null)}
               />
             </span>
             <span className="drop-slot-icon" aria-hidden="true">
-              ↓
+              <Icon name="↑" />
             </span>
             <span className="drop-slot-copy">
               <span className="drop-slot-title">
-                {selectedFile ? selectedFile.name : "Перетащите архив сюда или выберите файл"}
+                {selectedFile ? selectedFile.name : "Выбрать архив"}
               </span>
               <span className="drop-slot-sub">
-                {selectedFile ? bytes(selectedFile.size) + " · Заменить файл" : ".tar, .tar.gz, .tgz"}
+                {selectedFile ? bytes(selectedFile.size) + (session ? "" : " · Заменить файл") : ".tar, .tar.gz, .tgz"}
               </span>
+              {!selectedFile && <span className="drop-slot-sub upload-drag-hint">Можно перетащить архив сюда</span>}
             </span>
           </label>
-          <DescriptionField value={uploadDescription} onChange={setUploadDescription} disabled={uploading} />
+          <DescriptionField value={uploadDescription} onChange={setUploadDescription} disabled={uploading || !!session} />
           <div className="upload-console">
             {percent !== null && (
               <div className="upload-meter">
@@ -440,17 +385,25 @@ export function ImagesPage() {
                 <SegmentedMeter used={percent ?? 0} limit={100} />
               </div>
             )}
-            <RackButton
-              code="↑"
-              variant="primary"
-              type="submit"
-              disabled={uploading || !selectedFile || tooLarge || slots === 0}
-            >
-              {uploading ? "Передача…" : "Загрузить"}
-            </RackButton>
+            {(uploading || session) && (
+              <button className="btn destructive" type="button" disabled={cancelling} onClick={cancelUpload}>
+                {cancelling ? "Отмена…" : "Отменить загрузку"}
+              </button>
+            )}
+            {!uploading && (
+              <RackButton
+                code="↑"
+                variant="primary"
+                type="submit"
+                disabled={!selectedFile || tooLarge || (slots === 0 && !session)}
+              >
+                {session ? "Продолжить загрузку" : "Загрузить"}
+              </RackButton>
+            )}
           </div>
         </form>
       </dialog>
+      {deletedNotice && <p role="status" className="meta">{deletedNotice}</p>}
       <section className="sheet rack-module" aria-label="Список образов">
         {error === null && images?.length === 0 && (
           <Empty title="Образов нет" mood="wink">
@@ -474,9 +427,9 @@ export function ImagesPage() {
               <tbody>
                 {images.map((image) => {
                   const stamp = uploadStamp(image.created_at);
-                  const deletingImage = deleting === image.id || pendingDeletesRef.current.some((item) => item.id === image.id);
+                  const deletingImage = busy.has(image.id) || image.status === "deleting" || image.status === "delete_failed";
                   return (
-                  <tr key={image.id}>
+                  <tr key={image.id} data-image-row={image.id}>
                     <td data-label="Имя">
                       <div className="image-info">
                         <div className="image-name">
@@ -505,28 +458,14 @@ export function ImagesPage() {
                       </button>
                     </td>
                     <td data-label="Состояние">
-                      <StatusBadge tone={imageTone(image.status)} value={image.status} />
-                      {showsImageError(image.status) && image.error_message !== null ? (
-                        <details>
-                          <summary>Причина отказа</summary>
-                          <p className="error-text">{image.error_message}</p>
-                        </details>
-                      ) : null}
+                      <ImageState image={image} error={errors[image.id]} />
                     </td>
                     <td className="num" data-label="Размер">
                       {bytes(image.size_bytes)}
                     </td>
-                    <td data-label="Действие">
-                      {deleteAllowed(image.status) && (
-                        <DeleteAction
-                          object="образ"
-                          name={image.filename || image.id}
-                          busy={deletingImage}
-                          disabled={!!deleting}
-                          failed={failedDelete === image.id}
-                          action={() => void onDelete(image.id)}
-                        />
-                      )}
+                    <td data-label="Действие" data-image-actions>
+                      <ImageActions image={image} busy={busy.has(image.id)} failed={!!errors[image.id]}
+                        onDelete={onDelete} refresh={loadImages} />
                     </td>
                   </tr>
                   );

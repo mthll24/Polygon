@@ -52,23 +52,28 @@ export function AppResources({
     });
     react(high ? "squint" : "inspect");
   }
-  function preset(ratio: number) {
+  function presetValues(ratio: number) {
     const next: Partial<Resources> = {};
     for (const { key, minimum, step } of fields) {
       const { max } = resourceRange(key, quota, app);
       next[key] = ratio === 1 ? max : Math.max(minimum, Math.floor((max * ratio) / step) * step);
     }
-    update(next);
+    return next;
   }
   return (
     <fieldset className="env-set resource-editor" disabled={disabled}>
       <legend>Ресурсы приложения</legend>
       <div className="row-actions presets">
-        {["Минимум", "Сбалансировано", "Максимум"].map((label, i) => (
-          <button className="btn" type="button" key={label} disabled={!values} onClick={() => preset(i / 2)}>
-            {label}
-          </button>
-        ))}
+        {["Минимум", "Сбалансировано", "Максимум"].map((label, i) => {
+          const preset = presetValues(i / 2);
+          return (
+            <button className="btn" type="button" key={label} disabled={!values}
+              aria-pressed={app ? !!values && fields.every(({ key }) => values[key] === preset[key]) : undefined}
+              onClick={() => update(preset)}>
+              {label}
+            </button>
+          );
+        })}
       </div>
       {fields.map(({ key, label, scale, step, minimum }) => {
         const { free, max } = resourceRange(key, quota, app);

@@ -26,7 +26,7 @@ function RootGate() {
 
   return (
     <main className="shell">
-      <h1>Платформа</h1>
+      <p role="status">Загружаем Полигон…</p>
     </main>
   );
 }

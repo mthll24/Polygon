@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { imageListNeedsPolling, settlePendingDeletes } from "./imageListPolling";
+import { imageListNeedsPolling } from "./imageListPolling";
 
 describe("imageListNeedsPolling", () => {
   it("test_e7_10_image_list_polling", () => {
@@ -11,14 +11,8 @@ describe("imageListNeedsPolling", () => {
     expect(imageListNeedsPolling([{ status: "ready" }, { status: "publishing" }])).toBe(true);
   });
 
-  it("drops a deleted image and expires a row that stays", () => {
-    const pending = [
-      { id: "gone", deadline: 50 },
-      { id: "stay", deadline: 50 },
-      { id: "wait", deadline: 80 },
-    ];
-    const settled = settlePendingDeletes([{ id: "stay" }, { id: "wait" }], pending, 60);
-    expect(settled.expired).toBe(true);
-    expect(settled.pending).toEqual([{ id: "wait", deadline: 80 }]);
+  it("polls until the worker completes deletion or records an error", () => {
+    expect(imageListNeedsPolling([{ status: "deleting" }])).toBe(true);
+    expect(imageListNeedsPolling([{ status: "delete_failed" }])).toBe(false);
   });
 });

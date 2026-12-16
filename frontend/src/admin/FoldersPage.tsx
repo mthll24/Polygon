@@ -5,7 +5,7 @@ import {
   type Access, type AdminFolder, type ApiResult, type UserFolder,
 } from "../api/resources";
 import { errorText } from "../api/errors";
-import { Modal } from "../layout/Controls";
+import { ConfirmDialog, Modal } from "../layout/Controls";
 import { RackButton, RackHeading } from "../layout/Rack";
 
 async function result<T>(request: Promise<ApiResult<T>>) {
@@ -94,6 +94,7 @@ export function FoldersPage() {
         <div className="folder-title">
           <FolderTitle folder={folder} />
           <small>Пользователи · {folder.users}　Приложения · {folder.apps}</small>
+          {!!(folder.users || folder.apps) && <small>Для удаления отзовите права и отключите папку от приложений.</small>}
         </div>
         <div className="row-actions">
           <RackButton code="↻" disabled={!!busy} onClick={() => void run(folder.id, async () => {
@@ -152,6 +153,7 @@ export function FoldersPage() {
 export function FolderPermissions({ userId }: { userId: string }) {
   const [items, setItems] = useState<UserFolder[]>();
   const [draft, setDraft] = useState<Record<string, Access>>({});
+  const [restriction, setRestriction] = useState<{ folder: UserFolder; mode: Access } | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
@@ -201,11 +203,26 @@ export function FolderPermissions({ userId }: { userId: string }) {
             </select>
           </label>
           <button className={"btn " + (reduce ? "danger" : "primary")} disabled={!!busy || !changed}
-            onClick={() => void apply(folder, next)}>{busy === folder.id ? "Сохраняем…" : reduce ? "Ограничить доступ" : "Сохранить"}</button>
+            onClick={() => {
+              if (reduce) setRestriction({ folder, mode: next });
+              else void apply(folder, next);
+            }}>{busy === folder.id ? "Сохраняем…" : reduce ? "Ограничить доступ" : "Сохранить"}</button>
         </div>
+        {changed && <small>Текущий доступ · {accessLabel(folder.mode)} → {accessLabel(next)}</small>}
         {reduce && <small>Приложения, которым не хватит прав, будут остановлены. Их подключения сохранятся.</small>}
         {changed && next === "rw" && <small>Приложения смогут изменять и удалять файлы в пределах прав сервисной учётной записи.</small>}
       </article>;
     })}
+    {restriction && <ConfirmDialog title={"Ограничить доступ · " + restriction.folder.name}
+      label="Ограничить доступ" close={() => setRestriction(null)} confirm={() => {
+        setRestriction(null);
+        if (!busy) void apply(restriction.folder, restriction.mode);
+      }}>
+      <p>{accessLabel(restriction.folder.mode)} → {accessLabel(restriction.mode)}</p>
+      <p>Приложения, которым не хватит прав, будут остановлены. Их подключения сохранятся.</p>
+    </ConfirmDialog>}
   </section>;
+}
+function accessLabel(mode: Access): string {
+  return mode === "rw" ? "Чтение и запись" : mode === "ro" ? "Только чтение" : "Нет доступа";
 }

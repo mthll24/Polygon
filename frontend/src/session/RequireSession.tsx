@@ -27,7 +27,10 @@ export function RequireSession({ children }: RequireSessionProps) {
         <Retry message={session.status ? "Ошибка сервера" : "Нет ответа от сервера"} retry={reload} />
       </main>
     );
-  if (!session.ready || session.me === null) {
+  if (!session.ready) {
+    return <main className="shell system-page"><p role="status">Загружаем кабинет…</p></main>;
+  }
+  if (session.me === null) {
     return null;
   }
   return children;

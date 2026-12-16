@@ -241,7 +241,7 @@ function HoneyLaunches({ points }: { points: readonly HoneyPoint[] }) {
   ));
 }
 
-function LoginHoneycomb() {
+function LoginHoneycomb({ typing }: { typing: boolean }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const form = useLoginFormBox();
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -294,7 +294,7 @@ function LoginHoneycomb() {
         </defs>
         <rect width="100%" height="100%" fill="url(#login-honeycomb)" />
       </svg>
-      {!reduced && <HoneyLaunches points={points} />}
+      {!reduced && !typing && <HoneyLaunches points={points} />}
       <div className="login-honey-vignette" />
     </div>
   );
@@ -309,6 +309,8 @@ export function LoginPage() {
   const [visible, setVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const pointerSubmit = useRef(false);
 
   useEffect(() => {
     if (session.ready && session.me !== null) {
@@ -319,12 +321,14 @@ export function LoginPage() {
   async function onSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (pending) return;
+    const animateEntry = pointerSubmit.current;
+    pointerSubmit.current = false;
     setPending(true);
     setError(null);
     try {
       const result = await postSession(username, password);
       if (result.ok) {
-        rememberLoginBot();
+        if (animateEntry) rememberLoginBot();
         await reload();
         navigate(cabinetPaths.apps);
         return;
@@ -348,11 +352,14 @@ export function LoginPage() {
   return (
     <main className="shell login-layout">
       <div className="login-intro-bg" aria-hidden="true">
-        <LoginHoneycomb />
+        <LoginHoneycomb typing={typing} />
       </div>
 
       <section className="login-panel">
-        <form className="sheet login-form" aria-labelledby="login-title" onSubmit={(event) => void onSubmit(event)}>
+        <form className="sheet login-form" aria-labelledby="login-title"
+          onFocus={(event) => setTyping(event.target instanceof HTMLInputElement)}
+          onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setTyping(false); }}
+          onSubmit={(event) => void onSubmit(event)}>
           <div className="login-form-heading">
             <h1 id="login-title">Полигон</h1>
             <p className="login-form-lead">платформа хостинга приложений</p>
@@ -425,8 +432,10 @@ export function LoginPage() {
               <Icon name={visible ? "hide" : "eye"} />
             </button>
           </div>
-          <button className="login-submit" type="submit" disabled={pending}>
-            {pending ? "Проверка…" : "Войти"}
+          <p className="form-footnote">Локальный вход · <code>{".\\ivan"}</code></p>
+          <button className="login-submit" type="submit" disabled={pending}
+            onClick={(event) => { pointerSubmit.current = event.detail > 0; }}>
+            {pending ? "Вход…" : "Войти"}
           </button>
           <div className="login-message" id="login-message" role="alert">
             {error}

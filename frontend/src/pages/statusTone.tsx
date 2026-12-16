@@ -13,6 +13,8 @@ const labels: Record<string, string> = {
   validating: "Проверяется",
   publishing: "Публикуется",
   rejected: "Отклонён",
+  deleting: "Удаляется",
+  delete_failed: "Ошибка удаления",
   running: "Работает",
   starting: "Запускается",
   stopping: "Останавливается",
@@ -35,10 +37,12 @@ export function imageTone(status: ImageStatus): BadgeTone {
   switch (status) {
     case "ready":
       return "ready";
+    case "delete_failed":
     case "rejected":
       return "failed";
     case "uploading":
     case "validating":
+    case "deleting":
     case "publishing":
       return "pending";
     default: {
@@ -49,51 +53,7 @@ export function imageTone(status: ImageStatus): BadgeTone {
 }
 
 export function imageIsReady(status: ImageStatus): boolean {
-  switch (status) {
-    case "ready":
-      return true;
-    case "uploading":
-    case "validating":
-    case "publishing":
-    case "rejected":
-      return false;
-    default: {
-      const unexpected: never = status;
-      return unexpected;
-    }
-  }
-}
-
-export function deleteAllowed(status: ImageStatus): boolean {
-  switch (status) {
-    case "ready":
-    case "rejected":
-      return true;
-    case "uploading":
-    case "validating":
-    case "publishing":
-      return false;
-    default: {
-      const unexpected: never = status;
-      return unexpected;
-    }
-  }
-}
-
-export function showsImageError(status: ImageStatus): boolean {
-  switch (status) {
-    case "rejected":
-      return true;
-    case "uploading":
-    case "validating":
-    case "publishing":
-    case "ready":
-      return false;
-    default: {
-      const unexpected: never = status;
-      return unexpected;
-    }
-  }
+  return status === "ready";
 }
 
 export function runtimeTone(status: RuntimeStatus): BadgeTone {

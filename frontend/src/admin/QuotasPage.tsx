@@ -234,10 +234,10 @@ export function QuotasPage() {
       <RackHeading
         title="Квоты"
         actions={
-          <IconButton
-            label="Новый профиль"
+          <RackButton
             aria-haspopup="dialog"
             code="+"
+            variant="primary"
             onClick={() => {
               setName("");
               setCreateDraft(emptyDraft());
@@ -246,7 +246,7 @@ export function QuotasPage() {
               setNotice(null);
               setEditor("new");
             }}
-          />
+          >Новый профиль</RackButton>
         }
         description="Профиль по умолчанию назначается при первом входе. Изменения действуют для всех пользователей, наследующих соответствующие лимиты."
       />
@@ -337,6 +337,7 @@ export function QuotasPage() {
                                   spellCheck={false}
                                 />
                               </label>
+                              {quotaEquivalent(field, draft[field]) && <small className="meta">{quotaEquivalent(field, draft[field])}</small>}
                               {errors[field] !== undefined ? <p className="error-text">{errors[field]}</p> : null}
                             </div>
                           ))}
@@ -355,7 +356,8 @@ export function QuotasPage() {
                           : "Изменения затронут пользователей: " + affected}
                       </p>
                     )}
-                    <div className="row-actions">
+                    <div className="row-actions dialog-actions">
+                      <RackButton code="×" disabled={busy} onClick={() => { setEditor(null); setNotice(null); }}>Отмена</RackButton>
                       <RackButton
                         code="SAVE"
                         variant="primary"
@@ -364,6 +366,9 @@ export function QuotasPage() {
                       >
                         Сохранить
                       </RackButton>
+                      {profile.is_default ? null : (
+                        <small className="meta">Этот профиль будет назначаться новым пользователям при первом входе.</small>
+                      )}
                       {profile.is_default ? null : (
                         <RackButton code="DEF" disabled={busy} onClick={() => void onMakeDefault(profile.id)}>
                           Сделать профилем по умолчанию
@@ -446,4 +451,14 @@ export function QuotasPage() {
       )}
     </section>
   );
+}
+
+function quotaEquivalent(field: string, value: string): string {
+  if (!/^\d+$/.test(value)) return "";
+  const amount = Number(value);
+  if (field.includes("cpu")) return cpu(amount);
+  if (field.endsWith("_bytes") || field.includes("_bytes_")) {
+    return (amount / (1024 ** 3)).toLocaleString("ru-RU", { maximumFractionDigits: 3 }) + " ГиБ";
+  }
+  return "";
 }

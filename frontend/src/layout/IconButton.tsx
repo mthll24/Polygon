@@ -4,6 +4,14 @@ import { OUTLINE_TRAIL } from "../brand/outlineTrail";
 import { Icon } from "./Icon";
 import "./iconButton.css";
 
+const recentTooltip = new WeakMap<Element, number>();
+const TOOLTIP_DELAY = 150;
+const TOOLTIP_HANDOFF_MS = 300;
+
+function tooltipGroup(button: HTMLElement): Element | null {
+  return button.closest(".row-actions, .app-actions, .toolbar, [role=group]") ?? button.parentElement;
+}
+
 const outline = { x: 1, y: 1, width: 38, height: 38, rx: 9, pathLength: 100 };
 type Code = "play" | "stop" | "↻" | "edit" | "DEL" | "copy" | "SAVE" | "+" | "↑";
 type Props = Pick<ComponentPropsWithRef<"button">, "ref" | "onClick" | "disabled" | "aria-haspopup"> & {
@@ -12,9 +20,11 @@ type Props = Pick<ComponentPropsWithRef<"button">, "ref" | "onClick" | "disabled
   busy?: boolean;
   progressing?: boolean;
   failed?: boolean;
+  warning?: boolean;
+  tooltip?: string;
 };
 
-export function IconButton({ code, label, busy = false, progressing, failed, disabled, onClick, ...props }: Props) {
+export function IconButton({ code, label, busy = false, progressing, failed, disabled, onClick, warning, tooltip = label, ...props }: Props) {
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const tip = useRef<HTMLSpanElement>(null);
@@ -23,7 +33,7 @@ export function IconButton({ code, label, busy = false, progressing, failed, dis
     const half = tip.current.offsetWidth / 2 + 8;
     const center = anchor.left + anchor.width / 2;
     tip.current.style.left = Math.max(half, Math.min(center, document.documentElement.clientWidth - half)) + "px";
-  }, [anchor, label]);
+  }, [anchor, tooltip]);
   function hide() {
     window.clearTimeout(timer.current);
     setAnchor(null);
@@ -63,6 +73,7 @@ export function IconButton({ code, label, busy = false, progressing, failed, dis
         type="button"
         className="icon-button"
         data-icon={code}
+        data-warning={warning || undefined}
         data-quiet={copy || undefined}
         aria-label={label}
         aria-busy={busy}
@@ -73,12 +84,22 @@ export function IconButton({ code, label, busy = false, progressing, failed, dis
           if (event.pointerType === "touch") return;
           const button = event.currentTarget;
           window.clearTimeout(timer.current);
-          timer.current = window.setTimeout(() => setAnchor(button.getBoundingClientRect()), 150);
+          const group = tooltipGroup(button);
+          const previous = group ? recentTooltip.get(group) : undefined;
+          const show = () => setAnchor(button.getBoundingClientRect());
+          if (!warning && previous !== undefined && Date.now() - previous < TOOLTIP_HANDOFF_MS) show();
+          else timer.current = window.setTimeout(show, TOOLTIP_DELAY);
         }}
         onPointerDown={hide}
-        onPointerLeave={hide}
+        onPointerLeave={(event) => {
+          if (anchor && !warning) {
+            const group = tooltipGroup(event.currentTarget);
+            if (group) recentTooltip.set(group, Date.now());
+          }
+          hide();
+        }}
         onFocus={({ currentTarget }) => {
-          if (currentTarget.matches(":focus-visible")) setAnchor(currentTarget.getBoundingClientRect());
+          if (!warning && currentTarget.matches(":focus-visible")) setAnchor(currentTarget.getBoundingClientRect());
         }}
         onBlur={hide}
       >
@@ -101,13 +122,14 @@ export function IconButton({ code, label, busy = false, progressing, failed, dis
             <Icon name={name} />
           </span>
         ))}
+        {warning && <span className="icon-warning" aria-hidden="true">!</span>}
       </button>
       {anchor && createPortal(
         <span ref={tip} role="tooltip" className="icon-tip" style={{
           left: 0,
           top: anchor.top < 50 ? anchor.bottom + 6 : anchor.top - 6,
           translate: anchor.top < 50 ? "-50% 0" : "-50% -100%",
-        }}>{label}</span>,
+        }}>{tooltip}</span>,
         document.body,
       )}
     </>

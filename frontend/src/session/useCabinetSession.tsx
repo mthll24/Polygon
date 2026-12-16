@@ -12,6 +12,7 @@ export type CabinetSession = {
 
 type CabinetSessionActions = {
   reload: () => Promise<void>;
+  refreshQuota: () => Promise<void>;
   clear: () => void;
 };
 
@@ -60,7 +61,7 @@ export function CabinetSessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<CabinetSession>(PENDING_SESSION);
   const ticket = useRef(0);
 
-  const reload = useCallback(async () => {
+  const loadSession = useCallback(async (background: boolean) => {
     const current = ticket.current + 1;
     ticket.current = current;
     try {
@@ -68,9 +69,11 @@ export function CabinetSessionProvider({ children }: { children: ReactNode }) {
       if (ticket.current !== current) {
         return;
       }
+      // При обрыве загрузки сбой фонового запроса квоты не должен закрыть форму.
+      if (background && result.status >= 500) return;
       setSession(sessionFromMe(result));
     } catch {
-      if (ticket.current !== current) {
+      if (ticket.current !== current || background) {
         return;
       }
       setSession({
@@ -82,6 +85,9 @@ export function CabinetSessionProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const reload = useCallback(() => loadSession(false), [loadSession]);
+  const refreshQuota = useCallback(() => loadSession(true), [loadSession]);
+
   const clear = useCallback(() => {
     ticket.current += 1;
     setSession(LOGGED_OUT);
@@ -92,8 +98,8 @@ export function CabinetSessionProvider({ children }: { children: ReactNode }) {
   }, [reload]);
 
   const value = useMemo(
-    () => ({ ...session, reload, clear }),
-    [clear, reload, session],
+    () => ({ ...session, reload, refreshQuota, clear }),
+    [clear, reload, refreshQuota, session],
   );
 
   return <CabinetSessionContext.Provider value={value}>{children}</CabinetSessionContext.Provider>;
@@ -121,6 +127,7 @@ export function useCabinetSessionActions(): CabinetSessionActions {
   const value = useCabinetSessionValue();
   return {
     reload: value.reload,
+    refreshQuota: value.refreshQuota,
     clear: value.clear,
   };
 }

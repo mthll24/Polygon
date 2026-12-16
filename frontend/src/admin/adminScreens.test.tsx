@@ -184,7 +184,7 @@ function adminApp(): unknown {
   };
 }
 
-function adminImage(): unknown {
+function adminImage() {
   return {
     id: IMAGE_ID,
     owner_username: "ivan",
@@ -479,6 +479,30 @@ describe("admin screens", () => {
     }
   });
 
+  it("retries cleanup through the admin route and refreshes the status", async () => {
+    let requested = false;
+    const calls = install((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, me(true));
+      if (url === "/api/admin/apps") return jsonResponse(200, { items: [] });
+      if (url === "/api/admin/images") return jsonResponse(200, { items: [{
+        ...adminImage(), filename: "demo.tar", status: requested ? "deleting" : "delete_failed",
+      }] });
+      if (method === "DELETE" && url === "/api/admin/images/" + IMAGE_ID) {
+        requested = true;
+        return emptyResponse(202);
+      }
+      return emptyResponse(404);
+    });
+    renderAt("/admin/apps");
+    fireEvent.click(await screen.findByRole("button", { name: "Образы" }));
+    expect(await screen.findByText("Ошибка удаления")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Повторить удаление demo.tar · ivan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Повторить удаление" }));
+    expect(await screen.findByText("Удаляется")).toBeTruthy();
+    expect(requested).toBe(true);
+    expect(calls.some((item) => item.url.startsWith("/api/images"))).toBe(false);
+  });
+
   it("test_e8_21", async () => {
     const calls = install((url, method) => {
       if (method === "GET" && url === "/api/me") {
@@ -564,7 +588,9 @@ describe("admin screens", () => {
 
     fireEvent.click(adminNav().getByRole("link", { name: "Приложения" }));
     const fleet = await screen.findByRole("region", { name: "Приложения" });
-    fireEvent.click(await within(fleet).findByRole("button", { name: "Остановить" }));
+    fireEvent.click(await within(fleet).findByRole("button", { name: /^Остановить / }));
+    expect(calls.some((call) => call.url.endsWith("/stop"))).toBe(false);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Остановить" }));
     await waitFor(() => {
       expect(calls.some((call) => call.url.endsWith("/stop"))).toBe(true);
     });

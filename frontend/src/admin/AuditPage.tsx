@@ -125,10 +125,10 @@ export function AuditPage() {
         }}
       >
         <label>
-          С <input type="date" name="since" />
+          Дата начала <input type="date" name="since" />
         </label>
         <label>
-          По <input type="date" name="until" />
+          Дата окончания <input type="date" name="until" />
         </label>
         <input type="search" placeholder="Логин пользователя" aria-label="Логин пользователя" name="actor" />
         <select name="event" aria-label="Тип события">
@@ -144,11 +144,13 @@ export function AuditPage() {
           Сбросить
         </button>
       </form>
+      {Object.keys(filters).length > 0 && <p className="meta">Активные фильтры · {Object.keys(filters).length}</p>}
+      {!page && !error && <p role="status">Загружаем журнал…</p>}
       {invalid && <p role="alert">{invalid}</p>}
       {error && <Retry message={error} retry={() => setFilters({ ...filters })} />}
       {page && (
         <section className="sheet timeline">
-          {!page.items.length && <Empty title="Событий нет" />}
+          {!page.items.length && <Empty title={Object.keys(filters).length ? "По этим фильтрам событий нет" : "Событий нет"} />}
           {page.items.map((item, i) => (
             <details key={offset + i}>
               <summary>
