@@ -79,6 +79,22 @@ services:
       start_period: 5s
     logging: *logging
 
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        - PROXY=${PROXY}
+    image: dump-backend:local
+    command: alembic upgrade head
+    environment: *platform-env
+    networks:
+      - platform
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *logging
+
   api:
     build:
       context: ./backend
@@ -98,6 +114,8 @@ services:
     networks:
       - platform
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
     healthcheck:
@@ -117,7 +135,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       args:
-        - PROXY=${PROXY:-http://10.42.85.197:3128}
+        - PROXY=${PROXY}
     image: dump-backend:local
     command: python -m app.worker
     restart: unless-stopped
@@ -139,6 +157,8 @@ services:
       - platform
       - apps
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       registry:
@@ -150,7 +170,7 @@ services:
       context: .
       dockerfile: nginx/Dockerfile
       args:
-        - PROXY=${PROXY:-http://10.42.85.197:3128}
+        - PROXY=${PROXY}
     image: dump-nginx:local
     container_name: ${NGINX_CONTAINER_NAME}
     ports:
