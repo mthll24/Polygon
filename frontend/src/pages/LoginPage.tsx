@@ -432,7 +432,6 @@ export function LoginPage() {
               <Icon name={visible ? "hide" : "eye"} />
             </button>
           </div>
-          <p className="form-footnote">Локальный вход · <code>{".\\ivan"}</code></p>
           <button className="login-submit" type="submit" disabled={pending}
             onClick={(event) => { pointerSubmit.current = event.detail > 0; }}>
             {pending ? "Вход…" : "Войти"}
