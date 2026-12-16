@@ -40,6 +40,7 @@ export type Image = {
   status: ImageStatus;
   size_bytes: number;
   error_message: string | null;
+  exposed_ports?: number[];
   created_at?: string;
 };
 

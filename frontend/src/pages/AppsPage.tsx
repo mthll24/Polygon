@@ -279,6 +279,8 @@ export function AppsPage() {
   }
 
   const readyImages = (images ?? []).filter((image) => imageIsReady(image.status));
+  const selectedImage = readyImages.find((image) => image.id === imageId);
+  const declaredPorts = selectedImage?.exposed_ports ?? [];
 
   const filtered = (apps ?? []).filter(
     (a) =>
@@ -425,7 +427,14 @@ export function AppsPage() {
                     aria-label="Образ"
                     name="image_id"
                     value={imageId}
-                    onChange={(event) => setImageId(event.target.value)}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setImageId(value);
+                      const next = readyImages.find((image) => image.id === value);
+                      if (next?.exposed_ports?.length) {
+                        setPortText(String(next.exposed_ports[0]));
+                      }
+                    }}
                   >
                     <option value="">Выберите образ</option>
                     {readyImages.map((image) => (
@@ -468,6 +477,14 @@ export function AppsPage() {
                     placeholder="8080"
                   />
                   {checked && !validPort && <small role="alert">Укажите порт от 1 до 65535</small>}
+                  {declaredPorts.length > 0 && (
+                    <small>Образ объявляет порты: {declaredPorts.join(", ")}</small>
+                  )}
+                  {checked && validPort && declaredPorts.length > 0 && !declaredPorts.includes(port) && (
+                    <small role="alert">
+                      Порт не объявлен в образе — приложение может не открыться
+                    </small>
+                  )}
                 </label>
                 {me && <AppResources quota={me.quota} draft={draft} onChange={setDraft} />}
                 {formOpen && <FolderEditor rows={folderRows} onChange={setFolderRows} dataPath={dataPath} disabled={creating} />}

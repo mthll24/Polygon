@@ -64,11 +64,14 @@ def docker_members(
     manifest_name: str = "manifest.json",
     extra: list[tuple[str, object]] | None = None,
     with_layer_link: bool = False,
+    config: dict[str, object] | None = None,
 ) -> list[tuple[str, object]]:
-    config: dict[str, object] = {"os": os_name, "architecture": architecture}
+    config_document: dict[str, object] = {"os": os_name, "architecture": architecture}
     if variant is not None:
-        config["variant"] = variant
-    config_bytes = json.dumps(config).encode()
+        config_document["variant"] = variant
+    if config is not None:
+        config_document["config"] = config
+    config_bytes = json.dumps(config_document).encode()
     manifest = [{"Config": config_name, "RepoTags": ["demo:latest"], "Layers": ["abc/layer.tar"]}]
     members: list[tuple[str, object]] = [
         ("file", manifest_name, json.dumps(manifest).encode()),
@@ -93,16 +96,20 @@ def oci_members(
     os_name: str,
     architecture: str,
     platform_on_descriptor: bool,
+    config: dict[str, object] | None = None,
 ) -> list[tuple[str, object]]:
-    config = json.dumps({"os": os_name, "architecture": architecture}).encode()
-    config_digest = sha256_digest(config)
+    config_document: dict[str, object] = {"os": os_name, "architecture": architecture}
+    if config is not None:
+        config_document["config"] = config
+    config_bytes = json.dumps(config_document).encode()
+    config_digest = sha256_digest(config_bytes)
     manifest = {
         "schemaVersion": 2,
         "mediaType": "application/vnd.oci.image.manifest.v1+json",
         "config": {
             "mediaType": "application/vnd.oci.image.config.v1+json",
             "digest": config_digest,
-            "size": len(config),
+            "size": len(config_bytes),
         },
         "layers": [],
     }
@@ -123,7 +130,7 @@ def oci_members(
         members.extend(
             [
                 ("file", _blob_name(manifest_digest), manifest_bytes),
-                ("file", _blob_name(config_digest), config),
+                ("file", _blob_name(config_digest), config_bytes),
             ]
         )
     return members

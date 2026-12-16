@@ -82,6 +82,7 @@ def _publish(db: Session, job: Job) -> None:
         return
     image.status = "publishing"
     image.updated_at = db_now(db)
+    image.exposed_ports = sorted(inspected.exposed_ports)
     prepare_skopeo_tmp()
     try:
         copied = copy_archive(path, str(image.id), inspected.transport)

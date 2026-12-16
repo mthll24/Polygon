@@ -103,6 +103,7 @@ IMAGE_COLUMNS = [
     "created_at",
     "updated_at",
     "description",
+    "exposed_ports",
 ]
 USED_KEYS = (
     "apps",
@@ -123,6 +124,7 @@ OWNER_KEYS = {
     "digest",
     "error_code",
     "error_message",
+    "exposed_ports",
     "created_at",
     "updated_at",
 }

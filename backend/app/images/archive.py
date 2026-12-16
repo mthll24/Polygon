@@ -43,10 +43,11 @@ class ArchiveError(Exception):
 
 @dataclass(frozen=True)
 class ArchiveInspection:
-    """Транспорт публикации и объявленные платформы, все равные целевой."""
+    """Транспорт публикации, объявленные платформы и TCP-порты из конфига."""
 
     transport: Transport
     platforms: tuple[str, ...]
+    exposed_ports: tuple[int, ...]
 
 
 def inspect_archive(path: str | os.PathLike[str], target_arch: str) -> ArchiveInspection:
@@ -63,10 +64,10 @@ def inspect_archive(path: str | os.PathLike[str], target_arch: str) -> ArchiveIn
     gzipped = _is_gzip(file_path)
     roots = _read_named(file_path, gzipped=gzipped, file_size=file_size, names=_ROOT_NAMES)
     if "manifest.json" in roots:
-        platforms = _docker_platforms(roots["manifest.json"], file_path, gzipped, file_size)
+        platforms, exposed_ports = _docker_info(roots["manifest.json"], file_path, gzipped, file_size)
         transport: Transport = "docker-archive"
     elif "index.json" in roots:
-        platforms = _oci_platforms(roots["index.json"], file_path, gzipped, file_size)
+        platforms, exposed_ports = _oci_info(roots["index.json"], file_path, gzipped, file_size)
         transport = "oci-archive"
     else:
         raise ArchiveError("invalid_archive")
@@ -75,7 +76,11 @@ def inspect_archive(path: str | os.PathLike[str], target_arch: str) -> ArchiveIn
     for platform in platforms:
         if platform != target_arch:
             raise ArchiveError("architecture_unsupported")
-    return ArchiveInspection(transport=transport, platforms=tuple(platforms))
+    return ArchiveInspection(
+        transport=transport,
+        platforms=tuple(platforms),
+        exposed_ports=exposed_ports,
+    )
 
 
 class _ArchiveStream:
@@ -269,6 +274,30 @@ def _format_platform(os_name: str, architecture: str, variant: str | None) -> st
     return platform
 
 
+def _ports_from_config(document: object) -> tuple[int, ...]:
+    """TCP-порты из ``config.ExposedPorts``. Кривые значения пропускает молча:
+    порт — подсказка для кабинета, а не условие валидности архива."""
+    if not isinstance(document, dict):
+        return ()
+    config = document.get("config")
+    if not isinstance(config, dict):
+        return ()
+    exposed = config.get("ExposedPorts")
+    if not isinstance(exposed, dict):
+        return ()
+    ports: set[int] = set()
+    for key in exposed:
+        if not isinstance(key, str):
+            continue
+        number, separator, protocol = key.partition("/")
+        if separator != "/" or protocol != "tcp" or not number.isdigit():
+            continue
+        value = int(number)
+        if 1 <= value <= 65535:
+            ports.add(value)
+    return tuple(sorted(ports))
+
+
 def _platform_from_config(document: object) -> str:
     if not isinstance(document, dict):
         raise ArchiveError("invalid_archive")
@@ -283,12 +312,12 @@ def _platform_from_config(document: object) -> str:
     return _format_platform(os_name, architecture, text)
 
 
-def _docker_platforms(
+def _docker_info(
     manifest_bytes: bytes,
     path: str,
     gzipped: bool,
     file_size: int,
-) -> list[str]:
+) -> tuple[list[str], tuple[int, ...]]:
     document = _parse_json(manifest_bytes)
     if not isinstance(document, list) or len(document) != 1 or not isinstance(document[0], dict):
         raise ArchiveError("invalid_archive")
@@ -302,7 +331,8 @@ def _docker_platforms(
         config_bytes = blobs[key]
     except KeyError as exc:
         raise ArchiveError("invalid_archive") from exc
-    return [_platform_from_config(_parse_json(config_bytes))]
+    config = _parse_json(config_bytes)
+    return [_platform_from_config(config)], _ports_from_config(config)
 
 
 class _BlobReader:
@@ -333,11 +363,11 @@ class _BlobReader:
         return {_blob_path(digest): self._cache[_blob_path(digest)] for digest in digests}
 
 
-def _oci_platforms(index_bytes: bytes, path: str, gzipped: bool, file_size: int) -> list[str]:
+def _oci_info(index_bytes: bytes, path: str, gzipped: bool, file_size: int) -> tuple[list[str], tuple[int, ...]]:
     return _walk_index(_parse_json(index_bytes), _BlobReader(path, gzipped, file_size), depth=1)
 
 
-def _walk_index(document: object, store: _BlobReader, depth: int) -> list[str]:
+def _walk_index(document: object, store: _BlobReader, depth: int) -> tuple[list[str], tuple[int, ...]]:
     # index.json — уровень 1, вложенный индекс — уровень 2. Глубже отказ.
     if depth > 2:
         raise ArchiveError("invalid_archive")
@@ -353,23 +383,30 @@ def _walk_index(document: object, store: _BlobReader, depth: int) -> list[str]:
         blob_slots.append((len(platforms), digest))
         platforms.append("")
     if not blob_slots:
-        return platforms
+        return platforms, ()
     fetched = store.fetch([digest for _, digest in blob_slots])
     expansions: list[tuple[int, list[str]]] = []
     config_slots: list[tuple[int, str]] = []
+    ports: tuple[int, ...] = ()
     for slot, digest in blob_slots:
         blob_doc = _parse_json(fetched[_blob_path(digest)])
         if _is_index(blob_doc):
-            expansions.append((slot, _walk_index(blob_doc, store, depth + 1)))
+            nested_platforms, nested_ports = _walk_index(blob_doc, store, depth + 1)
+            expansions.append((slot, nested_platforms))
+            if not ports and nested_ports:
+                ports = nested_ports
         else:
             config_slots.append((slot, _config_digest(blob_doc)))
     if config_slots:
         configs = store.fetch([digest for _, digest in config_slots])
         for slot, digest in config_slots:
-            platforms[slot] = _platform_from_config(_parse_json(configs[_blob_path(digest)]))
+            config = _parse_json(configs[_blob_path(digest)])
+            platforms[slot] = _platform_from_config(config)
+            if not ports:
+                ports = _ports_from_config(config)
     for slot, nested in reversed(expansions):
         platforms[slot : slot + 1] = nested
-    return platforms
+    return platforms, ports
 
 
 def _manifest_entries(document: object) -> list[dict[str, object]]:

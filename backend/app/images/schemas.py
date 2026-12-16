@@ -31,6 +31,7 @@ _IMAGE_KEYS = (
     "digest",
     "error_code",
     "error_message",
+    "exposed_ports",
     "created_at",
     "updated_at",
 )
@@ -111,6 +112,7 @@ def image_payload(row: Image) -> dict[str, object]:
         "digest": row.digest,
         "error_code": row.error_code,
         "error_message": row.error_message,
+        "exposed_ports": list(row.exposed_ports or []),
         "created_at": format_timestamp(row.created_at),
         "updated_at": format_timestamp(row.updated_at),
     }

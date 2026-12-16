@@ -374,3 +374,77 @@ def _blob(digest: str) -> str:
 
 def _names(path: Path) -> set[str]:
     return {item.name for item in path.iterdir()}
+
+
+def test_exposed_ports_docker_tcp_sorted_unique(tmp_path: Path) -> None:
+    path = tmp_path / "docker.tar"
+    write_tar(
+        path,
+        docker_members(
+            config={
+                "ExposedPorts": {
+                    "8080/tcp": {},
+                    "3000/tcp": {},
+                    "53/udp": {},
+                    "70000/tcp": {},
+                    "0/tcp": {},
+                    "abc/tcp": {},
+                    "3000": {},
+                }
+            }
+        ),
+    )
+    inspected = inspect_archive(path, TARGET)
+    assert inspected.exposed_ports == (3000, 8080)
+
+
+def test_exposed_ports_absent_when_no_config(tmp_path: Path) -> None:
+    path = tmp_path / "docker.tar"
+    write_tar(path, docker_members())
+    assert inspect_archive(path, TARGET).exposed_ports == ()
+
+
+def test_exposed_ports_absent_when_wrong_type(tmp_path: Path) -> None:
+    path = tmp_path / "docker.tar"
+    write_tar(path, docker_members(config={"ExposedPorts": ["3000/tcp"]}))
+    assert inspect_archive(path, TARGET).exposed_ports == ()
+
+    path_oci = tmp_path / "oci.tar"
+    write_tar(
+        path_oci,
+        oci_members(
+            os_name="linux",
+            architecture="amd64",
+            platform_on_descriptor=False,
+            config={"ExposedPorts": "3000/tcp"},
+        ),
+    )
+    assert inspect_archive(path_oci, TARGET).exposed_ports == ()
+
+
+def test_exposed_ports_oci_from_config(tmp_path: Path) -> None:
+    path = tmp_path / "oci.tar"
+    write_tar(
+        path,
+        oci_members(
+            os_name="linux",
+            architecture="amd64",
+            platform_on_descriptor=False,
+            config={"ExposedPorts": {"8080/tcp": {}}},
+        ),
+    )
+    assert inspect_archive(path, TARGET).exposed_ports == (8080,)
+
+
+def test_exposed_ports_oci_descriptor_only_unknown(tmp_path: Path) -> None:
+    path = tmp_path / "oci.tar"
+    write_tar(
+        path,
+        oci_members(
+            os_name="linux",
+            architecture="amd64",
+            platform_on_descriptor=True,
+            config={"ExposedPorts": {"8080/tcp": {}}},
+        ),
+    )
+    assert inspect_archive(path, TARGET).exposed_ports == ()
