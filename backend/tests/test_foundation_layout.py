@@ -42,6 +42,7 @@ CONTRACT_NAMES = (
     "DOCKER_HOST",
     "PLATFORM_NETWORK",
     "VOLUMES_ROOT",
+    "NETWORK_FOLDERS_ROOT",
     "UPLOADS_ROOT",
     "NGINX_APPS_DIR",
     "NGINX_CONTAINER_NAME",
@@ -68,6 +69,7 @@ EXAMPLE_VALUES = {
     "TLS_MODE": "off",
     "QUOTA_ENFORCEMENT": "stat",
     "PLATFORM_NETWORK": "dump-apps",
+    "NETWORK_FOLDERS_ROOT": "/mnt/network",
     "REGISTRY_URL": "registry:5000",
     "REGISTRY_NAMESPACE": "dump",
 }
@@ -107,13 +109,18 @@ def load_compose() -> dict:
     docker = shutil.which("docker")
     if docker is None:
         pytest.fail("PyYAML and docker are both unavailable; cannot read docker-compose.yml")
+    # Read the base file with the same variable references and relative paths as PyYAML.
     completed = subprocess.run(
         [
             docker,
             "compose",
             "--env-file",
             str(ENV_EXAMPLE),
+            "-f",
+            str(COMPOSE_FILE),
             "config",
+            "--no-interpolate",
+            "--no-path-resolution",
             "--format",
             "json",
         ],
@@ -253,32 +260,34 @@ def test_e1_07() -> None:
     text = COMPOSE_FILE.read_text(encoding="utf-8")
     compose = load_compose()
     services = compose["services"]
-    assert set(services) == {"postgres", "registry", "api", "worker", "nginx"}
+    assert set(services) == {"postgres", "registry", "migrate", "api", "worker", "nginx"}
 
     networks = compose["networks"]
     assert set(networks) == {"platform", "apps"}
     apps_name = networks["apps"].get("name")
-    assert apps_name in ("${PLATFORM_NETWORK}", env["PLATFORM_NETWORK"])
+    assert apps_name in (
+        "${PLATFORM_NETWORK}",
+        "${PLATFORM_NETWORK:-" + env["PLATFORM_NETWORK"] + "}",
+    )
 
     on_apps = {
         name for name, service in services.items() if "apps" in network_names(service)
     }
     assert on_apps == {"nginx", "worker"}
-    for name in ("postgres", "registry", "api", "worker", "nginx"):
-        assert "platform" in network_names(services[name])
-    for name in ("postgres", "registry", "api"):
-        assert "apps" not in network_names(services[name])
+    for name, service in services.items():
+        assert "platform" in network_names(service), name
 
     registry_ports = port_bindings(services["registry"])
     assert registry_ports == [
         {"host_ip": "127.0.0.1", "published": "5000", "target": "5000"}
     ]
-    assert port_bindings(services["postgres"]) == []
-    assert port_bindings(services["api"]) == []
-    assert port_bindings(services["worker"]) == []
+    for name in ("postgres", "migrate", "api", "worker"):
+        assert port_bindings(services[name]) == [], name
     nginx_ports = port_bindings(services["nginx"])
-    assert len(nginx_ports) == 1
-    assert nginx_ports[0]["host_ip"] in (None, "0.0.0.0")
+    assert nginx_ports
+    for port in nginx_ports:
+        assert port["host_ip"] in (None, "0.0.0.0")
+        assert port["target"] == "80"
 
     for name, service in services.items():
         assert has_docker_socket(service) is (name == "worker")
@@ -289,13 +298,14 @@ def test_e1_07() -> None:
     assert "replicas" not in text
     assert "scale" not in text
     assert command_text(worker) == "python -m app.worker"
+    assert command_text(services["migrate"]) == "alembic upgrade head"
     assert command_text(services["api"]) == (
         "uvicorn app.main:app --host 0.0.0.0 --port 8000"
     )
 
     assert services["postgres"]["image"] == "postgres:16"
     assert services["registry"]["image"] == "registry:2"
-    for name in ("api", "worker"):
+    for name in ("migrate", "api", "worker"):
         build = services[name]["build"]
         assert build["context"] in ("./backend", "backend")
         assert build.get("dockerfile", "Dockerfile") == "Dockerfile"
@@ -309,10 +319,14 @@ def test_e1_07() -> None:
         assert str(options["max-size"]) == "10m"
         assert str(options["max-file"]) == "3"
 
-    api_postgres = services["api"]["depends_on"]["postgres"]
-    assert api_postgres["condition"] == "service_healthy"
+    for name in ("migrate", "api", "worker"):
+        assert services[name]["depends_on"]["postgres"]["condition"] == "service_healthy"
+    for name in ("api", "worker"):
+        assert (
+            services[name]["depends_on"]["migrate"]["condition"]
+            == "service_completed_successfully"
+        )
     worker_deps = services["worker"]["depends_on"]
-    assert worker_deps["postgres"]["condition"] == "service_healthy"
     assert worker_deps["registry"]["condition"] == "service_healthy"
 
     dockerfile = NGINX_DOCKERFILE.read_text(encoding="utf-8")
@@ -414,17 +428,11 @@ def test_e1_08() -> None:
 
 
 def test_e1_10() -> None:
-    text = COMPOSE_FILE.read_text(encoding="utf-8")
-    assert "REGISTRY_STORAGE_DELETE_ENABLED=true" in text
-    registry_env = load_compose()["services"]["registry"]["environment"]
+    services = load_compose()["services"]
+    registry_env = services["registry"]["environment"]
     if isinstance(registry_env, list):
         assert "REGISTRY_STORAGE_DELETE_ENABLED=true" in registry_env
     else:
         assert str(registry_env["REGISTRY_STORAGE_DELETE_ENABLED"]).lower() == "true"
     for service in ("api", "worker"):
-        block = service_source_block(text, service)
-        for mount in HOST_PATH_MOUNTS:
-            assert mount in block
-        volumes = volume_strings(load_compose()["services"][service])
-        for mount in HOST_PATH_MOUNTS:
-            assert mount in volumes
+        assert set(HOST_PATH_MOUNTS) <= set(volume_strings(services[service])), service

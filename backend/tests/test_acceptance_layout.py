@@ -18,7 +18,7 @@ ENV_EXAMPLE = ROOT / ".env.example"
 NGINX_CONF = ROOT / "nginx" / "nginx.conf"
 APP_TEMPLATE = ROOT / "nginx" / "app.conf.template"
 CABINET_TEMPLATE = ROOT / "nginx" / "cabinet.conf.template"
-SERVICES = ("postgres", "registry", "api", "worker", "nginx")
+SERVICES = ("postgres", "registry", "migrate", "api", "worker", "nginx")
 _APP_ID = UUID("3f1c2a90-4b6d-4e2a-8c11-0a9b8c7d6e5f")
 
 
@@ -38,7 +38,7 @@ def test_s14_socket_and_registry() -> None:
     assert "python -m app.worker" not in api
     assert "docker.sock" in worker
     assert text.count("docker.sock") == worker.count("docker.sock")
-    for name in ("postgres", "registry", "api", "nginx"):
+    for name in ("postgres", "registry", "migrate", "api", "nginx"):
         assert "docker.sock" not in service_source_block(text, name)
 
     files = nginx_texts()
@@ -71,14 +71,14 @@ def test_s17_networks_and_registry() -> None:
     networks = rest.split("\nvolumes:\n", 1)[0]
     assert "platform:" in networks
     assert "apps:" in networks
-    assert "name: ${PLATFORM_NETWORK}" in networks
     assert env["PLATFORM_NETWORK"]
+    assert f"    name: ${{PLATFORM_NETWORK:-{env['PLATFORM_NETWORK']}}}" in networks.splitlines()
 
     for name in ("nginx", "worker"):
         assert "\n      - apps\n" in service_source_block(text, name) or service_source_block(
             text, name
         ).rstrip().endswith("- apps")
-    for name in ("postgres", "registry", "api"):
+    for name in ("postgres", "registry", "migrate", "api"):
         block = service_source_block(text, name)
         assert "- apps" not in block
         assert "- platform" in block
