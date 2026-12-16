@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { getMonitoring } from "../api/resources";
 import type { App, Monitoring, Sample } from "../api/types";
-import { bytes, cpu, Icon } from "../layout/Controls";
+import { bytes, cpu, Icon, IconButton } from "../layout/Controls";
 import "./monitoring.css";
 
 const periods = { "15m": "15 мин", "1h": "Час", "24h": "Сутки", "7d": "Неделя" };
@@ -13,6 +13,7 @@ const metrics = {
 };
 type Metric = keyof typeof metrics;
 type Field = Metric | "tx";
+type PlotPoint = { x: number; y: number };
 const number = (n: number) => n.toLocaleString("ru-RU", { maximumFractionDigits: 4 });
 const time = (at: string | number, date = false, seconds = false) =>
   new Date(at).toLocaleString("ru-RU", {
@@ -34,20 +35,53 @@ function traffic(sample: Sample) {
 }
 
 function value(s: Sample | null, key: Metric) {
+  if (key === "rx") return s && (s.rx != null || s.tx != null) ? traffic(s).join("  ") : "—";
   const n = s?.[key];
   if (n == null) return "—";
   if (key === "cpu") return n > 0 && n < .0001 ? "< 0,0001" : number(n);
-  if (key === "rx" && s) return traffic(s).join("  ");
   return bytes(n);
+}
+
+function smoothLine(points: PlotPoint[]): string {
+  const coordinates = (x: number, y: number) => `${x.toFixed(4)},${y.toFixed(4)}`;
+  const first = points[0]!;
+  const start = "M" + coordinates(first.x, first.y);
+  if (points.length === 1) return start + " h0.01";
+
+  const next = points.slice(1);
+  const widths = next.map((point, index) => point.x - points[index]!.x);
+  const slopes = next.map((point, index) => (point.y - points[index]!.y) / widths[index]!);
+  const tangents = points.map((_, index) => {
+    const before = slopes[index - 1];
+    const after = slopes[index];
+    if (before === undefined) return after!;
+    if (after === undefined) return before;
+    // Flatten at peaks and limit the tangent so the curve stays within adjacent measurements.
+    if (before * after <= 0) return 0;
+    const left = widths[index - 1]!;
+    const right = widths[index]!;
+    const weighted = (before * right + after * left) / (left + right);
+    return Math.sign(before) * Math.min(Math.abs(weighted), 2 * Math.abs(before), 2 * Math.abs(after));
+  });
+
+  return start + next.map((point, index) => {
+    const previous = points[index]!;
+    const offset = widths[index]! / 3;
+    return " C" + [
+      coordinates(previous.x + offset, previous.y + tangents[index]! * offset),
+      coordinates(point.x - offset, point.y - tangents[index + 1]! * offset),
+      coordinates(point.x, point.y),
+    ].join(" ");
+  }).join("");
 }
 
 function Chart({ data, metric, limit }: { data: Monitoring; metric: Metric; limit: number }) {
   const gradient = useId();
   const [cursor, setCursor] = useState<number | null>(null);
   const [showLimit, setShowLimit] = useState(true);
-  const points = data.points.filter(p => p[metric] != null);
-  if (!points.length) return <div className="monitor-blank">Нет замеров за выбранный период</div>;
   const fields: Field[] = metric === "rx" ? ["rx", "tx"] : [metric];
+  const points = data.points.filter(point => fields.some(key => point[key] != null));
+  if (!points.length) return <div className="monitor-blank">Нет замеров за выбранный период</div>;
   const end = Date.parse(data.now);
   const span = data.seconds * 1000;
   const start = end - span;
@@ -65,11 +99,21 @@ function Chart({ data, metric, limit }: { data: Monitoring; metric: Metric; limi
     Math.abs(Date.parse(p.at) - cursor) < Math.abs(Date.parse(points[best]!.at) - cursor) ? i : best, 0);
   const selected = points[position]!;
   const caption = (p: Sample) => time(p.at, true, true) + " · " + value(p, metric);
-  const groups: Sample[][] = [];
-  for (const p of points) {
-    const last = groups.at(-1)?.at(-1);
-    if (!last || Date.parse(p.at) - Date.parse(last.at) > data.step * 2100) groups.push([]);
-    groups[groups.length - 1]!.push(p);
+  function segments(key: Field): PlotPoint[][] {
+    const groups: PlotPoint[][] = [];
+    let lastTime: number | null = null;
+    for (const point of data.points) {
+      const n = point[key];
+      if (n == null) {
+        lastTime = null;
+        continue;
+      }
+      const measuredAt = Date.parse(point.at);
+      if (lastTime === null || measuredAt <= lastTime || measuredAt - lastTime > data.step * 2100) groups.push([]);
+      groups.at(-1)!.push({ x: x(point), y: y(n) });
+      lastTime = measuredAt;
+    }
+    return groups;
   }
   return <>
     <div className="chart-title">
@@ -118,18 +162,21 @@ function Chart({ data, metric, limit }: { data: Monitoring; metric: Metric; limi
           <line className="plot-limit" x1="0" x2="100" y1={y(limit)} y2={y(limit)}
             strokeDasharray="6 5" vectorEffect="non-scaling-stroke" />
         )}
-        {fields.map(key => groups.map((group,i) => {
-          const line = group.map(p => x(p) + "," + y(p[key] ?? 0)).join(" L");
-          return <g key={key+i}>
-            {key !== "tx" && <path d={"M"+line+" V100 H"+x(group[0]!)+" Z"} fill={"url(#"+gradient+")"}/>}
-            <path d={"M"+line+(group.length===1 ? " h0.01" : "")} fill="none" stroke={key==="tx" ? "var(--outgoing)" : "var(--metric)"}
+        {fields.map(key => segments(key).map((group,i) => {
+          const line = smoothLine(group);
+          return <g key={key+i} data-series={key}>
+            {key !== "tx" && group.length > 1 && <path d={line+" V100 H"+group[0]!.x.toFixed(4)+" Z"} fill={"url(#"+gradient+")"}/>}
+            <path d={line} fill="none" stroke={key==="tx" ? "var(--outgoing)" : "var(--metric)"}
               strokeDasharray={key === "tx" ? "6 5" : undefined}
               strokeWidth={group.length===1?5:2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke"/>
           </g>;
         }))}
       </svg>
       {cursor != null && <div className="plot-guide" style={{left:x(selected)+"%"}}>
-        {fields.map(key => <i key={key} style={{top:y(selected[key] ?? 0)+"%", background:key==="tx"?"var(--outgoing)":"var(--metric)"}}/>)}
+        {fields.map(key => {
+          const n = selected[key];
+          return n != null && <i key={key} style={{top:y(n)+"%", background:key==="tx"?"var(--outgoing)":"var(--metric)"}}/>;
+        })}
       </div>}
       {cursor != null && <div className="plot-tip" style={{left:"clamp(0px, calc("+x(selected)+"% - 88px), 100% - min(100%, 176px))"}}>
         {time(selected.at,true,true)}<strong>{metric!=="rx" && metrics[metric].label+" · "}
@@ -196,9 +243,7 @@ export function MonitoringPanel({ app }: { app: App }) {
     <div className="section-head">
       <div className="row-actions">
         <h2>Мониторинг</h2>
-        <button type="button" className="btn" onClick={() => setRefreshKey((key) => key + 1)}>
-          <Icon name="↻" /> Обновить метрики
-        </button>
+        <IconButton code="↻" label="Обновить метрики" onClick={() => setRefreshKey((key) => key + 1)} />
         <span className={"probe-status " + (error || issue ? "bad" : running && latest ? "good" : "")} role="status">
           {error ? "Не удалось обновить данные" : data ? diagnosis(app,data) : "Загрузка…"}
         </span>
@@ -215,7 +260,7 @@ export function MonitoringPanel({ app }: { app: App }) {
         onClick={()=>setMetric(key)}>
         <Icon name={metrics[key].icon}/>
         <span>{metrics[key].label}
-          {key === "rx" && latest?.rx != null ? (
+          {key === "rx" && latest && (latest.rx != null || latest.tx != null) ? (
             <strong className="network-rates">
               {traffic(latest).map(rate => <span key={rate[0]}>{rate}</span>)}
             </strong>

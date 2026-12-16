@@ -151,27 +151,58 @@ describe("cabinet screens", () => {
       if(url.includes("/logs?")) return new Response("ok");
       if(url.includes("/monitoring?")) return jsonResponse(200,{
         now:sample.at,seconds:900,step:10,latest:{...sample,health:"ok",latency_ms:12,http_status:200},
-        points:[{...sample,at:"2026-12-01T11:59:50Z",memory:512},sample],uptime:90,failures:0
+        points:[
+          {...sample,at:"2026-12-01T11:58:50Z",cpu:.04},
+          {...sample,at:"2026-12-01T11:59:00Z",cpu:.3,rx:60,tx:80},
+          {...sample,at:"2026-12-01T11:59:10Z",rx:35,tx:50},
+          {...sample,at:"2026-12-01T11:59:40Z",rx:null,tx:110},
+          {...sample,at:"2026-12-01T11:59:50Z",memory:512,rx:14,tx:null},
+          sample,
+        ],uptime:90,failures:0
       });
       if(url.endsWith("/settings") && method==="PATCH") return jsonResponse(200,card);
       return jsonResponse(404,{});
     });
     renderRouter("/apps/a");
     expect(await screen.findByText(/HTTP 200/)).toBeTruthy();
+    const refresh = screen.getByRole("button", { name: "Обновить метрики" });
+    expect(refresh.textContent).toBe("");
+    const monitoringRequests = () => calls.filter((call) => call.url.includes("/monitoring?")).length;
+    const previousRequests = monitoringRequests();
+    fireEvent.click(refresh);
+    await waitFor(() => expect(monitoringRequests()).toBe(previousRequests + 1));
+    expect(await screen.findByText(/HTTP 200/)).toBeTruthy();
     const limit = screen.getByRole("button", { name: "Текущий лимит · 0,5 ядра" });
     const cpuHistory = screen.getByRole("slider", { name: "История · CPU" });
+    const lines = (plot: HTMLElement, field: string) => [...plot.querySelectorAll(`[data-series="${field}"] path[fill="none"]`)];
+    const cpuLines = lines(cpuHistory, "cpu");
+    expect(cpuLines).toHaveLength(2);
+    for (const line of cpuLines) expect(line.getAttribute("d")).toContain(" C");
     expect(Number(cpuHistory.querySelector(".plot-limit")?.getAttribute("y1"))).toBeCloseTo(9.09);
     fireEvent.click(limit);
     expect(cpuHistory.querySelector(".plot-limit")).toBeNull();
     expect(limit.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: /Диск/ }));
     expect(screen.queryByRole("button", { name: /Текущий лимит/ })).toBeNull();
+    expect(lines(screen.getByRole("slider", { name: "История · Диск" }), "disk")[0]?.getAttribute("d")).toContain(" C");
     fireEvent.click(screen.getByRole("button",{name:/Память/}));
     expect(screen.getByRole("button", { name: "Текущий лимит · 1 МиБ" })).toBeTruthy();
     const history = screen.getByRole("slider",{name:/История · Память/});
     expect(history.querySelector(".plot-limit")).toBeTruthy();
+    expect(lines(history, "memory")[0]?.getAttribute("d")).toContain(" C");
     fireEvent.keyDown(history,{key:"ArrowLeft"});
     expect(history.getAttribute("aria-valuetext")).toContain("512 Б");
+    fireEvent.click(screen.getByRole("button", { name: /^Сеть/ }));
+    const networkHistory = screen.getByRole("slider", { name: "История · Сеть" });
+    expect(lines(networkHistory, "rx")).toHaveLength(2);
+    expect(lines(networkHistory, "tx")).toHaveLength(3);
+    for (const field of ["rx", "tx"]) expect(lines(networkHistory, field)[0]?.getAttribute("d")).toContain(" C");
+    fireEvent.keyDown(networkHistory, { key: "ArrowLeft" });
+    expect(networkHistory.getAttribute("aria-valuetext")).toContain("↑ —");
+    expect(networkHistory.querySelectorAll(".plot-guide i")).toHaveLength(1);
+    fireEvent.keyDown(networkHistory, { key: "ArrowLeft" });
+    expect(networkHistory.getAttribute("aria-valuetext")).toContain("↓ —");
+    expect(networkHistory.getAttribute("aria-valuetext")).toContain("↑ 110 Б/с");
     fireEvent.click(screen.getByRole("button",{name:"Неделя"}));
     await waitFor(()=>expect(calls.some(c=>c.url.endsWith("period=7d"))).toBe(true));
     fireEvent.click(screen.getByText("Настройки"));
@@ -930,7 +961,56 @@ describe("cabinet screens", () => {
     expect(screen.queryByText("100")).toBeNull();
   });
 
-  it("test_e7_14_card_url_env_and_actions", async () => {
+  it("shows start and delete in the list after the app stops", async () => {
+    const app = {
+      id: "app-1",
+      slug: "ledger",
+      url: "http://ledger.example",
+      desired_state: "running",
+      runtime_status: "running",
+    };
+    let listed = true;
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (url === "/api/images") return jsonResponse(200, []);
+      if (url === "/api/apps") return jsonResponse(200, listed ? [app] : []);
+      if (url === "/api/apps/app-1/stop" && method === "POST") {
+        app.desired_state = "stopped";
+        app.runtime_status = "stopping";
+        return jsonResponse(200, app);
+      }
+      if (url === "/api/apps/app-1" && method === "DELETE") return emptyResponse(204);
+      return jsonResponse(404, {});
+    });
+
+    renderRouter("/apps");
+    const stop = await screen.findByRole("button", { name: "Остановить ledger" });
+    expect(screen.queryByRole("button", { name: "Удалить ledger" })).toBeNull();
+    fireEvent.click(stop);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Остановить" }));
+    await screen.findByRole("button", { name: "Останавливается ledger" });
+    expect(screen.queryByRole("button", { name: "Удалить ledger" })).toBeNull();
+
+    app.runtime_status = "exited";
+    const start = await screen.findByRole("button", { name: "Запустить ledger" }, { timeout: 3500 });
+    const remove = screen.getByRole("button", { name: "Удалить ledger" });
+    expect(start.textContent).toBe("");
+    expect(remove.textContent).toBe("");
+    fireEvent.click(remove);
+    const dialog = screen.getByRole("dialog", { name: "Удалить приложение?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Отмена" }));
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+
+    fireEvent.click(remove);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Подтвердить удаление" }));
+    await waitFor(() => expect(remove.getAttribute("aria-busy")).toBe("true"));
+    expect(start.getAttribute("aria-disabled")).toBe("true");
+    expect(requireCall(calls, "DELETE", "/api/apps/app-1")).toBeTruthy();
+    listed = false;
+    expect(await screen.findByText("Приложений нет", {}, { timeout: 3500 })).toBeTruthy();
+  }, 10000);
+
+  it.each([false, true])("test_e7_14_card_url_env_and_actions (admin=%s)", async (isAdmin) => {
     const card = {
       id: "app-1",
       image_id: "image-1",
@@ -943,6 +1023,7 @@ describe("cabinet screens", () => {
       url: "http://published.example/open",
     };
     const calls = stubFetch((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, owner(isAdmin));
       if (url === "/api/apps/app-1/logs?tail=200" && method === "GET") {
         return new Response("stdout line\nstderr line", { status: 200 });
       }
@@ -988,6 +1069,14 @@ describe("cabinet screens", () => {
     expect(screen.getByText("Остановлено")).toBeTruthy();
     expect(screen.queryByRole("button",{name:/^Остановить /})).toBeNull();
     expect(screen.getByText(/stderr line/)).toBeTruthy();
+    const deleteButton = screen.getByRole("button", { name: "Удалить ledger" });
+    expect(deleteButton.textContent).toBe("");
+    fireEvent.click(deleteButton);
+    const deleteDialog = screen.getByRole("dialog", { name: "Удалить приложение?" });
+    expect(deleteDialog.textContent).toContain("ledger");
+    fireEvent.click(within(deleteDialog).getByRole("button", { name: "Отмена" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
     fireEvent.click(screen.getByText("Настройки"));
     expect(screen.getByText(/Порт · 8080/)).toBeTruthy();
     expect(screen.getByText("/data")).toBeTruthy();
@@ -1006,12 +1095,17 @@ describe("cabinet screens", () => {
     await waitFor(() => {
       expect(calls.some((call) => call.method === "POST" && call.url === "/api/apps/app-1/start")).toBe(true);
     });
-    fireEvent.click(await screen.findByRole("button",{name:/^Перезапустить /}));
+    expect(screen.queryByRole("button", { name: "Действия" })).toBeNull();
+    const restart = await screen.findByRole("button", { name: "Перезапустить ledger" });
+    expect(restart.textContent).toBe("");
+    fireEvent.click(restart);
     expect(calls.some(c=>c.url.endsWith("/restart"))).toBe(false);
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", {name:"Перезапустить"}));
     await waitFor(()=>expect(calls.some(c=>c.url.endsWith("/restart") && c.method==="POST")).toBe(true));
-    await waitFor(()=>expect((screen.getByRole("button",{name:/^Остановить /}) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(screen.getByRole("button",{name:/^Остановить /}));
+    const stop = screen.getByRole<HTMLButtonElement>("button", { name: "Остановить ledger" });
+    await waitFor(() => expect(stop.getAttribute("aria-disabled")).toBe("false"));
+    expect(stop.textContent).toBe("");
+    fireEvent.click(stop);
     expect(calls.some(c=>c.url.endsWith("/stop"))).toBe(false);
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", {name:"Остановить"}));
     await screen.findByRole("button",{name:/^Запустить /});
@@ -1024,7 +1118,7 @@ describe("cabinet screens", () => {
     const put = requireCall(calls, "PUT", "/api/apps/app-1/image");
     expect(JSON.parse(put.body ?? "")).toEqual({ image_id: "image-1" });
 
-    fireEvent.click(screen.getByRole("button",{name:"Удалить ledger"}));
+    fireEvent.click(screen.getByRole("button", { name: "Удалить ledger" }));
     expect(calls.some(c=>c.method==="DELETE")).toBe(false);
     fireEvent.click(screen.getByText("Подтвердить удаление"));
     expect(await screen.findByText("Список приложений")).toBeTruthy();

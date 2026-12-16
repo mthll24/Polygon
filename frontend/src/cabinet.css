@@ -153,7 +153,7 @@ code {
 
 .shell {
   width: 100%;
-  max-width: 1540px;
+  max-width: 1800px;
   margin: 0 auto;
 }
 
@@ -1808,7 +1808,6 @@ html:has(.login-layout) {
 
 .login-layout {
   width: 100%;
-  max-width: none;
   min-height: 100dvh;
   display: grid;
   grid-template-columns: 1fr;

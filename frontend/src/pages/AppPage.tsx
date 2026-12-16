@@ -90,7 +90,6 @@ export function AppPage() {
   const location = useLocation();
   const settingsLink = new URLSearchParams(location.search).get("tab") === "settings";
   const replaceSection = useRef<HTMLElement>(null);
-  const [commandsOpen, setCommandsOpen] = useState(false);
   const [confirmation, setConfirmation] = useState<"restart" | "replace" | null>(null);
   const id = params.id ?? "";
   const navigate = useNavigate();
@@ -216,7 +215,6 @@ export function AppPage() {
   useEffect(() => {
     setTab(settingsLink ? "Настройки" : "Обзор");
     setConfirmation(null);
-    setCommandsOpen(false);
     setEditing(false);
     setSettingsNotice("");
     setNextImageId("");
@@ -366,6 +364,7 @@ export function AppPage() {
   const state = lifecycle(app);
   const { canStart, canRestart, running, requested } = state;
   const toggling = actionName === "start" || actionName === "stop";
+  const restarting = busy && actionName === "restart";
   const resources = me && selectedResources(me.quota, draft, app);
   const changed =
     !!resources &&
@@ -395,26 +394,35 @@ export function AppPage() {
             <Copy label="адрес" value={app.url} />
           </div>
         </div>
-        <div className="app-command-menu" data-expanded={commandsOpen}>
-          <button type="button" className="btn app-command-toggle" aria-expanded={commandsOpen}
-            aria-controls="app-lifecycle-commands" onClick={() => setCommandsOpen(!commandsOpen)}>Действия</button>
-          <div id="app-lifecycle-commands" className="app-actions app-lifecycle-commands">
+        <div className="app-actions">
           <LifecycleButton
             name={app.slug}
-            labeled
             state={state}
             busy={busy && toggling}
             disabled={busy}
             failed={!!actionError && toggling}
             onClick={() => void mutate(() => canStart ? startApp(id) : stopApp(id), "reload", canStart ? "start" : "stop")}
           />
-          {(canRestart || (busy && actionName === "restart")) && (
-            <RackButton code="restart" aria-label={"Перезапустить " + app.slug} aria-haspopup="dialog"
-              disabled={busy || app.resources_pending} onClick={() => setConfirmation("restart")}>
-              {busy && actionName === "restart" ? "Перезапуск…" : "Перезапустить"}
-            </RackButton>
+          {(canRestart || restarting) && (
+            <IconButton
+              code="↻"
+              label={"Перезапустить " + app.slug}
+              tooltip={restarting ? "Перезапуск…" : "Перезапустить"}
+              aria-haspopup="dialog"
+              busy={restarting}
+              disabled={busy || app.resources_pending}
+              failed={!!actionError && actionName === "restart"}
+              onClick={() => setConfirmation("restart")}
+            />
           )}
-          </div>
+          <DeleteAction
+            object="приложение"
+            name={app.slug}
+            disabled={busy}
+            busy={busy && actionName === "delete"}
+            failed={!!actionError && actionName === "delete"}
+            action={() => void mutate(() => deleteApp(id), "leave", "delete")}
+          />
         </div>
       </div>
       {confirmation && (() => {
@@ -588,17 +596,6 @@ export function AppPage() {
             )}
           </section>
 
-          <div className="danger-zone">
-            <h2>Удаление приложения</h2>
-            <DeleteAction
-              object="приложение"
-              name={app.slug}
-              disabled={busy}
-              busy={busy && actionName === "delete"}
-              failed={!!actionError && actionName === "delete"}
-              action={() => void mutate(() => deleteApp(id), "leave", "delete")}
-            />
-          </div>
         </section>
       )}
       {current === "База данных" && databaseError && <Retry message={databaseError} retry={load} />}

@@ -1,10 +1,10 @@
 import { useStartFeedback } from "./useStartFeedback";
 import { LifecycleButton } from "./LifecycleButton";
-import { bytes, cpu, Empty, Sections, Retry } from "../layout/Controls";
+import { bytes, cpu, DeleteAction, Empty, Sections, Retry } from "../layout/Controls";
 import { Link, useLocation } from "react-router";
 import { usePoll, POLL_INTERVAL_MS } from "./poll";
 import { imageListNeedsPolling } from "./images/imageListPolling";
-import { startApp, stopApp } from "../api/resources";
+import { deleteApp, startApp, stopApp } from "../api/resources";
 import { AppStatus, lifecycle } from "./statusTone";
 import { useCabinetSession, useCabinetSessionActions } from "../session/useCabinetSession";
 import { AppResources, selectedResources } from "./AppResources";
@@ -23,6 +23,10 @@ import { imageIsReady } from "./statusTone";
 
 const MAX_ENV_PAIRS = 64;
 const DEFAULT_DATA_PATH = "/data";
+const DELETE_POLL_WINDOW_MS = 15_000;
+const appCommands = { start: startApp, stop: stopApp, delete: deleteApp };
+
+type AppCommand = { id: string; kind: keyof typeof appCommands };
 
 type EnvDraft = {
   id: number;
@@ -72,8 +76,9 @@ export function AppsPage() {
   const [filter, setFilter] = useState("Все");
   const [search, setSearch] = useState("");
   const [template, setTemplate] = useState("");
-  const [failedId, setFailedId] = useState("");
-  const [busy, setBusy] = useState("");
+  const [failed, setFailed] = useState<AppCommand | null>(null);
+  const [busy, setBusy] = useState<AppCommand | null>(null);
+  const [pendingDeletes, setPendingDeletes] = useState<Record<string, number>>({});
   const [checked, setChecked] = useState(false);
   const fromImage = useLocation().state?.imageId;
   const opened = useRef(false);
@@ -167,24 +172,48 @@ export function AppsPage() {
         (a.desired_state === "stopped" && a.runtime_status === "running"),
     );
   const imagesPending = images !== null && imageListNeedsPolling(images);
-  usePoll(!busy && !!(imagesPending || transitioning || apps?.some(a => a.runtime_status === "running")),
-    load, imagesPending || transitioning ? POLL_INTERVAL_MS : 10000);
-  async function toggle(app: App) {
-    if (busy) return;
-    const start = lifecycle(app).canStart;
+  const awaitingDeletion = Object.keys(pendingDeletes).length > 0;
+  const fastPoll = imagesPending || transitioning || awaitingDeletion;
+  usePoll(!busy && !!(fastPoll || apps?.some(a => a.runtime_status === "running")),
+    load, fastPoll ? POLL_INTERVAL_MS : 10000);
+
+  useEffect(() => {
+    if (!apps || !awaitingDeletion) return;
+    const entries = Object.entries(pendingDeletes);
+    const remaining = entries.filter(([id]) => apps.some((app) => app.id === id));
+    if (remaining.length !== entries.length) {
+      setPendingDeletes(Object.fromEntries(remaining));
+      void reload();
+      return;
+    }
+    const deadline = Math.min(...remaining.map(([, until]) => until));
+    const timer = window.setTimeout(() => {
+      const now = Date.now();
+      setPendingDeletes((current) => Object.fromEntries(Object.entries(current).filter(([, until]) => until > now)));
+    }, Math.max(0, deadline - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [apps, awaitingDeletion, pendingDeletes, reload]);
+
+  async function runCommand(command: AppCommand) {
+    if (busy || pendingDeletes[command.id]) return;
+    const { id, kind } = command;
     const finish = startBotOperation();
-    setBusy(app.id);
-    setFailedId("");
+    setBusy(command);
+    setFailed(null);
     try {
-      const result = await (start ? startApp : stopApp)(app.id);
+      const result = await appCommands[kind](id);
       if (!aliveRef.current) return;
       if (!result.ok) {
-        setFailedId(app.id);
+        setFailed(command);
         setListError(errorText(result.status, result.body));
         finish("error");
         if (result.status === 401) navigate(cabinetPaths.login, { replace: true });
       } else {
-        if (start) watchStart(app.id);
+        if (kind === "start") watchStart(id);
+        if (kind === "delete") {
+          const deadline = Date.now() + DELETE_POLL_WINDOW_MS;
+          setPendingDeletes((current) => ({ ...current, [id]: deadline }));
+        }
         finish();
         await load();
       }
@@ -192,12 +221,12 @@ export function AppsPage() {
     } catch {
       if (aliveRef.current) {
         finish("error");
-        setFailedId(app.id);
+        setFailed(command);
         setListError("Нет ответа от сервера");
       }
     } finally {
       finish();
-      if (aliveRef.current) setBusy("");
+      if (aliveRef.current) setBusy(null);
     }
   }
   const port = readPort(portText);
@@ -351,6 +380,8 @@ export function AppsPage() {
             filtered.map((app) => {
               const state = lifecycle(app);
               const { requested, running } = state;
+              const deleting = !!pendingDeletes[app.id] || (busy?.id === app.id && busy.kind === "delete");
+              const disabled = !!busy || deleting;
               return (
                 <article key={app.id} className="service-row">
                   <div>
@@ -375,15 +406,25 @@ export function AppsPage() {
                     <small>Память</small>
                     <b>{app.memory_bytes == null ? "—" : bytes(app.memory_bytes)}</b>
                   </div>
-                  <div>
+                  <div className="service-actions">
                     <LifecycleButton
                       name={app.slug}
                       state={state}
-                      busy={busy === app.id}
-                      disabled={!!busy}
-                      failed={failedId === app.id}
-                      onClick={() => void toggle(app)}
+                      busy={busy?.id === app.id && busy.kind !== "delete"}
+                      disabled={disabled}
+                      failed={failed?.id === app.id && failed.kind !== "delete"}
+                      onClick={() => void runCommand({ id: app.id, kind: state.canStart ? "start" : "stop" })}
                     />
+                    {state.canStart && (
+                      <DeleteAction
+                        object="приложение"
+                        name={app.slug}
+                        disabled={disabled}
+                        busy={deleting}
+                        failed={failed?.id === app.id && failed.kind === "delete"}
+                        action={() => void runCommand({ id: app.id, kind: "delete" })}
+                      />
+                    )}
                   </div>
                 </article>
               );
