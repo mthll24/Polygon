@@ -319,7 +319,46 @@ def test_e1_07() -> None:
     assert "FROM node:" in dockerfile
     assert "FROM nginx:1.27" in dockerfile
     assert "COPY frontend/" in dockerfile
-    assert "npm ci && npm run build" in dockerfile
+    assert dockerfile.rindex("npm ci") < dockerfile.index("npm run build")
+
+
+@pytest.mark.parametrize("proxy", ["", "http://proxy.corp.example:3128"])
+def test_e1_07_build_proxy(proxy: str) -> None:
+    """Проверить окружение команд установки без сети и скачивания пакетов."""
+    shell = shutil.which("sh")
+    if not shell:
+        pytest.skip("requires a POSIX shell")
+
+    def run_install(dockerfile: Path, command: str) -> list[str]:
+        source = dockerfile.read_text(encoding="utf-8").replace("\\\n", " ")
+        for line in source.splitlines():
+            if line.startswith("ENV "):
+                assert "PIP_INDEX_URL" not in line
+                assert "PIP_TRUSTED_HOST" not in line
+                assert "npm_config_strict_ssl" not in line
+        steps = [line[4:] for line in source.splitlines() if line.startswith("RUN ")]
+        install = next(step for step in steps if command in step)
+        stubs = """
+            pip() { echo "pip:$https_proxy:$PIP_INDEX_URL:$PIP_TRUSTED_HOST"; }
+            npm() { echo "npm $1:$https_proxy:$npm_config_strict_ssl"; }
+        """
+        result = subprocess.run(
+            [shell, "-c", stubs + install],
+            env={"PATH": "", "PROXY": proxy},
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.splitlines()
+
+    mirror = "pypi.tuna.tsinghua.edu.cn"
+    assert run_install(ROOT / "backend" / "Dockerfile", "pip install") == [
+        f"pip:{proxy}:https://{mirror}/simple:{mirror}" if proxy else "pip:::"
+    ]
+    assert run_install(NGINX_DOCKERFILE, "npm ci") == [
+        f"npm ci:{proxy}:false" if proxy else "npm ci::",
+        "npm run::",
+    ]
 
 
 def _location_block(conf: str, header: str) -> str:

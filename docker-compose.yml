@@ -84,7 +84,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       args:
-        - PROXY=${PROXY}
+        - PROXY=${PROXY:-}
     image: dump-backend:local
     command: alembic upgrade head
     environment: *platform-env
@@ -100,7 +100,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       args:
-        - PROXY=${PROXY}
+        - PROXY=${PROXY:-}
     image: dump-backend:local
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     environment: *platform-env
@@ -135,7 +135,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       args:
-        - PROXY=${PROXY}
+        - PROXY=${PROXY:-}
     image: dump-backend:local
     command: python -m app.worker
     restart: unless-stopped
@@ -170,7 +170,7 @@ services:
       context: .
       dockerfile: nginx/Dockerfile
       args:
-        - PROXY=${PROXY}
+        - PROXY=${PROXY:-}
     image: dump-nginx:local
     container_name: ${NGINX_CONTAINER_NAME}
     ports:

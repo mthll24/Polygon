@@ -14,6 +14,7 @@ NOT_FOUND_MESSAGE = "Не найдено"
 QUOTA_MESSAGE = "Превышена квота"
 CONFLICT_MESSAGE = "Образ нельзя удалить"
 IN_USE_MESSAGE = "Образ используется приложением"
+DELETE_FAILED_MESSAGE = "Не удалось завершить удаление образа. Повторите попытку."
 INVALID_ARCHIVE_MESSAGE = "Файл не является архивом образа"
 ARCHITECTURE_MESSAGE = "Архитектура образа не совпадает с платформой"
 UPLOAD_TOO_LARGE_MESSAGE = "Образ больше допустимого размера"
@@ -32,6 +33,7 @@ _IMAGE_KEYS = (
     "error_code",
     "error_message",
     "exposed_ports",
+    "used_by",
     "created_at",
     "updated_at",
 )
@@ -99,7 +101,7 @@ def parse_create(payload: object) -> tuple[str, int, str]:
     return filename, size_bytes, parse_description(payload.get("description", ""))
 
 
-def image_payload(row: Image) -> dict[str, object]:
+def image_payload(row: Image, used_by: list[dict[str, str]] | None = None) -> dict[str, object]:
     """Поля карточки владельца. Пустые значения — ``None``."""
 
     body = {
@@ -113,14 +115,17 @@ def image_payload(row: Image) -> dict[str, object]:
         "error_code": row.error_code,
         "error_message": row.error_message,
         "exposed_ports": list(row.exposed_ports or []),
+        "used_by": used_by or [],
         "created_at": format_timestamp(row.created_at),
         "updated_at": format_timestamp(row.updated_at),
     }
     return {key: body[key] for key in _IMAGE_KEYS}
 
 
-def admin_image_payload(row: Image, owner_username: str) -> dict[str, object]:
-    body = image_payload(row)
+def admin_image_payload(
+    row: Image, owner_username: str, used_by: list[dict[str, str]] | None = None
+) -> dict[str, object]:
+    body = image_payload(row, used_by)
     body["owner_id"] = str(row.owner_id)
     body["owner_username"] = owner_username
     return body

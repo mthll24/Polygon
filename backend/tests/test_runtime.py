@@ -38,6 +38,7 @@ from app.config import Settings, settings_from_mapping
 from app.db import bound_session, db_now
 from app.images.janitor import expire_stale_images
 from app.images.models import Image
+from app.images.service import get_image
 from app.images.usage import image_in_use
 from app.images.worker import handle_image_delete
 from app.janitor import run_janitor
@@ -321,7 +322,7 @@ def world(postgres_server: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
                 )
             )
         }
-    assert version == "0014_shared_folders"
+    assert version == "0016_image_deletion"
     assert "object_id" in columns
     assert "app_id" not in columns
     with TestClient(_app()) as client:
@@ -1260,6 +1261,9 @@ def test_e5_25_launch_failure_reaches_the_card(world: World) -> None:
 def test_e5_26_image_in_use_follows_apps(world: World) -> None:
     image_id = add_image(world, world.member_id)
     created = create(world, image_id)
+    assert get_image(world.member_session, image_id)["used_by"] == [
+        {"id": created.json()["id"], "slug": created.json()["slug"]}
+    ]
     with bound_session():
         assert image_in_use(image_id) is True
     with Session(world.engine) as db:
@@ -1269,6 +1273,7 @@ def test_e5_26_image_in_use_follows_apps(world: World) -> None:
         db.commit()
     with bound_session():
         assert image_in_use(image_id) is False
+    assert get_image(world.member_session, image_id)["used_by"] == []
 
 
 def test_e5_27_no_port_and_no_env_in_audit(world: World) -> None:

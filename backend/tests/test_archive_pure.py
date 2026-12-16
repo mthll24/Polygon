@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from app.images.archive import MAX_JSON_BYTES, ArchiveError, inspect_archive
@@ -27,6 +28,16 @@ from tests.support.skopeo_double import read_log
 TARGET = "linux/amd64"
 _IMAGE_ID = "11111111-1111-4111-8111-111111111111"
 _DOUBLE = Path(__file__).resolve().parent / "support" / "skopeo_double.py"
+
+
+def test_archive_inspection_honours_cancel(tmp_path: Path) -> None:
+    path = tmp_path / "demo.tar"
+    write_tar(path, docker_members())
+    check = MagicMock(side_effect=RuntimeError("cancelled"))
+    with pytest.raises(RuntimeError, match="cancelled"):
+        inspect_archive(path, TARGET, check_cancel=check)
+    check.assert_called_once()
+    path.unlink()
 
 
 def test_e4_07_invalid_archive(tmp_path: Path) -> None:
@@ -209,11 +220,14 @@ def test_archive_parent_segment_and_two_manifests(tmp_path: Path) -> None:
 def test_archive_skopeo_commands(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[list[str], dict[str, object]]] = []
 
-    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run(argv: list[str], **kwargs: object) -> MagicMock:
         calls.append((list(argv), kwargs))
-        return subprocess.CompletedProcess(argv, 0, stdout="sha256:" + "cd" * 32 + "\n", stderr="")
+        proc = MagicMock(returncode=0)
+        proc.__enter__.return_value = proc
+        proc.communicate.return_value = ("sha256:" + "cd" * 32 + "\n", "")
+        return proc
 
-    monkeypatch.setattr("app.images.skopeo.subprocess.run", fake_run)
+    monkeypatch.setattr("app.images.skopeo.subprocess.Popen", fake_run)
     monkeypatch.setenv("SKOPEO_BIN", "/usr/bin/skopeo")
     monkeypatch.setenv("REGISTRY_URL", "registry:5000")
     monkeypatch.setenv("REGISTRY_NAMESPACE", "dump")
@@ -250,12 +264,36 @@ def test_archive_skopeo_commands(monkeypatch: pytest.MonkeyPatch) -> None:
     ]
     for _argv, kwargs in calls:
         assert kwargs["shell"] is False
-        assert "env" not in kwargs
+        if _argv[1] == "copy":
+            assert not Path(kwargs["env"]["TMPDIR"]).exists()
+        else:
+            assert kwargs["env"] is None
     oci = copy_archive(archive, _IMAGE_ID, "oci-archive")
     assert oci.returncode == 0
     assert calls[3][0][3] == f"oci-archive:{archive}"
     with pytest.raises(ValueError):
         copy_archive(archive, _IMAGE_ID, "dir")
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_skopeo_reaps_child_on_cancel_or_timeout(monkeypatch, tmp_path, cancel):
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("REGISTRY_URL", "registry:5000")
+    monkeypatch.setenv("REGISTRY_NAMESPACE", "dump")
+    monkeypatch.setenv("SKOPEO_BIN", "skopeo")
+    proc = MagicMock()
+    proc.__enter__.return_value = proc
+    proc.poll.return_value = None
+    proc.communicate.side_effect = [subprocess.TimeoutExpired("skopeo", 1), ("", "")]
+    monkeypatch.setattr("app.images.skopeo.subprocess.Popen", lambda *args, **kwargs: proc)
+    check = MagicMock(side_effect=[None, RuntimeError("cancelled")])
+    clock = MagicMock(side_effect=[0, 0, 1000])
+    monkeypatch.setattr("app.images.skopeo.time", MagicMock(monotonic=clock))
+    with pytest.raises(RuntimeError if cancel else TimeoutError):
+        copy_archive("demo.tar", _IMAGE_ID, "docker-archive", check_cancel=check if cancel else None)
+    proc.kill.assert_called_once()
+    assert proc.communicate.call_count == 2
+    assert not list(tmp_path.iterdir())
 
 
 def test_archive_skopeo_double_records_argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -422,29 +460,79 @@ def test_exposed_ports_absent_when_wrong_type(tmp_path: Path) -> None:
     assert inspect_archive(path_oci, TARGET).exposed_ports == ()
 
 
-def test_exposed_ports_oci_from_config(tmp_path: Path) -> None:
+@pytest.mark.parametrize("platform_on_descriptor", [False, True])
+def test_exposed_ports_oci_from_config(tmp_path: Path, platform_on_descriptor: bool) -> None:
     path = tmp_path / "oci.tar"
     write_tar(
         path,
         oci_members(
             os_name="linux",
             architecture="amd64",
-            platform_on_descriptor=False,
+            platform_on_descriptor=platform_on_descriptor,
             config={"ExposedPorts": {"8080/tcp": {}}},
         ),
     )
-    assert inspect_archive(path, TARGET).exposed_ports == (8080,)
+    inspected = inspect_archive(path, TARGET)
+    assert inspected.platforms == (TARGET,)
+    assert inspected.exposed_ports == (8080,)
 
 
-def test_exposed_ports_oci_descriptor_only_unknown(tmp_path: Path) -> None:
-    path = tmp_path / "oci.tar"
+@pytest.mark.parametrize("outer_arch", ["amd64", "arm64"])
+def test_exposed_ports_oci_nested_index_with_platform(tmp_path: Path, outer_arch: str) -> None:
+    members = oci_members(
+        os_name="linux",
+        architecture="amd64",
+        platform_on_descriptor=True,
+        config={"ExposedPorts": {"8080/tcp": {}, "53/udp": {}, "3000/tcp": {}}},
+    )
+    inner = members[0][2]
+    assert isinstance(inner, bytes)
+    digest = sha256_digest(inner)
+    index = {
+        "schemaVersion": 2,
+        "manifests": [
+            {
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "platform": {"os": "linux", "architecture": outer_arch},
+                "digest": digest,
+                "size": len(inner),
+            }
+        ],
+    }
+    path = tmp_path / "nested.tar"
     write_tar(
         path,
-        oci_members(
-            os_name="linux",
-            architecture="amd64",
-            platform_on_descriptor=True,
-            config={"ExposedPorts": {"8080/tcp": {}}},
-        ),
+        [
+            ("file", "index.json", json.dumps(index).encode()),
+            ("file", _blob(digest), inner),
+            *members[1:],
+        ],
     )
-    assert inspect_archive(path, TARGET).exposed_ports == ()
+    if outer_arch != "amd64":
+        with pytest.raises(ArchiveError) as caught:
+            inspect_archive(path, TARGET)
+        assert caught.value.error_code == "architecture_unsupported"
+        return
+    inspected = inspect_archive(path, TARGET)
+    assert inspected.platforms == (TARGET,)
+    assert inspected.exposed_ports == (3000, 8080)
+
+
+@pytest.mark.parametrize("member_count", [1, 2], ids=["missing-manifest", "missing-config"])
+@pytest.mark.parametrize("platform_on_descriptor", [False, True])
+def test_oci_missing_blobs_require_platform(
+    tmp_path: Path, member_count: int, platform_on_descriptor: bool
+) -> None:
+    members = oci_members(
+        os_name="linux", architecture="amd64", platform_on_descriptor=platform_on_descriptor
+    )
+    path = tmp_path / "incomplete.tar"
+    write_tar(path, members[:member_count])
+    if platform_on_descriptor:
+        inspected = inspect_archive(path, TARGET)
+        assert inspected.platforms == (TARGET,)
+        assert inspected.exposed_ports == ()
+    else:
+        with pytest.raises(ArchiveError) as caught:
+            inspect_archive(path, TARGET)
+        assert caught.value.error_code == "invalid_archive"

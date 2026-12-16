@@ -13,7 +13,9 @@ from sqlalchemy.pool import NullPool
 from app.config import load_settings
 from app.db import bound_session, db_now
 from app.events import configure_logging, event
+from app.images.models import Image
 from app.images.paths import clear_skopeo_tmp, prepare_skopeo_tmp
+from app.images.schemas import DELETE_FAILED_MESSAGE
 from app.images.worker import handle_image_delete, handle_image_publish
 from app.janitor import run_janitor
 from app.jobs import MAX_ATTEMPTS, claim_next_job, release_stuck_jobs
@@ -43,7 +45,6 @@ _JANITOR_SECONDS = 60
 GENERAL_KINDS = ("app.stop", "app.delete", "quota.apply", "nginx.reload")
 HEAVY_KINDS = (
     "image.publish",
-    "image.delete",
     "app.start",
     "app.restart",
     "app.replace_image",
@@ -165,6 +166,12 @@ def _recover(job: Job) -> None:
             else:
                 row.status = "failed"
                 row.finished_at = now
+                if row.kind == "image.delete" and row.object_id:
+                    image = db.get(Image, row.object_id, with_for_update=True)
+                    if image is not None and image.status == "deleting":
+                        image.status = "delete_failed"
+                        image.error_message = DELETE_FAILED_MESSAGE
+                        image.updated_at = now
             row.last_error = "worker error"
             row.updated_at = now
             db.commit()
@@ -238,16 +245,19 @@ def general_loop(stop: threading.Event) -> None:
 
 def heavy_loop(stop: threading.Event) -> None:
     """Публикация образов и запуск контейнеров."""
+    _job_loop(stop, "heavy", HEAVY_KINDS)
 
+
+def _job_loop(stop: threading.Event, lane: str, kinds: tuple[str, ...]) -> None:
     settings = load_settings()
     while not stop.is_set():
         try:
-            job = claim_next_job(_kinds(HEAVY_KINDS))
+            job = claim_next_job(_kinds(kinds))
         except Exception as exc:
-            event("worker.poll_failed", error=exc, lane="heavy")
+            event("worker.poll_failed", error=exc, lane=lane)
             _wait(stop, settings.worker_poll_seconds)
             continue
-        _dispatch(stop, "heavy", job, settings.worker_poll_seconds)
+        _dispatch(stop, lane, job, settings.worker_poll_seconds)
 
 
 def tunnels_loop(stop: threading.Event) -> None:
@@ -326,6 +336,9 @@ def main() -> None:
         threading.Thread(target=monitor_loop, name="monitor", args=(stop,), daemon=True),
         threading.Thread(target=general_loop, name="general", args=(stop,), daemon=True),
         threading.Thread(target=heavy_loop, name="heavy", args=(stop,), daemon=True),
+        threading.Thread(
+            target=_job_loop, name="cleanup", args=(stop, "cleanup", ("image.delete",)), daemon=True
+        ),
         threading.Thread(target=logs_loop, name="logs", args=(stop,), daemon=True),
         threading.Thread(target=tunnels_loop, name="tunnels", args=(stop,), daemon=True),
     )

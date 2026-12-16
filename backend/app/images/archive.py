@@ -8,7 +8,7 @@ import os
 import re
 import tarfile
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import BinaryIO, Literal
@@ -50,7 +50,10 @@ class ArchiveInspection:
     exposed_ports: tuple[int, ...]
 
 
-def inspect_archive(path: str | os.PathLike[str], target_arch: str) -> ArchiveInspection:
+def inspect_archive(
+    path: str | os.PathLike[str], target_arch: str,
+    *, check_cancel: Callable[[], None] | None = None,
+) -> ArchiveInspection:
     """Прочитать манифест архива и сверить платформы с ``target_arch``.
 
     Слои в память не читаются и на диск не пишутся. У tar.gz распакованный
@@ -62,12 +65,17 @@ def inspect_archive(path: str | os.PathLike[str], target_arch: str) -> ArchiveIn
     except OSError as exc:
         raise ArchiveError("invalid_archive") from exc
     gzipped = _is_gzip(file_path)
-    roots = _read_named(file_path, gzipped=gzipped, file_size=file_size, names=_ROOT_NAMES)
+    roots = _read_named(
+        file_path, gzipped=gzipped, file_size=file_size, names=_ROOT_NAMES, check_cancel=check_cancel
+    )
     if "manifest.json" in roots:
-        platforms, exposed_ports = _docker_info(roots["manifest.json"], file_path, gzipped, file_size)
+        platforms, exposed_ports = _docker_info(
+            roots["manifest.json"], file_path, gzipped, file_size, check_cancel
+        )
         transport: Transport = "docker-archive"
     elif "index.json" in roots:
-        platforms, exposed_ports = _oci_info(roots["index.json"], file_path, gzipped, file_size)
+        store = _BlobReader(file_path, gzipped, file_size, check_cancel)
+        platforms, exposed_ports = _walk_index(_parse_json(roots["index.json"]), store, depth=1)
         transport = "oci-archive"
     else:
         raise ArchiveError("invalid_archive")
@@ -90,6 +98,7 @@ class _ArchiveStream:
         self._raw = raw
         self._limit = limit
         self._count = 0
+        self.check_cancel: Callable[[], None] | None = None
         self.mode = "rb"
 
     def readable(self) -> bool:
@@ -113,6 +122,8 @@ class _ArchiveStream:
         return data
 
     def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        if self.check_cancel:
+            self.check_cancel()
         if whence != os.SEEK_SET or offset < 0:
             raise ArchiveError("invalid_archive")
         if self._limit is None:
@@ -128,6 +139,8 @@ class _ArchiveStream:
             raise ArchiveError("invalid_archive")
         remaining = gap
         while remaining:
+            if self.check_cancel:
+                self.check_cancel()
             chunk = remaining if remaining < _SKIP_CHUNK else _SKIP_CHUNK
             data = self._raw.read(chunk)
             if not data:
@@ -170,8 +183,10 @@ def _read_named(
     gzipped: bool,
     file_size: int,
     names: frozenset[str] | set[str],
+    check_cancel: Callable[[], None] | None = None,
 ) -> dict[str, bytes]:
     with _open_stream(path, gzipped=gzipped, file_size=file_size) as (stream, bound):
+        stream.check_cancel = check_cancel
         return _collect(stream, names, file_bound=bound)
 
 
@@ -192,6 +207,8 @@ def _collect(
             raise ArchiveError("invalid_archive") from exc
         try:
             for member in tar:
+                if stream.check_cancel:
+                    stream.check_cancel()
                 _reject_name(member.name)
                 end = tar.offset
                 if file_bound is not None and end > file_bound:
@@ -317,6 +334,7 @@ def _docker_info(
     path: str,
     gzipped: bool,
     file_size: int,
+    check_cancel: Callable[[], None] | None,
 ) -> tuple[list[str], tuple[int, ...]]:
     document = _parse_json(manifest_bytes)
     if not isinstance(document, list) or len(document) != 1 or not isinstance(document[0], dict):
@@ -326,7 +344,9 @@ def _docker_info(
         raise ArchiveError("invalid_archive")
     _reject_name(config_path)
     key = _root_key(config_path)
-    blobs = _read_named(path, gzipped=gzipped, file_size=file_size, names={key})
+    blobs = _read_named(
+        path, gzipped=gzipped, file_size=file_size, names={key}, check_cancel=check_cancel
+    )
     try:
         config_bytes = blobs[key]
     except KeyError as exc:
@@ -336,35 +356,31 @@ def _docker_info(
 
 
 class _BlobReader:
-    def __init__(self, path: str, gzipped: bool, file_size: int) -> None:
+    def __init__(
+        self, path: str, gzipped: bool, file_size: int, check_cancel: Callable[[], None] | None
+    ) -> None:
+        self._check_cancel = check_cancel
         self._path = path
         self._gzipped = gzipped
         self._file_size = file_size
         self._cache: dict[str, bytes] = {}
 
-    def fetch(self, digests: list[str]) -> dict[str, bytes]:
-        needed: list[str] = []
-        for digest in digests:
-            name = _blob_path(digest)
-            if name not in self._cache and name not in needed:
-                needed.append(name)
+    def available_json(self, slots: list[tuple[int, str]]) -> Iterator[tuple[int, object]]:
+        """За один проход прочитать доступные блобы и сохранить порядок дескрипторов."""
+        names = [(slot, _blob_path(digest)) for slot, digest in slots]
+        needed = {name for _, name in names if name not in self._cache}
         if needed:
             found = _read_named(
                 self._path,
                 gzipped=self._gzipped,
                 file_size=self._file_size,
-                names=set(needed),
+                names=needed,
+                check_cancel=self._check_cancel,
             )
-            for name in needed:
-                try:
-                    self._cache[name] = found[name]
-                except KeyError as exc:
-                    raise ArchiveError("invalid_archive") from exc
-        return {_blob_path(digest): self._cache[_blob_path(digest)] for digest in digests}
-
-
-def _oci_info(index_bytes: bytes, path: str, gzipped: bool, file_size: int) -> tuple[list[str], tuple[int, ...]]:
-    return _walk_index(_parse_json(index_bytes), _BlobReader(path, gzipped, file_size), depth=1)
+            self._cache.update(found)
+        for slot, name in names:
+            if name in self._cache:
+                yield slot, _parse_json(self._cache[name])
 
 
 def _walk_index(document: object, store: _BlobReader, depth: int) -> tuple[list[str], tuple[int, ...]]:
@@ -374,38 +390,35 @@ def _walk_index(document: object, store: _BlobReader, depth: int) -> tuple[list[
     entries = _manifest_entries(document)
     platforms: list[str] = []
     blob_slots: list[tuple[int, str]] = []
-    for entry in entries:
+    for slot, entry in enumerate(entries):
         platform = _platform_from_descriptor(entry)
-        if platform is not None:
-            platforms.append(platform)
-            continue
-        digest = _require_digest(entry.get("digest"))
-        blob_slots.append((len(platforms), digest))
-        platforms.append("")
-    if not blob_slots:
-        return platforms, ()
-    fetched = store.fetch([digest for _, digest in blob_slots])
+        platforms.append(platform or "")
+        # Платформа может быть известна из индекса, а ExposedPorts есть только в конфиге.
+        if "digest" in entry:
+            blob_slots.append((slot, _require_digest(entry["digest"])))
     expansions: list[tuple[int, list[str]]] = []
     config_slots: list[tuple[int, str]] = []
     ports: tuple[int, ...] = ()
-    for slot, digest in blob_slots:
-        blob_doc = _parse_json(fetched[_blob_path(digest)])
+    for slot, blob_doc in store.available_json(blob_slots):
         if _is_index(blob_doc):
             nested_platforms, nested_ports = _walk_index(blob_doc, store, depth + 1)
+            if platforms[slot] and any(p != platforms[slot] for p in nested_platforms):
+                raise ArchiveError("architecture_unsupported")
             expansions.append((slot, nested_platforms))
             if not ports and nested_ports:
                 ports = nested_ports
         else:
             config_slots.append((slot, _config_digest(blob_doc)))
-    if config_slots:
-        configs = store.fetch([digest for _, digest in config_slots])
-        for slot, digest in config_slots:
-            config = _parse_json(configs[_blob_path(digest)])
+    for slot, config in store.available_json(config_slots):
+        if not platforms[slot]:
             platforms[slot] = _platform_from_config(config)
-            if not ports:
-                ports = _ports_from_config(config)
+        if not ports:
+            ports = _ports_from_config(config)
     for slot, nested in reversed(expansions):
         platforms[slot : slot + 1] = nested
+    # Отсутствующий блоб допустим только при известной платформе.
+    if not all(platforms):
+        raise ArchiveError("invalid_archive")
     return platforms, ports
 
 

@@ -1,21 +1,17 @@
 FROM node:22-bookworm-slim AS frontend
 
-# Прокси только на сборку (npm ci). В финальную стадию не попадает.
-# strict-ssl=false: прокси контура терминирует TLS своим сертификатом,
-# аналогично PIP_TRUSTED_HOST в backend/Dockerfile.
-ARG PROXY
-ENV HTTP_PROXY=$PROXY \
-    HTTPS_PROXY=$PROXY \
-    http_proxy=$PROXY \
-    https_proxy=$PROXY \
-    NO_PROXY="localhost,127.0.0.1" \
-    npm_config_strict_ssl=false
-
 WORKDIR /src
 
 COPY frontend/ ./
 
-RUN npm ci && npm run build
+# Исключение для сертификата корпоративного прокси действует только на npm ci.
+ARG PROXY=""
+RUN if [ -n "$PROXY" ]; then \
+        http_proxy="$PROXY" https_proxy="$PROXY" no_proxy="localhost,127.0.0.1" \
+            npm_config_strict_ssl=false npm ci; \
+    else \
+        npm ci; \
+    fi && npm run build
 
 FROM nginx:1.27
 

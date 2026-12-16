@@ -61,7 +61,7 @@ def test_health_requires_recent_progress_and_valid_file(tmp_path, monkeypatch):
     path.write_text("{", encoding="utf-8")
     assert not worker_health.healthy()
     state = worker_health.Progress()
-    for name in ("general", "heavy", "logs", "tunnels", "monitor", "docker"):
+    for name in ("general", "heavy", "cleanup", "logs", "tunnels", "monitor", "docker"):
         state.beat(name)
     worker_health.publish(state.stalled())
     assert worker_health.healthy()

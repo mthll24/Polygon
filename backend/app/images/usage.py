@@ -37,6 +37,20 @@ def image_in_use(image_id: UUID) -> bool:
     return found is not None
 
 
+def image_apps(image_ids: list[UUID]) -> dict[UUID, list[dict[str, str]]]:
+    """Связанные приложения, включая остановленные. Только для уже отобранных образов."""
+    result: dict[UUID, list[dict[str, str]]] = {}
+    if image_ids:
+        rows = current_session().execute(
+            select(App.image_id, App.id, App.slug)
+            .where(App.image_id.in_(image_ids))
+            .order_by(App.slug, App.id)
+        )
+        for image_id, app_id, slug in rows:
+            result.setdefault(image_id, []).append({"id": str(app_id), "slug": slug})
+    return result
+
+
 def image_usage(owner_id: UUID) -> tuple[int, int]:
     """Число строк владельца и сумма ``size_bytes``. Нет таблицы — ``(0, 0)``."""
 

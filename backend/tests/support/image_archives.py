@@ -123,17 +123,11 @@ def oci_members(
     if platform_on_descriptor:
         descriptor["platform"] = {"os": os_name, "architecture": architecture}
     index = {"schemaVersion": 2, "manifests": [descriptor]}
-    members: list[tuple[str, object]] = [
+    return [
         ("file", "index.json", json.dumps(index).encode()),
+        ("file", _blob_name(manifest_digest), manifest_bytes),
+        ("file", _blob_name(config_digest), config_bytes),
     ]
-    if not platform_on_descriptor:
-        members.extend(
-            [
-                ("file", _blob_name(manifest_digest), manifest_bytes),
-                ("file", _blob_name(config_digest), config_bytes),
-            ]
-        )
-    return members
 
 
 def nested_index_members() -> list[tuple[str, object]]:

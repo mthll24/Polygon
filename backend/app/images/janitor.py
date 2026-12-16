@@ -11,8 +11,8 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.images.models import Image
 from app.images.paths import upload_path
-from app.images.schemas import STALE_PROCESS_MESSAGE, STALE_UPLOAD_MESSAGE
-from app.jobs import ACTIVE_STATUSES, KIND_IMAGE_PUBLISH
+from app.images.schemas import DELETE_FAILED_MESSAGE, STALE_PROCESS_MESSAGE, STALE_UPLOAD_MESSAGE
+from app.jobs import ACTIVE_STATUSES, KIND_IMAGE_DELETE, KIND_IMAGE_PUBLISH, MAX_ATTEMPTS
 from app.quotas.models import Job
 
 UPLOAD_STALE_SECONDS = 86400
@@ -23,8 +23,40 @@ def expire_stale_images(db: Session, now: datetime) -> None:
     """Перевести брошенные образы в ``rejected``. Транзакцию не фиксирует."""
 
     moment = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+    _recover_jobs(db, moment)
     _expire_uploads(db, moment)
     _expire_processing(db, moment)
+    active_delete = exists().where(
+        Job.kind == KIND_IMAGE_DELETE, Job.object_id == Image.id, Job.status.in_(ACTIVE_STATUSES)
+    )
+    # В том числе после падения воркера на последней попытке.
+    for image in db.scalars(
+        select(Image).where(Image.status == "deleting", ~active_delete)
+        .with_for_update(skip_locked=True)
+    ):
+        image.status = "delete_failed"
+        image.error_message = DELETE_FAILED_MESSAGE
+        image.updated_at = moment
+
+
+def _recover_jobs(db: Session, now: datetime) -> None:
+    # Обработчик держит FOR UPDATE на своей задаче, пока читает файл или ждёт skopeo.
+    # Осиротевшее задание можно вернуть в очередь даже без перезапуска всего воркера.
+    jobs = db.scalars(
+        select(Job).where(
+            Job.kind.in_((KIND_IMAGE_PUBLISH, KIND_IMAGE_DELETE)),
+            Job.status == "running",
+            Job.updated_at < now - timedelta(minutes=5),
+        ).with_for_update(skip_locked=True)
+    )
+    for job in jobs:
+        job.updated_at = now
+        if job.attempts < MAX_ATTEMPTS:
+            job.status = "pending"
+        else:
+            job.status = "failed"
+            job.finished_at = now
+            job.last_error = STALE_PROCESS_MESSAGE
 
 
 def _expire_uploads(db: Session, now: datetime) -> None:
@@ -32,6 +64,7 @@ def _expire_uploads(db: Session, now: datetime) -> None:
     rows = list(
         db.scalars(
             select(Image).where(Image.status == "uploading", Image.updated_at < cutoff)
+            .with_for_update(skip_locked=True)
         ).all()
     )
     for image in rows:
@@ -55,7 +88,7 @@ def _expire_processing(db: Session, now: datetime) -> None:
                 Image.status.in_(("validating", "publishing")),
                 Image.updated_at < cutoff,
                 ~active,
-            )
+            ).with_for_update(skip_locked=True)
         ).all()
     )
     for image in rows:

@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
@@ -28,9 +28,10 @@ from app.images.schemas import (
     admin_image_payload,
     image_payload,
 )
-from app.images.usage import image_in_use
+from app.images.usage import image_apps, image_in_use
 from app.jobs import KIND_IMAGE_DELETE, KIND_IMAGE_PUBLISH, enqueue_once
 from app.quotas.effective import effective_limits
+from app.quotas.models import Job
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,14 +115,15 @@ def list_images(session_id: UUID | None) -> list[dict[str, object]]:
             .where(Image.owner_id == actor.user_id)
             .order_by(Image.created_at.desc(), Image.id.desc())
         ).all()
-        return [image_payload(row) for row in rows]
+        links = image_apps([row.id for row in rows])
+        return [image_payload(row, links.get(row.id)) for row in rows]
 
 
 def get_image(session_id: UUID | None, image_id: UUID) -> dict[str, object]:
     with bound_session() as db:
         actor = load_actor(session_id)
         row = _owned(db, actor, image_id, admin=False)
-        return image_payload(row)
+        return image_payload(row, image_apps([row.id]).get(row.id))
 
 
 def update_description(session_id: UUID | None, image_id: UUID, description: str) -> dict[str, object]:
@@ -130,6 +132,8 @@ def update_description(session_id: UUID | None, image_id: UUID, description: str
         row = lock_image(db, image_id)
         if row is None or row.owner_id != actor.user_id:
             raise ImageFailed(404, "not_found", NOT_FOUND_MESSAGE)
+        if row.status in {"deleting", "delete_failed"}:
+            raise ImageFailed(409, "conflict", CONFLICT_MESSAGE)
         if row.description != description:
             row.description = description
             # Janitor uses updated_at to detect stalled uploads and publishing.
@@ -144,7 +148,7 @@ def update_description(session_id: UUID | None, image_id: UUID, description: str
                 details={"filename": row.filename},
             )
             db.commit()
-        return image_payload(row)
+        return image_payload(row, image_apps([row.id]).get(row.id))
 
 
 def list_admin_images(session_id: UUID | None) -> dict[str, object]:
@@ -157,7 +161,10 @@ def list_admin_images(session_id: UUID | None) -> dict[str, object]:
             .join(User, User.id == Image.owner_id)
             .order_by(Image.created_at.desc(), Image.id.desc())
         ).all()
-        items = [admin_image_payload(image, username) for image, username in pairs]
+        links = image_apps([image.id for image, _ in pairs])
+        items = [
+            admin_image_payload(image, username, links.get(image.id)) for image, username in pairs
+        ]
         return {"items": items}
 
 
@@ -168,18 +175,60 @@ def request_delete(session_id: UUID | None, image_id: UUID, *, admin: bool) -> U
         actor = load_actor(session_id)
         if admin and not actor.is_admin:
             raise ImageFailed(403, "forbidden", FORBIDDEN_MESSAGE)
+        # Не ждать блокировки воркера весь срок сетевой очистки при повторном DELETE.
+        deleting = select(Image.id).where(Image.id == image_id, Image.status == "deleting")
+        if not admin:
+            deleting = deleting.where(Image.owner_id == actor.user_id)
+        if db.scalar(deleting) is not None:
+            return image_id
         row = lock_image(db, image_id)
         if row is None or (not admin and row.owner_id != actor.user_id):
             raise ImageFailed(404, "not_found", NOT_FOUND_MESSAGE)
-        if row.status not in {"ready", "rejected"}:
-            raise ImageFailed(409, "conflict", CONFLICT_MESSAGE)
+        if row.status == "deleting":
+            return row.id
         if image_in_use(row.id):
             raise ImageFailed(409, "image_in_use", IN_USE_MESSAGE)
         action = "admin.image_deleted" if admin else "image.deleted"
+        now = db_now(db)
+        # PATCH перепроверяет состояние под этой же блокировкой после чтения тела.
+        # У незавершённой загрузки нет ни публикации, ни тега в реестре.
+        if row.status == "uploading":
+            try:
+                upload_path(row.id).unlink(missing_ok=True)
+            except OSError:
+                # Повтор удаления локального файла выполнит воркер.
+                pass
+            else:
+                db.delete(row)
+                audit.record(
+                    db, actor_id=actor.user_id, action=action, object_type="image",
+                    object_id=row.id, details={"filename": row.filename},
+                )
+                db.commit()
+                return image_id
+        # Рабочую задачу остановит сам издатель. Ожидающую можно снять немедленно.
+        db.execute(
+            update(Job).where(
+                Job.kind == KIND_IMAGE_PUBLISH, Job.object_id == row.id, Job.status == "pending",
+            ).values(status="succeeded", finished_at=now, updated_at=now, last_error=None)
+        )
+        # До перехода в publishing воркер ещё не мог создать тег.
+        local_only = row.status in {"uploading", "validating"}
+        if row.status == "delete_failed":
+            previous = db.scalar(
+                select(Job.payload).where(
+                    Job.kind == KIND_IMAGE_DELETE, Job.object_id == row.id, Job.status == "failed",
+                ).order_by(Job.created_at.desc()).limit(1)
+            )
+            local_only = bool(previous and previous.get("local_only"))
+        row.status = "deleting"
+        row.error_code = None
+        row.error_message = None
+        row.updated_at = now
         enqueue_once(
             KIND_IMAGE_DELETE,
             row.id,
-            {"actor_id": str(actor.user_id), "audit_action": action},
+            {"actor_id": str(actor.user_id), "audit_action": action, "local_only": local_only},
         )
         db.commit()
         return row.id

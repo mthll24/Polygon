@@ -36,7 +36,7 @@ from app.images.janitor import expire_stale_images
 from app.images.models import Image
 from app.images.router import router as images_router
 from app.images.schemas import (
-    CONFLICT_MESSAGE,
+    DELETE_FAILED_MESSAGE,
     FORBIDDEN_MESSAGE,
     IN_USE_MESSAGE,
     INVALID_ARCHIVE_MESSAGE,
@@ -50,7 +50,7 @@ from app.images.tus import BLOCK_BYTES, TUS_VERSION
 from app.images.tus import router as tus_router
 from app.images.usage import image_in_use
 from app.images.worker import handle_image_delete, handle_image_publish
-from app.jobs import claim_next_job, release_stuck_jobs
+from app.jobs import claim_next_job, enqueue_once, release_stuck_jobs
 from app.quotas.models import Job, QuotaProfile
 from app.quotas.service import assign_default_profile
 from fastapi import FastAPI
@@ -125,6 +125,7 @@ OWNER_KEYS = {
     "error_code",
     "error_message",
     "exposed_ports",
+    "used_by",
     "created_at",
     "updated_at",
 }
@@ -491,13 +492,13 @@ def world(postgres_server: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     engine = create_engine(url, poolclass=NullPool)
     install_runtime(monkeypatch, settings, engine)
     calls: list[list[str]] = []
-    real_run = subprocess.run
+    real_run = subprocess.Popen
 
     def _spy_run(argv, **kwargs):
         calls.append([str(part) for part in argv])
         return real_run(argv, **kwargs)
 
-    monkeypatch.setattr("app.images.skopeo.subprocess.run", _spy_run)
+    monkeypatch.setattr("app.images.skopeo.subprocess.Popen", _spy_run)
     monkeypatch.setenv("SKOPEO_BIN", str(binary))
     monkeypatch.setenv("SKOPEO_DOUBLE_LOG", str(log))
     monkeypatch.setenv("SKOPEO_TMP_LOG", str(tmp_log))
@@ -1097,21 +1098,17 @@ def test_e4_09_file_over_current_limit_rejects_without_copy(world: World) -> Non
 
 
 def test_e4_10_publish_docker_and_oci_archives(world: World) -> None:
+    oci = oci_members(
+        os_name="linux",
+        architecture="amd64",
+        platform_on_descriptor=True,
+        config={"ExposedPorts": {"8080/tcp": {}}},
+    )
     cases = (
         (docker_members(), None, "docker-archive", "docker.tar"),
         (docker_members(), 0, "docker-archive", "docker.tar.gz"),
-        (
-            oci_members(os_name="linux", architecture="amd64", platform_on_descriptor=True),
-            None,
-            "oci-archive",
-            "oci.tar",
-        ),
-        (
-            oci_members(os_name="linux", architecture="amd64", platform_on_descriptor=True),
-            0,
-            "oci-archive",
-            "oci.tar.gz",
-        ),
+        (oci, None, "oci-archive", "oci.tar"),
+        (oci, 0, "oci-archive", "oci.tar.gz"),
     )
     for members, level, transport, filename in cases:
         reset_log(world)
@@ -1135,6 +1132,11 @@ def test_e4_10_publish_docker_and_oci_archives(world: World) -> None:
         assert row is not None
         assert row.status == "ready"
         assert row.digest == DIGEST
+        expected_ports = [8080] if transport == "oci-archive" else []
+        assert row.exposed_ports == expected_ports
+        card = call(world, "GET", f"/api/images/{image_id}", header=None)
+        assert card.status_code == 200
+        assert card.json()["exposed_ports"] == expected_ports
         assert not path.exists()
         ready = [
             event for event in audit_rows(world, "image.ready") if event["object_id"] == UUID(image_id)
@@ -1208,20 +1210,129 @@ def test_e4_11_copy_failure_stops_after_three_attempts(world: World) -> None:
         assert int(quota.attempts) == 1
 
 
-def test_e4_12_delete_forbidden_until_terminal_and_hides_foreign(world: World) -> None:
+def test_e4_12_cancel_upload_frees_slot_and_hides_foreign(world: World) -> None:
+    set_limits(world, max_images=1)
     own = call(world, "POST", "/api/images", body={"filename": "own.tar", "size_bytes": 4})
     image_id = own.json()["id"]
+    assert patch_chunk(world, image_id, b"ab", 0).status_code == 204
     foreign = call(world, "DELETE", f"/api/images/{image_id}", who="other")
     assert_error(foreign, 404, "not_found", NOT_FOUND_MESSAGE)
-    assert fetch_image(world, image_id) is not None
-    for status in ("uploading", "validating", "publishing"):
-        set_image(world, image_id, status=status)
-        denied = call(world, "DELETE", f"/api/images/{image_id}")
-        assert_error(denied, 409, "conflict", CONFLICT_MESSAGE)
-        assert job_rows(world, image_id, "image.delete") == []
-        kept = fetch_image(world, image_id)
-        assert kept is not None
-        assert kept.status == status
+    assert call(world, "DELETE", f"/api/images/{image_id}").status_code == 202
+    assert patch_chunk(world, image_id, b"cd", 2).status_code == 404
+    assert not image_path(world, image_id).exists()
+    assert fetch_image(world, image_id) is None
+    assert job_rows(world, image_id) == []
+    queued = upload(world, archive_bytes(docker_members()))
+    assert call(world, "DELETE", f"/api/images/{queued}").status_code == 202
+    assert claim_next_job(("image.publish",)) is None
+    assert call(world, "GET", f"/api/images/{queued}").json()["status"] == "deleting"
+    run_job(world)
+    assert not image_path(world, queued).exists()
+    assert fetch_image(world, queued) is None
+    assert commands(world) == []
+
+
+def test_cancel_running_publish_before_cleanup(world: World) -> None:
+    image_id = upload(world, archive_bytes(docker_members()))
+    path = f"/api/images/{image_id}"
+    publish = claim_next_job(("image.publish",))
+    assert publish is not None
+    started, resume = threading.Event(), threading.Event()
+
+    def copy(*args, check_cancel):
+        started.set()
+        assert resume.wait(10)
+        time.sleep(0.55)
+        check_cancel()
+        pytest.fail("copy was not cancelled")
+
+    world.monkeypatch.setattr("app.images.worker.copy_archive", copy)
+    thread = threading.Thread(target=handle_image_publish, args=(publish,))
+    thread.start()
+    try:
+        assert started.wait(5)
+        assert call(world, "GET", path).json()["status"] == "publishing"
+        assert call(world, "DELETE", path).status_code == 202
+        assert claim_next_job(("image.delete",)) is None
+        # A live publisher keeps the job lock even beyond the recovery threshold.
+        with Session(world.engine) as db:
+            expire_stale_images(db, datetime.now(timezone.utc) + timedelta(minutes=6))
+            db.commit()
+        assert claim_next_job(("image.delete",)) is None
+        other = upload(world, b"other")
+        assert call(world, "DELETE", f"/api/admin/images/{other}", who="admin").status_code == 202
+        cleanup = claim_next_job(("image.delete",))
+        assert cleanup and cleanup.object_id == UUID(other)
+        handle_image_delete(cleanup)
+        assert fetch_image(world, other) is None
+    finally:
+        resume.set()
+        thread.join(12)
+    assert job_rows(world, image_id, "image.publish")[0]["status"] == "succeeded"
+    assert call(world, "GET", path).json()["status"] == "deleting"
+    run_job(world)
+    assert fetch_image(world, image_id) is None
+    assert not image_path(world, image_id).exists()
+
+
+def test_migration_restores_existing_delete_requests(world: World) -> None:
+    active = upload(world, archive_bytes(docker_members()))
+    failed = upload(world, archive_bytes(docker_members()))
+    run_job(world)
+    run_job(world)
+    # Under the previous schema both rows stayed ready after requesting deletion.
+    config = Config(str(BACKEND / "alembic.ini"))
+    command.downgrade(config, "0015_image_exposed_ports")
+    with bound_session() as db:
+        enqueue_once("image.delete", UUID(active), {})
+        old = enqueue_once("image.delete", UUID(failed), {})
+        old.status = "failed"
+        old.attempts = 3
+        db.commit()
+    upgrade(world.database_url)
+    assert call(world, "GET", f"/api/images/{active}").json()["status"] == "deleting"
+    assert call(world, "GET", f"/api/images/{failed}").json()["status"] == "delete_failed"
+    assert call(world, "DELETE", f"/api/images/{failed}").status_code == 202
+    run_job(world)
+    run_job(world)
+    assert fetch_image(world, active) is None
+    assert fetch_image(world, failed) is None
+
+
+def test_orphan_cleanup_is_recovered_and_last_attempt_is_retryable(world: World) -> None:
+    image_id = upload(world, b"file")
+    path = f"/api/images/{image_id}"
+    assert call(world, "DELETE", path).status_code == 202
+    for attempt in range(1, 4):
+        orphan = claim_next_job(("image.delete",))
+        assert orphan and orphan.attempts == attempt
+        with Session(world.engine) as db:
+            expire_stale_images(db, datetime.now(timezone.utc) + timedelta(minutes=6))
+            db.commit()
+    assert call(world, "GET", path).json()["status"] == "delete_failed"
+    assert call(world, "DELETE", path).status_code == 202
+    run_job(world)
+    assert fetch_image(world, image_id) is None
+    assert commands(world) == []
+
+
+def test_delete_failure_is_visible_and_retryable(world: World) -> None:
+    image_id = upload(world, archive_bytes(docker_members()))
+    path = f"/api/images/{image_id}"
+    run_job(world)
+    world.monkeypatch.setenv("SKOPEO_DOUBLE_DELETE_CODE", "1")
+    world.monkeypatch.setenv("SKOPEO_DOUBLE_DELETE_STDERR", "registry host not found")
+    assert call(world, "DELETE", path).status_code == 202
+    for expected in ("deleting", "deleting", "delete_failed"):
+        run_job(world)
+        item = call(world, "GET", path).json()
+        assert item["status"] == expected
+    assert item["error_message"] == DELETE_FAILED_MESSAGE
+    world.monkeypatch.setenv("SKOPEO_DOUBLE_DELETE_CODE", "0")
+    assert call(world, "DELETE", path).status_code == 202
+    assert call(world, "GET", path).json()["error_message"] is None
+    run_job(world)
+    assert fetch_image(world, image_id) is None
 
 
 def test_e4_13_image_in_use_blocks_delete_without_apps_table(world: World) -> None:
@@ -1700,7 +1811,9 @@ def test_e4_25_skopeo_tmpdir_and_worker_clears_it(world: World) -> None:
     assert finished["status"] == "succeeded"
     recorded = [line for line in world.tmp_log.read_text(encoding="utf-8").splitlines() if line]
     assert recorded
-    assert {Path(line) for line in recorded} == {world.uploads / ".tmp"}
+    assert Path(recorded[0]).parent == tmp
+    assert not Path(recorded[0]).exists()
+    assert Path(recorded[1]) == tmp
     ready = fetch_image(world, image_id)
     assert ready is not None
     assert ready.status == "ready"

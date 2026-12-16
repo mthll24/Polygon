@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.db import bound_session, current_session, db_now, is_postgresql
 from app.events import event
@@ -85,6 +85,15 @@ def claim_next_job(kinds: Sequence[str]) -> Job | None:
             .order_by(Job.created_at.asc(), Job.id.asc())
             .limit(1)
         )
+        if KIND_IMAGE_DELETE in kinds:
+            # Файл и тег принадлежат издателю, пока он не остановил дочерний процесс.
+            publishing = aliased(Job)
+            running = select(publishing.id).where(
+                publishing.object_id == Job.object_id,
+                publishing.kind == KIND_IMAGE_PUBLISH,
+                publishing.status == "running",
+            ).exists()
+            statement = statement.where(or_(Job.kind != KIND_IMAGE_DELETE, ~running))
         if is_postgresql(db):
             statement = statement.with_for_update(skip_locked=True)
         job = db.scalar(statement)
@@ -109,11 +118,10 @@ def release_stuck_jobs(kinds: Sequence[str]) -> int:
     if not kinds:
         return 0
     with bound_session() as db:
-        rows = list(
-            db.scalars(
-                select(Job).where(Job.status == "running", Job.kind.in_(tuple(kinds)))
-            ).all()
-        )
+        statement = select(Job).where(Job.status == "running", Job.kind.in_(tuple(kinds)))
+        if is_postgresql(db):
+            statement = statement.with_for_update(skip_locked=True)
+        rows = list(db.scalars(statement).all())
         now = db_now(db)
         for row in rows:
             if int(row.attempts) < MAX_ATTEMPTS:

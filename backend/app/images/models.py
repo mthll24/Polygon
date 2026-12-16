@@ -18,13 +18,15 @@ IMAGE_STATUSES: tuple[str, ...] = (
     "publishing",
     "ready",
     "rejected",
+    "deleting",
+    "delete_failed",
 )
 IMAGE_ERROR_CODES: tuple[str, ...] = (
     "architecture_unsupported",
     "invalid_archive",
     "upload_too_large",
 )
-IMAGE_STATUS_SQL = "status IN ('uploading', 'validating', 'publishing', 'ready', 'rejected')"
+IMAGE_STATUS_SQL = f"status IN {IMAGE_STATUSES}"
 IMAGE_ERROR_CODE_SQL = (
     "error_code IS NULL OR error_code IN "
     "('architecture_unsupported', 'invalid_archive', 'upload_too_large')"

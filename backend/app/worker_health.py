@@ -25,7 +25,7 @@ class Progress:
             now = time.monotonic()
             return [
                 name
-                for name in ("general", "heavy", "monitor", "logs", "tunnels", "docker")
+                for name in ("general", "heavy", "cleanup", "monitor", "logs", "tunnels", "docker")
                 if self._deadlines.get(name, 0) <= now
             ]
 

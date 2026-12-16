@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+import time
 from datetime import datetime
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -15,7 +17,11 @@ from app.db import bound_session, db_now
 from app.images.archive import ERROR_MESSAGES, ArchiveError, inspect_archive
 from app.images.models import Image
 from app.images.paths import prepare_skopeo_tmp, upload_path
-from app.images.schemas import PUBLISH_FAILED_MESSAGE, UPLOAD_TOO_LARGE_MESSAGE
+from app.images.schemas import (
+    DELETE_FAILED_MESSAGE,
+    PUBLISH_FAILED_MESSAGE,
+    UPLOAD_TOO_LARGE_MESSAGE,
+)
 from app.images.service import lock_image
 from app.images.skopeo import copy_archive, delete_tag, read_digest
 from app.images.usage import image_in_use
@@ -26,18 +32,33 @@ from app.runtime.docker_api import LocalImageError, forget_local_image
 from app.runtime.outcome import fail
 
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
-_MISSING_TAG = ("manifest unknown", "name unknown", "not found", "may not exist")
+_MISSING_TAG = ("manifest unknown", "name unknown", "image may not exist", "manifest not found")
 _ERROR_LIMIT = 4000
+
+
+class _Cancelled(Exception):
+    """API уже поставил задачу очистки. Не возвращать образ в ready или rejected."""
+
+
+def _check_publish(db: Session, image: Image, *, lock: bool = False) -> None:
+    query = select(Image.status).where(Image.id == image.id)
+    if lock:
+        query = query.with_for_update()
+    if db.scalar(query) not in {"validating", "publishing"}:
+        raise _Cancelled
 
 
 def handle_image_publish(job: Job) -> None:
     """Проверить архив и опубликовать тег ``imported``. Повтор — до трёх попыток."""
 
     with bound_session() as db:
-        row = db.get(Job, job.id)
-        if row is None:
+        row = db.get(Job, job.id, with_for_update=True)
+        if row is None or row.status != "running":
             return
-        _publish(db, row)
+        try:
+            _publish(db, row)
+        except _Cancelled:
+            _succeed(db, row)
         db.commit()
 
 
@@ -45,8 +66,8 @@ def handle_image_delete(job: Job) -> None:
     """Стереть тег, файл и строку. Отсутствие тега считается успехом."""
 
     with bound_session() as db:
-        row = db.get(Job, job.id)
-        if row is None:
+        row = db.get(Job, job.id, with_for_update=True)
+        if row is None or row.status != "running":
             return
         _delete(db, row)
         db.commit()
@@ -57,7 +78,7 @@ def _publish(db: Session, job: Job) -> None:
         _succeed(db, job)
         return
     image = db.get(Image, job.object_id)
-    if image is None or image.status in {"ready", "rejected"}:
+    if image is None or image.status not in {"validating", "publishing"}:
         _succeed(db, job)
         return
     path = upload_path(image.id)
@@ -75,17 +96,33 @@ def _publish(db: Session, job: Job) -> None:
     if actual != int(image.size_bytes):
         _reject(db, job, image, "invalid_archive", ERROR_MESSAGES["invalid_archive"])
         return
+    next_check = 0.0
+
+    def check_cancel() -> None:
+        nonlocal next_check
+        if time.monotonic() >= next_check:
+            _check_publish(db, image)
+            next_check = time.monotonic() + 0.5
+
     try:
-        inspected = inspect_archive(path, load_settings().target_arch)
+        inspected = inspect_archive(path, load_settings().target_arch, check_cancel=check_cancel)
     except ArchiveError as exc:
         _reject(db, job, image, exc.error_code, exc.error_message)
         return
+    _check_publish(db, image, lock=True)
     image.status = "publishing"
     image.updated_at = db_now(db)
     image.exposed_ports = sorted(inspected.exposed_ports)
+    # Во время сетевых операций держим только блокировку задачи. API может
+    # записать намерение удаления, а уборщик отличает живую задачу от зависшей.
+    db.commit()
+    db.refresh(job, with_for_update=True)
+    if job.status != "running":
+        return
+    _check_publish(db, image)
     prepare_skopeo_tmp()
     try:
-        copied = copy_archive(path, str(image.id), inspected.transport)
+        copied = copy_archive(path, str(image.id), inspected.transport, check_cancel=check_cancel)
     except OSError as exc:
         _temporary(db, job, image, str(exc))
         return
@@ -93,7 +130,7 @@ def _publish(db: Session, job: Job) -> None:
         _temporary(db, job, image, copied.stderr)
         return
     try:
-        inspected_digest = read_digest(str(image.id))
+        inspected_digest = read_digest(str(image.id), check_cancel=check_cancel)
     except OSError as exc:
         _temporary(db, job, image, str(exc))
         return
@@ -102,6 +139,7 @@ def _publish(db: Session, job: Job) -> None:
         detail = inspected_digest.stderr or inspected_digest.stdout
         _temporary(db, job, image, detail)
         return
+    _check_publish(db, image, lock=True)
     try:
         path.unlink()
     except OSError as exc:
@@ -134,28 +172,21 @@ def _delete(db: Session, job: Job) -> None:
         return
     if image_in_use(image.id):
         fail(db, job, "image_in_use", temporary=False)
+        if image.status == "deleting":
+            _mark_delete_failed(db, image)
         return
-    prepare_skopeo_tmp()
     try:
-        removed = delete_tag(str(image.id))
-    except OSError as exc:
-        _temporary_delete(db, job, str(exc))
-        return
-    if removed.returncode != 0 and not _tag_absent(removed.stdout, removed.stderr):
-        _temporary_delete(db, job, removed.stderr or removed.stdout)
-        return
-    if image.digest:
-        try:
+        if image.digest or (not job.payload.get("local_only") and image.upload_offset == image.size_bytes):
+            prepare_skopeo_tmp()
+            removed = delete_tag(str(image.id))
+            if removed.returncode != 0 and not _tag_absent(removed.stdout, removed.stderr):
+                _temporary_delete(db, job, image, removed.stderr or removed.stdout)
+                return
+        if image.digest:
             forget_local_image(image.id, image.digest)
-        except LocalImageError as exc:
-            _temporary_delete(db, job, str(exc))
-            return
-    path = upload_path(image.id)
-    try:
-        if path.exists():
-            path.unlink()
-    except OSError as exc:
-        _temporary_delete(db, job, str(exc))
+        upload_path(image.id).unlink(missing_ok=True)
+    except (OSError, LocalImageError) as exc:
+        _temporary_delete(db, job, image, str(exc))
         return
     image_id = image.id
     filename = image.filename
@@ -184,6 +215,7 @@ def _max_image_bytes(db: Session, image: Image) -> int | None:
 
 
 def _reject(db: Session, job: Job, image: Image, code: str, message: str) -> None:
+    _check_publish(db, image, lock=True)
     now = db_now(db)
     image.status = "rejected"
     image.error_code = code
@@ -195,43 +227,45 @@ def _reject(db: Session, job: Job, image: Image, code: str, message: str) -> Non
 
 
 def _temporary(db: Session, job: Job, image: Image, detail: str) -> None:
+    final_attempt = int(job.attempts) >= MAX_ATTEMPTS
+    if final_attempt:
+        _check_publish(db, image)
+        prepare_skopeo_tmp()
+        try:
+            delete_tag(str(image.id))
+        except OSError:
+            pass
+    _check_publish(db, image, lock=True)
     now = db_now(db)
-    image.status = "publishing"
     image.updated_at = now
     text = _clip(detail)
-    if int(job.attempts) < MAX_ATTEMPTS:
+    if not final_attempt:
+        image.status = "publishing"
         job.status = "pending"
         job.last_error = text
         job.updated_at = now
         return
-    prepare_skopeo_tmp()
-    try:
-        delete_tag(str(image.id))
-    except OSError:
-        pass
-    moment = db_now(db)
     image.status = "rejected"
     image.error_code = None
     image.digest = None
     image.error_message = text
-    image.updated_at = moment
     _audit_rejected(db, job, image, None, text)
     job.status = "failed"
     job.last_error = text
-    job.finished_at = moment
-    job.updated_at = moment
-
-
-def _temporary_delete(db: Session, job: Job, detail: str) -> None:
-    now = db_now(db)
-    text = _clip(detail)
-    job.last_error = text
-    job.updated_at = now
-    if int(job.attempts) < MAX_ATTEMPTS:
-        job.status = "pending"
-        return
-    job.status = "failed"
     job.finished_at = now
+    job.updated_at = now
+
+
+def _temporary_delete(db: Session, job: Job, image: Image, detail: str) -> None:
+    if fail(db, job, detail or DELETE_FAILED_MESSAGE, temporary=True):
+        _mark_delete_failed(db, image)
+
+
+def _mark_delete_failed(db: Session, image: Image) -> None:
+    image.status = "delete_failed"
+    image.error_code = None
+    image.error_message = DELETE_FAILED_MESSAGE
+    image.updated_at = db_now(db)
 
 
 def _audit_rejected(
@@ -277,7 +311,7 @@ def _valid_digest(stdout: str) -> str | None:
 
 def _tag_absent(stdout: str, stderr: str) -> bool:
     text = f"{stdout}\n{stderr}".lower()
-    return any(phrase in text for phrase in _MISSING_TAG)
+    return text.strip() == "not found" or any(phrase in text for phrase in _MISSING_TAG)
 
 
 def _actor(payload: object) -> UUID | None:
