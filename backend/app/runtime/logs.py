@@ -86,11 +86,12 @@ def read_container_logs(client: object, container_name: str, tail: int) -> str:
         return ""
     try:
         container = getter(container_name)
+        # A restart may remove the container between lookup and reading its logs.
+        data = container.logs(stdout=True, stderr=True, tail=tail)
     except Exception as exc:
         if is_missing(exc):
             return ""
         raise
-    data = container.logs(stdout=True, stderr=True, tail=tail)
     if isinstance(data, str):
         return data
     if isinstance(data, bytes | bytearray):

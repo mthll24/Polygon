@@ -468,7 +468,6 @@ html[data-theme="frosted"] .upload-percent {
   font-weight: 600;
 }
 
-html[data-theme="frosted"] .env-list,
 html[data-theme="frosted"] .quota-editor .field {
   border-color: var(--border-hairline);
 }
@@ -787,7 +786,7 @@ html[data-theme="frosted"] .badge:is(.running,.ready) {color:#49e7bf;background:
 html[data-theme="frosted"] .badge.pending {color:#ffd175;background:#f9c55c16}
 
 /* Формы, таблицы и карточки */
-.app-create-dialog {border:1px solid #ffffff24;border-radius:14px;background:#202c39}
+.app-create-dialog {--dialog-close-size:40px;border:1px solid #ffffff24;border-radius:14px;background:#202c39}
 .modal,.modal[open] form,.advanced[open],.security form,.resource-editor,.resource-line {display:grid;gap:14px;min-width:0}
 .modal {padding:24px}
 .modal:not([open]) {display:none}
@@ -862,7 +861,6 @@ html[data-theme="frosted"] .data-table :is(th,td) {padding:14px 18px;overflow-wr
 .user-resource {min-width:0}
 .facts div {min-width:0}
 .facts dd {overflow-wrap:anywhere}
-.env-list li {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
 .terminal {margin:0;min-width:0;background:#10171f;border-radius:12px;overflow:hidden}
 .terminal.expanded {position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;border-radius:0}
 body:has(.expanded.terminal) {overflow:hidden}
@@ -971,7 +969,6 @@ html[data-theme="frosted"] .badge.stopped .lamp { background:currentColor; }
 /* The frame stays fixed while fields scroll inside the dialog. */
 .app-create-dialog.managed-dialog {
   --dialog-gutter: 12px;
-  --dialog-close-size: 40px;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   align-content: start;
@@ -993,9 +990,12 @@ html[data-theme="frosted"] .badge.stopped .lamp { background:currentColor; }
   min-height: calc(var(--dialog-close-size) + var(--dialog-gutter) * 2);
   padding: var(--dialog-gutter) calc(var(--dialog-close-size) + var(--dialog-gutter) * 2) var(--dialog-gutter) 20px;
 }
-.dialog-close {
+.dialog-header .dialog-close {
   position: absolute;
   inset: calc(var(--dialog-gutter) - 1px) calc(var(--dialog-gutter) - 1px) auto auto;
+}
+.dialog-close {
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   width: var(--dialog-close-size);
@@ -1034,7 +1034,7 @@ html[data-theme="frosted"] .badge.stopped .lamp { background:currentColor; }
 }
 html[data-theme="frosted"] .btn.dialog-warning { background: #fbbf24; color: #1f2937; border-color: transparent; }
 @media (max-width: 768px), (pointer: coarse) {
-  .app-create-dialog.managed-dialog { --dialog-close-size: 44px; }
+  .app-create-dialog { --dialog-close-size: 44px; }
 }
 @media (max-width: 768px) {
   .app-create-dialog.managed-dialog:not(.compact-dialog) { width: 100%; }

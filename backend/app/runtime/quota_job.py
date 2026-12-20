@@ -23,6 +23,8 @@ from app.runtime.outcome import fail, succeed
 
 PROJECTS_FILE = "/etc/projects"
 PROJID_FILE = "/etc/projid"
+# xfs_quota converts bytes to 512-byte basic blocks. Zero removes the limit.
+_XFS_BASIC_BLOCK = 512
 
 
 def ensure_project_quotas() -> None:
@@ -43,7 +45,7 @@ def ensure_project_quotas() -> None:
         sys.stderr.write(f"project quotas are disabled on {root}: {exc}\n")
         raise SystemExit(1) from exc
     detail = f"{result.stdout}\n{result.stderr}".strip()
-    if result.returncode != 0 or _quotas_disabled(detail):
+    if result.returncode != 0 or result.stderr.strip() or _quotas_disabled(result.stdout):
         sys.stderr.write(f"project quotas are disabled on {root}: {detail}\n")
         raise SystemExit(1)
 
@@ -90,12 +92,13 @@ def _apply(user: User, disk_bytes: int) -> None:
 def _apply_xfs(project_id: int, directory: str, disk_bytes: int) -> None:
     name = f"dump{project_id}"
     root = load_settings().volumes_root
+    hard_limit = max(_XFS_BASIC_BLOCK, disk_bytes)
     try:
         with _file_lock(PROJECTS_FILE + ".lock"):
             _upsert_line(PROJECTS_FILE, str(project_id), f"{project_id}:{directory}")
             _upsert_line(PROJID_FILE, name, f"{name}:{project_id}")
             _run(["xfs_quota", "-x", "-c", f"project -s {name}", root])
-            _run(["xfs_quota", "-x", "-c", f"limit -p bhard={disk_bytes} {name}", root])
+            _run(["xfs_quota", "-x", "-c", f"limit -p bhard={hard_limit} {name}", root])
     except TemporaryFailure:
         raise
     except OSError as exc:
@@ -107,7 +110,8 @@ def _run(argv: list[str]) -> None:
         result = subprocess.run(argv, capture_output=True, text=True, check=False)
     except OSError as exc:
         raise TemporaryFailure(str(exc)) from exc
-    if result.returncode != 0:
+    # Some xfs_quota commands diagnose a missing mount on stderr but exit 0.
+    if result.returncode != 0 or result.stderr.strip():
         detail = (result.stderr or result.stdout or "xfs_quota failed").strip()
         raise TemporaryFailure(detail)
 
@@ -119,7 +123,7 @@ def _payload(payload: object) -> tuple[UUID, int]:
     raw_disk = payload.get("disk_bytes")
     if not isinstance(raw_id, str) or isinstance(raw_disk, bool) or not isinstance(raw_disk, int):
         raise PermanentFailure("quota.apply payload is unreadable")
-    if raw_disk < 0:
+    if raw_disk <= 0:
         raise PermanentFailure("quota.apply payload is unreadable")
     try:
         user_id = UUID(raw_id)
@@ -187,5 +191,7 @@ class _Lock:
 
 
 def _quotas_disabled(text: str) -> bool:
-    lowered = text.lower()
-    return "accounting: off" in lowered or "enforcement: off" in lowered
+    lines = {" ".join(line.lower().split()) for line in text.splitlines()}
+    return not {"accounting: on", "enforcement: on"} <= lines or bool(
+        {"accounting: off", "enforcement: off"} & lines
+    )

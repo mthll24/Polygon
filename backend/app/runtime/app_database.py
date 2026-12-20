@@ -1,18 +1,17 @@
-"""Реквизиты базы, которые запущенное приложение публикует само.
-
-Документ читается по HTTP у своего контейнера, через nginx, по пути
-``/api/database``. Чужой адрес и произвольный путь сюда не подставляются.
-"""
+"""Описание баз образа из каталога платформы или документ приложения по HTTP."""
 
 from __future__ import annotations
 
 import http.client
 import json
+import re
 from collections.abc import Callable
+from pathlib import Path
 from uuid import UUID
 
 from app.config import load_settings
-from app.runtime.service import AppFailed, get_app
+from app.runtime.database_metadata import MAX_DATABASE_BYTES, catalog_entries
+from app.runtime.service import AppFailed, database_source
 
 _PATH = "/api/database"
 _TIMEOUT_SECONDS = 2
@@ -23,6 +22,26 @@ _TEXT_FIELDS = ("path", "uri", "host", "username", "password", "database")
 FetchDocument = Callable[[str], bytes | None]
 
 
+def _catalog(digest: str | None) -> dict[str, object] | None:
+    if not digest or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        return None
+    root = Path(load_settings().volumes_root) / ".database-catalog"
+    path = root / (digest.removeprefix("sha256:") + ".json")
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_DATABASE_BYTES + 1)
+        if len(raw) > MAX_DATABASE_BYTES:
+            raise ValueError
+        entries = catalog_entries.validate_json(raw)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise AppFailed(500, "invalid_database_catalog", "Не удалось прочитать описание баз образа") from exc
+    if not entries:
+        return {"present": False}
+    return {"present": True, "databases": [entry.model_dump(exclude_none=True) for entry in entries]}
+
+
 def read_app_database(
     session_id: UUID | None,
     app_id: str,
@@ -31,16 +50,31 @@ def read_app_database(
 ) -> dict[str, object]:
     """Реквизиты своей базы или ``present=false``, если их нет."""
 
-    card = get_app(session_id, app_id)
-    if card.get("runtime_status") != "running":
+    source = database_source(session_id, app_id)
+    if source is None:
         return {"present": False}
-    slug = card.get("slug")
-    if not isinstance(slug, str) or slug == "":
-        return {"present": False}
-    return _document(slug, fetch or fetch_database_document)
+    slug, digest, databases = source
+    if databases is not None:
+        return {"present": True, "databases": databases} if databases else {"present": False}
+    return _document(slug, digest, fetch or fetch_database_document)
 
 
-def _document(slug: str, fetch: FetchDocument) -> dict[str, object]:
+def selected_entry(document: dict[str, object], index: int) -> dict:
+    entries = document.get("databases")
+    if not isinstance(entries, list) or not 0 <= index < len(entries):
+        raise AppFailed(404, "not_found", "База не найдена. Обновите страницу.")
+    return entries[index]
+
+
+def engine_name(entry: dict) -> str:
+    name = entry["engine"].lower().split()[0]
+    return {"postgresql": "postgres", "sqlite3": "sqlite"}.get(name, name)
+
+
+def _document(slug: str, digest: str | None, fetch: FetchDocument) -> dict[str, object]:
+    catalog = _catalog(digest)
+    if catalog is not None:
+        return catalog
     raw = fetch(slug)
     if raw is None:
         return {"present": False}
@@ -95,11 +129,11 @@ def fetch_database_document(slug: str) -> bytes | None:
 
 def open_sqlite_snapshot(session_id: UUID | None, app_id: str) -> tuple[bytes, http.client.HTTPResponse]:
     """Путь берём из проверенного документа работающего приложения владельца."""
-    card = get_app(session_id, app_id)
-    if card["runtime_status"] != "running":
+    source = database_source(session_id, app_id)
+    if source is None:
         raise AppFailed(409, "conflict", "Сначала запустите приложение")
-    slug = str(card["slug"])
-    document = _document(slug, fetch_database_document)
+    slug, digest, databases = source
+    document = _document(slug, digest, fetch_database_document) if databases is None else {}
     path = document.get("download_path")
     if document.get("engine") != "sqlite" or not isinstance(path, str):
         raise AppFailed(404, "not_found", "Приложение не публикует снимок SQLite")

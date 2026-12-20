@@ -62,7 +62,9 @@ def record_crash(
     Вызывающий держит текущую сессию: постановка ``app.start`` идёт через неё.
     """
 
-    if app.desired_state != "running":
+    # The Docker probe can overlap an owner's stop or delete request.
+    current = db.get(App, app.id, with_for_update=True, populate_existing=True)
+    if current is None or current.desired_state != "running":
         return
     moment = _aware(now) if now is not None else db_now(db)
     window = restart_window_seconds()

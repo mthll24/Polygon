@@ -1,6 +1,6 @@
 import { apiJson, apiRequest, readResponseBody } from "./client";
 import type { FolderMode, Monitoring, SettingsPatch, SharedFolder } from "./types";
-import type { App, AppDatabase, CreateAppInput, DatabaseTunnel, Image, Me, Resources } from "./types";
+import type { App, AppDatabase, CreateAppInput, DatabaseTunnel, Image, Me, PostgresAccess, Resources } from "./types";
 
 export type ApiSuccess<T> = {
   ok: true;
@@ -155,6 +155,7 @@ export function createApp(body: CreateAppInput): Promise<ApiResult<App>> {
     data_path: body.data_path,
     shared_folders: body.shared_folders?.length ? body.shared_folders : undefined,
     env: body.env,
+    databases: body.databases,
   });
 }
 
@@ -174,16 +175,26 @@ export function getApp(id: string): Promise<ApiResult<App>> {
   return sendGet<App>(appItemPath(id));
 }
 
-export function databaseDownloadPath(id: string): string {
-  return appItemPath(id, "/database/download");
+function databasePath(id: string, action: string, index?: number) {
+  return appItemPath(id, `/database/${action}`) + (index === undefined ? "" : `?index=${index}`);
 }
 
-export function getAppDatabase(id: string): Promise<ApiResult<AppDatabase>> {
-  return sendGet<AppDatabase>(appItemPath(id, "/database"));
+export function databaseDownloadPath(id: string, index?: number): string {
+  return databasePath(id, "download", index);
 }
 
-export function openDatabaseTunnel(id: string): Promise<ApiResult<DatabaseTunnel>> {
-  return sendJson<DatabaseTunnel>(appItemPath(id, "/database/tunnel"), "POST", {});
+export async function postgresAccess(
+  id: string, index: number | undefined, method: "GET" | "POST" | "DELETE", signal?: AbortSignal,
+) {
+  return jsonResult<PostgresAccess>(await apiRequest(databasePath(id, "connection", index), { method, signal }));
+}
+
+export function getAppDatabase(id: string, signal?: AbortSignal): Promise<ApiResult<AppDatabase>> {
+  return sendGet<AppDatabase>(appItemPath(id, "/database"), signal);
+}
+
+export function openDatabaseTunnel(id: string, index?: number): Promise<ApiResult<DatabaseTunnel>> {
+  return sendJson<DatabaseTunnel>(databasePath(id, "tunnel", index), "POST", {});
 }
 
 export function startApp(id: string): Promise<ApiResult<null>> {

@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
 import type { AdminFailure } from "../../admin/adminApi";
 import type { ApiResult } from "../../api/resources";
 import { errorText } from "../../api/errors";
 import type { Image } from "../../api/types";
-import { cabinetPaths } from "../../paths";
 import { useTwoSecondPoll } from "../poll";
 import { imageListNeedsPolling } from "./imageListPolling";
 
@@ -22,7 +20,6 @@ export function useImageList<T extends Entry>(
   remove: (id: string) => Promise<Result<null>>,
   onRemoved?: () => void,
 ) {
-  const navigate = useNavigate();
   const [images, setImages] = useState<T[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<Set<string>>(new Set());
@@ -42,8 +39,7 @@ export function useImageList<T extends Entry>(
       const result = await list();
       if (!mounted.current || current !== request.current) return;
       if (!result.ok) {
-        if (result.status === 401) navigate(cabinetPaths.login, { replace: true });
-        else setError(failure(result));
+        setError(failure(result));
         return;
       }
       const present = new Set(result.data.map((row) => row.id));
@@ -63,7 +59,7 @@ export function useImageList<T extends Entry>(
     } catch {
       if (mounted.current && current === request.current) setError("Нет ответа от сервера");
     }
-  }, [list, navigate]);
+  }, [list]);
 
   useEffect(() => {
     mounted.current = true;
@@ -114,8 +110,7 @@ export function useImageList<T extends Entry>(
       const result = await remove(id);
       if (!mounted.current) return;
       if (!result.ok && result.status !== 404) {
-        if (result.status === 401) navigate(cabinetPaths.login, { replace: true });
-        else setErrors((previous) => ({ ...previous, [id]: failure(result) }));
+        setErrors((previous) => ({ ...previous, [id]: failure(result) }));
         return;
       }
       // До следующего GET показываем принятое намерение, в том числе при потере связи.

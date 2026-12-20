@@ -1,14 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
 import { errorText } from "../../api/errors";
 import { getPrompt, promptNames, type PromptName } from "../../api/resources";
-import { Modal } from "../../layout/Controls";
-import { RackButton } from "../../layout/Rack";
-import { cabinetPaths } from "../../paths";
+import { Icon, Modal } from "../../layout/Controls";
+import "./promptButtons.css";
 
 const labels = {
-  preflight: { title: "1. Проверка", action: "Скопировать промт для проверки" },
-  pack: { title: "2. Упаковка", action: "Скопировать промт для упаковки" },
+  preflight: {
+    title: "Проверка",
+    description: "Готовность приложения к запуску",
+    action: "Скопировать промт для проверки",
+    icon: "file-check",
+  },
+  pack: {
+    title: "Упаковка",
+    description: "Docker-образ и настройки запуска",
+    action: "Скопировать промт для упаковки",
+    icon: "package",
+  },
 };
 
 // В кабинете без HTTPS браузер может не предоставлять Clipboard API.
@@ -33,7 +41,6 @@ async function copyText(text: string) {
 }
 
 export function PromptButtons() {
-  const navigate = useNavigate();
   const [pending, setPending] = useState<PromptName | null>(null);
   const [copied, setCopied] = useState<PromptName | null>(null);
   const [error, setError] = useState("");
@@ -54,14 +61,14 @@ export function PromptButtons() {
   }, [copied]);
 
   async function copy(name: PromptName) {
+    if (pending) return;
     setPending(name);
     setError("");
     setCopied(null);
     try {
       const result = await getPrompt(name);
       if (!result.ok) {
-        if (result.status === 401) navigate(cabinetPaths.login, { replace: true });
-        else setError(errorText(result.status, result.body));
+        setError(errorText(result.status, result.body));
         return;
       }
       const text = result.data.content;
@@ -84,24 +91,39 @@ export function PromptButtons() {
 
   return (
     <section className="sheet image-prompts" aria-label="Промты для ИИ">
-      <div>
-        <h2>Промты для ИИ</h2>
-        {error ? <p role="alert" className="error-text">{error}</p> : (
-          <p role="status" className="muted">
-            {copied ? "Промт скопирован. Добавьте к нему путь к папке приложения." :
-              "Скопируйте промт и передайте его модели вместе с путём к папке приложения."}
-          </p>
-        )}
+      <div className="prompt-intro">
+        <Icon name="sparkles" />
+        <div>
+          <h2>Промты для ИИ</h2>
+          <p>Скопируйте промт и добавьте путь к проекту.</p>
+        </div>
       </div>
-      <div className="row-actions">
-        {promptNames.map((name) => (
-          <RackButton key={name} code={copied === name ? "SAVE" : "copy"}
-            aria-label={labels[name].action} title={labels[name].action}
-            disabled={pending !== null} aria-busy={pending === name} onClick={() => void copy(name)}>
-            {labels[name].title}
-          </RackButton>
-        ))}
-      </div>
+      {promptNames.map(name => {
+        const { title, description, action, icon } = labels[name];
+        const done = copied === name;
+        const loading = pending === name;
+        return (
+          <button type="button" className="prompt-action" key={name}
+            aria-label={action} aria-describedby={"prompt-" + name}
+            aria-disabled={pending !== null} aria-busy={loading}
+            data-copied={done} onClick={() => void copy(name)}>
+            <Icon name={icon} />
+            <span className="prompt-content">
+              <strong>{title}</strong>
+              <span id={"prompt-" + name}>{description}</span>
+            </span>
+            <span className="prompt-copy" aria-hidden="true">
+              <span className="prompt-symbol">
+                <Icon name="copy" />
+                <Icon name="SAVE" />
+              </span>
+              <span>{done ? "Скопировано" : loading ? "Загрузка…" : "Скопировать"}</span>
+            </span>
+          </button>
+        );
+      })}
+      <span className="sr-only" role="status">{copied && `Промт скопирован — ${labels[copied].title}`}</span>
+      {error && <p role="alert" className="error-text">{error}</p>}
       {manual && (
         <Modal title="Скопируйте промт вручную" close={() => setManual("")}>
           <p className="muted">Браузер не разрешил запись в буфер обмена. Скопируйте выделенный текст.</p>

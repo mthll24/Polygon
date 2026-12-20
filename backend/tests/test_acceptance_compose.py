@@ -14,12 +14,16 @@ import sys
 import tempfile
 import time
 import urllib.parse
+from collections.abc import Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
+
+from tests.support.compose import published_url
 
 ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = {"postgres", "registry", "api", "worker", "nginx"}
@@ -33,6 +37,7 @@ class Stack:
     base: str
     registry: str
     env: dict[str, str]
+    cleanup: ExitStack
 
 
 def _run(
@@ -76,24 +81,8 @@ def _running_services() -> set[str]:
     return {line.strip() for line in completed.stdout.splitlines() if line.strip()}
 
 
-def _published(service: str, port: str) -> str:
-    completed = _compose("port", service, port, timeout=30)
-    if completed.returncode != 0 or completed.stdout.strip() == "":
-        pytest.skip(f"{service} port {port} is not published")
-    host, _, number = completed.stdout.strip().rpartition(":")
-    if host in {"", "0.0.0.0", "::"}:
-        host = "127.0.0.1"
-    return f"http://{host}:{number}"
-
-
-def _worker_env(name: str) -> str:
-    completed = _compose("exec", "-T", "worker", "printenv", name, timeout=30)
-    if completed.returncode != 0:
-        pytest.skip(f"worker has no {name}")
-    return completed.stdout.strip()
-
-
-def require_stack() -> Stack:
+@pytest.fixture
+def stack() -> Iterator[Stack]:
     if not REQUIRED <= _running_services():
         pytest.skip("docker compose project is not running")
     names = (
@@ -101,6 +90,7 @@ def require_stack() -> Stack:
         "CABINET_DOMAIN",
         "TLS_MODE",
         "PLATFORM_NETWORK",
+        "REGISTRY_URL",
         "REGISTRY_NAMESPACE",
         "TARGET_ARCH",
         "QUOTA_ENFORCEMENT",
@@ -110,8 +100,13 @@ def require_stack() -> Stack:
         "UPLOADS_ROOT",
         "NGINX_APPS_DIR",
     )
-    env = {name: _worker_env(name) for name in names}
-    return Stack(_published("nginx", "80"), _published("registry", "5000"), env)
+    result = _compose("exec", "-T", "worker", "printenv", *names, timeout=30)
+    assert result.returncode == 0, result.stderr
+    env = dict(zip(names, result.stdout.splitlines(), strict=True))
+    registry = env["REGISTRY_URL"]
+    endpoint = urllib.parse.urlsplit(registry if "://" in registry else "//" + registry)
+    with ExitStack() as cleanup:
+        yield Stack(published_url("nginx", 80), published_url("registry", endpoint.port or 5000), env, cleanup)
 
 
 def _account(prefix: str) -> tuple[str, str]:
@@ -185,7 +180,7 @@ def psql(sql: str) -> str:
         "dump",
         "-v",
         "ON_ERROR_STOP=1",
-        "-At",
+        "-qAt",
         "-c",
         sql,
         timeout=30,
@@ -234,6 +229,7 @@ def inspect_container(name: str) -> dict:
 
 
 def save_image(dockerfile: str, tag: str) -> bytes:
+    tag = f"{tag}:{uuid4().hex}"
     folder = Path(tempfile.mkdtemp(prefix="dump-acceptance-"))
     tar = folder / "image.tar"
     try:
@@ -244,9 +240,13 @@ def save_image(dockerfile: str, tag: str) -> bytes:
             cwd=folder,
         )
         assert build.returncode == 0, build.stderr
-        saved = _run(["docker", "save", "-o", str(tar), tag], timeout=180)
-        assert saved.returncode == 0, saved.stderr
-        return tar.read_bytes()
+        try:
+            saved = _run(["docker", "save", "-o", str(tar), tag], timeout=180)
+            assert saved.returncode == 0, saved.stderr
+            return tar.read_bytes()
+        finally:
+            removed = _run(["docker", "image", "rm", tag])
+            assert removed.returncode == 0, removed.stderr
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -265,6 +265,23 @@ def crash_archive(tag: str) -> bytes:
     return save_image("FROM busybox:1.36\nCMD [\"false\"]\n", tag)
 
 
+def remove_resource(stack: Stack, cookie: str, path: str) -> None:
+    # DELETE only queues the operation. Keep the slug and quota isolated between tests.
+    response = api(stack, "DELETE", path, cookie=cookie)
+    assert response.status_code in (202, 204), response.text
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        response = api(stack, "GET", path, cookie=cookie, header=None)
+        if response.status_code == 404:
+            if path.startswith("/api/apps/"):
+                app_id = str(UUID(path.rsplit("/", 1)[1]))
+                assert all(row.startswith("succeeded|") for row in job_lines(app_id, "app.start"))
+            return
+        assert response.status_code == 200, response.text
+        time.sleep(0.3)
+    raise AssertionError(f"Deletion did not finish: {path}")
+
+
 def publish(stack: Stack, cookie: str, data: bytes, filename: str) -> dict[str, object]:
     created = api(
         stack,
@@ -275,6 +292,7 @@ def publish(stack: Stack, cookie: str, data: bytes, filename: str) -> dict[str, 
     )
     assert created.status_code == 201, created.text
     image_id = str(created.json()["id"])
+    stack.cleanup.callback(remove_resource, stack, cookie, f"/api/images/{image_id}")
     assert created.json()["status"] == "uploading"
     assert f"/api/tus/{image_id}" in created.headers.get("location", "")
     offset = 0
@@ -327,7 +345,9 @@ def create_app(stack: Stack, cookie: str, image_id: str, slug: str) -> dict[str,
         },
     )
     assert response.status_code == 201, response.text
-    return response.json()
+    card = response.json()
+    stack.cleanup.callback(remove_resource, stack, cookie, f"/api/apps/{card['id']}")
+    return card
 
 
 def wait_runtime(stack: Stack, cookie: str, app_id: str, status: str, timeout: float = 90) -> dict:
@@ -337,7 +357,7 @@ def wait_runtime(stack: Stack, cookie: str, app_id: str, status: str, timeout: f
         response = api(stack, "GET", f"/api/apps/{app_id}", cookie=cookie, header=None)
         assert response.status_code == 200, response.text
         last = response.json()
-        if last.get("runtime_status") == status:
+        if last.get("runtime_status") == status and not last.get("route_pending"):
             return last
         time.sleep(0.5)
     raise AssertionError(last)
@@ -349,6 +369,17 @@ def fetch_public(stack: Stack, url: str) -> httpx.Response:
     if parsed.query:
         path = path + "?" + parsed.query
     return httpx.get(stack.base + path, headers={"Host": parsed.hostname or ""}, timeout=15)
+
+
+def wait_public(stack: Stack, url: str, status: int, marker: str) -> httpx.Response:
+    deadline = time.monotonic() + 10
+    while True:
+        page = fetch_public(stack, url)
+        if page.status_code == status and marker in page.text:
+            return page
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"{url}: expected {status} {marker}, got {page.status_code} {page.text[:200]}")
+        time.sleep(0.3)
 
 
 def expected_url(stack: Stack, slug: str) -> str:
@@ -408,8 +439,7 @@ def assert_container_limits(stack: Stack, info: dict, guid: str, app_id: str) ->
     assert source != volumes
 
 
-def test_s02_ready_digest() -> None:
-    stack = require_stack()
+def test_s02_ready_digest(stack: Stack) -> None:
     assert stack.env["TARGET_ARCH"] == "linux/amd64"
     username, password = owner_account()
     cookie = login(stack, username, password)
@@ -429,113 +459,87 @@ def test_s02_ready_digest() -> None:
     assert audit_count("image.ready", image_id) >= 1
 
 
-def test_s04_create_does_not_start() -> None:
-    stack = require_stack()
+def test_s04_create_does_not_start(stack: Stack) -> None:
     username, password = owner_account()
     cookie = login(stack, username, password)
     archive = web_archive("dump-acceptance-s04", "s04-marker")
     image = publish(stack, cookie, archive, "s04.tar")
     created = create_app(stack, cookie, str(image["id"]), "hello")
     app_id = str(created["id"])
-    try:
-        card = api(stack, "GET", f"/api/apps/{app_id}", cookie=cookie, header=None).json()
-        assert card["desired_state"] == "stopped"
-        assert card["runtime_status"] == "pending"
-        assert card["slug"] == "hello"
-        assert job_lines(app_id, "app.start") == []
-        assert _run(["docker", "inspect", f"app-{app_id}"], timeout=20).returncode != 0
-        assert audit_count("app.created", app_id) >= 1
-        assert audit_count("app.start_requested", app_id) == 0
-        deadline = time.monotonic() + 10
-        page = None
-        while time.monotonic() < deadline:
-            page = fetch_public(stack, str(card["url"]))
-            if page.status_code == 503 and STOPPED in page.text:
-                break
-            time.sleep(0.5)
-        assert page is not None
-        assert page.status_code == 503
-        assert STOPPED in page.text
-    finally:
-        api(stack, "DELETE", f"/api/apps/{app_id}", cookie=cookie)
+    card = api(stack, "GET", f"/api/apps/{app_id}", cookie=cookie, header=None).json()
+    assert card["desired_state"] == "stopped"
+    assert card["runtime_status"] == "pending"
+    assert card["slug"] == "hello"
+    assert job_lines(app_id, "app.start") == []
+    assert _run(["docker", "inspect", f"app-{app_id}"], timeout=20).returncode != 0
+    assert audit_count("app.created", app_id) >= 1
+    assert audit_count("app.start_requested", app_id) == 0
+    wait_public(stack, str(card["url"]), 503, STOPPED)
 
 
-def test_s05_slug_without_host_port() -> None:
-    stack = require_stack()
+def test_s05_slug_without_host_port(stack: Stack) -> None:
     username, password = owner_account()
     cookie = login(stack, username, password)
     archive = web_archive("dump-acceptance-s05", "s05-marker")
     image = publish(stack, cookie, archive, "s05.tar")
     created = create_app(stack, cookie, str(image["id"]), "hello")
     app_id = str(created["id"])
-    try:
-        started = api(stack, "POST", f"/api/apps/{app_id}/start", cookie=cookie)
-        assert started.status_code == 200, started.text
-        card = wait_runtime(stack, cookie, app_id, "running", timeout=90)
-        assert card["desired_state"] == "running"
-        assert card["url"] == expected_url(stack, "hello")
-        page = fetch_public(stack, str(card["url"]))
-        assert page.status_code == 200
-        assert "s05-marker" in page.text
-        assert STOPPED not in page.text
-        info = inspect_container(f"app-{app_id}")
-        assert_container_limits(stack, info, object_guid(username), app_id)
-        assert audit_count("app.start_requested", app_id) >= 1
-        assert audit_count("app.started", app_id) >= 1
-        started_audit = psql(
-            "SELECT details::text FROM audit_events "
-            f"WHERE action = 'app.started' AND object_id = '{app_id}'"
-        )
-        assert "probe" in started_audit
-    finally:
-        api(stack, "POST", f"/api/apps/{app_id}/stop", cookie=cookie)
-        api(stack, "DELETE", f"/api/apps/{app_id}", cookie=cookie)
+    started = api(stack, "POST", f"/api/apps/{app_id}/start", cookie=cookie)
+    assert started.status_code == 200, started.text
+    card = wait_runtime(stack, cookie, app_id, "running", timeout=90)
+    assert card["desired_state"] == "running"
+    assert card["url"] == expected_url(stack, "hello")
+    page = wait_public(stack, str(card["url"]), 200, "s05-marker")
+    assert STOPPED not in page.text
+    info = inspect_container(f"app-{app_id}")
+    assert_container_limits(stack, info, object_guid(username), app_id)
+    assert audit_count("app.start_requested", app_id) >= 1
+    assert audit_count("app.started", app_id) >= 1
+    started_audit = psql(
+        "SELECT details::text FROM audit_events "
+        f"WHERE action = 'app.started' AND object_id = '{app_id}'"
+    )
+    assert "probe" in started_audit
 
 
-def test_s06_stop_keeps_data_and_503() -> None:
-    stack = require_stack()
+def test_s06_stop_keeps_data_and_503(stack: Stack) -> None:
     username, password = owner_account()
     cookie = login(stack, username, password)
     archive = web_archive("dump-acceptance-s06", "s06-marker")
     image = publish(stack, cookie, archive, "s06.tar")
     created = create_app(stack, cookie, str(image["id"]), "hello")
     app_id = str(created["id"])
-    try:
-        assert api(stack, "POST", f"/api/apps/{app_id}/start", cookie=cookie).status_code == 200
-        card = wait_runtime(stack, cookie, app_id, "running")
-        url = str(card["url"])
-        slug = str(card["slug"])
-        exec_write = _run(
-            ["docker", "exec", f"app-{app_id}", "sh", "-c", "printf kept > /data/keep.txt"],
-            timeout=30,
-        )
-        assert exec_write.returncode == 0, exec_write.stderr
-        assert api(stack, "POST", f"/api/apps/{app_id}/stop", cookie=cookie).status_code == 200
-        stopped = wait_runtime(stack, cookie, app_id, "exited")
-        assert stopped["desired_state"] == "stopped"
-        assert stopped["url"] == url
-        assert stopped["slug"] == slug
-        state = inspect_container(f"app-{app_id}")["State"]["Status"]
-        assert state != "running"
-        page = fetch_public(stack, url)
-        assert page.status_code == 503
-        assert STOPPED in page.text
-        guid = object_guid(username)
-        read_back = _compose(
-            "exec",
-            "-T",
-            "worker",
-            "sh",
-            "-c",
-            f'cat "$VOLUMES_ROOT/{guid}/{app_id}/keep.txt"',
-            timeout=30,
-        )
-        assert read_back.returncode == 0
-        assert read_back.stdout == "kept"
-        assert audit_count("app.stop_requested", app_id) >= 1
-        assert audit_count("app.stopped", app_id) >= 1
-    finally:
-        api(stack, "DELETE", f"/api/apps/{app_id}", cookie=cookie)
+    assert api(stack, "POST", f"/api/apps/{app_id}/start", cookie=cookie).status_code == 200
+    card = wait_runtime(stack, cookie, app_id, "running")
+    url = str(card["url"])
+    slug = str(card["slug"])
+    exec_write = _run(
+        ["docker", "exec", f"app-{app_id}", "sh", "-c", "printf kept > /data/keep.txt"],
+        timeout=30,
+    )
+    assert exec_write.returncode == 0, exec_write.stderr
+    assert api(stack, "POST", f"/api/apps/{app_id}/stop", cookie=cookie).status_code == 200
+    stopped = wait_runtime(stack, cookie, app_id, "exited")
+    assert stopped["desired_state"] == "stopped"
+    assert stopped["url"] == url
+    assert stopped["slug"] == slug
+    state = inspect_container(f"app-{app_id}")["State"]["Status"]
+    assert state != "running"
+    wait_public(stack, url, 503, STOPPED)
+    guid = object_guid(username)
+    read_back = _compose(
+        "exec",
+        "-T",
+        "worker",
+        "sh",
+        "-c",
+        f'cat "$VOLUMES_ROOT/{guid}/{app_id}/keep.txt"',
+        timeout=30,
+    )
+    assert read_back.returncode == 0
+    assert read_back.stdout == "kept"
+    assert audit_count("app.stop_requested", app_id) >= 1
+    assert audit_count("app.stopped", app_id) >= 1
 
 
 def wait_quota_applied(username: str) -> None:
@@ -560,8 +564,7 @@ def wait_quota_applied(username: str) -> None:
     raise AssertionError("quota.apply did not succeed")
 
 
-def test_s07_second_app_quota() -> None:
-    stack = require_stack()
+def test_s07_second_app_quota(stack: Stack) -> None:
     if stack.env.get("QUOTA_ENFORCEMENT") != "xfs":
         pytest.skip("platform/constraint/xfs-acceptance-deferred")
     username, password = owner_account()
@@ -574,73 +577,69 @@ def test_s07_second_app_quota() -> None:
     second = create_app(stack, cookie, str(second_image["id"]), "second")
     first_id = str(first["id"])
     second_id = str(second["id"])
-    try:
-        assert api(stack, "POST", f"/api/apps/{first_id}/start", cookie=cookie).status_code == 200
-        assert api(stack, "POST", f"/api/apps/{second_id}/start", cookie=cookie).status_code == 200
-        wait_runtime(stack, cookie, first_id, "running")
-        wait_runtime(stack, cookie, second_id, "running")
-        assert _run(
-            ["docker", "exec", f"app-{first_id}", "sh", "-c", "printf one > /data/first.txt"],
-            timeout=30,
-        ).returncode == 0
-        hidden = _run(
-            ["docker", "exec", f"app-{second_id}", "sh", "-c", "test ! -e /data/first.txt"],
-            timeout=30,
-        )
-        assert hidden.returncode == 0
-        assert _run(
-            ["docker", "exec", f"app-{second_id}", "sh", "-c", "printf two > /data/second.txt"],
-            timeout=30,
-        ).returncode == 0
-        me = api(stack, "GET", "/api/me", cookie=cookie, header=None)
-        used = int(me.json()["quota"]["used"]["disk_bytes"])
-        assert used > 0
-        assert int(me.json()["quota"]["limits"]["disk_bytes"]) >= used
-        profile_id = psql(f"SELECT quota_profile_id::text FROM users WHERE username = '{username}'")
-        requested = used + 128
-        body = {"profile_id": profile_id, "overrides": {key: None for key in (
-            "max_apps",
-            "max_running_apps",
-            "cpu_millicores_per_app",
-            "memory_bytes_per_app",
-            "cpu_millicores_total",
-            "memory_bytes_total",
-            "disk_bytes",
-            "max_images",
-            "max_image_bytes",
-        )}}
-        body["overrides"]["disk_bytes"] = requested
-        updated = api(stack, "PUT", f"/api/admin/users/{_user_id(username)}/quota", cookie=admin, body=body)
-        assert updated.status_code == 200, updated.text
+    assert api(stack, "POST", f"/api/apps/{first_id}/start", cookie=cookie).status_code == 200
+    assert api(stack, "POST", f"/api/apps/{second_id}/start", cookie=cookie).status_code == 200
+    wait_runtime(stack, cookie, first_id, "running")
+    wait_runtime(stack, cookie, second_id, "running")
+    assert _run(
+        ["docker", "exec", f"app-{first_id}", "sh", "-c", "printf one > /data/first.txt"],
+        timeout=30,
+    ).returncode == 0
+    hidden = _run(
+        ["docker", "exec", f"app-{second_id}", "sh", "-c", "test ! -e /data/first.txt"],
+        timeout=30,
+    )
+    assert hidden.returncode == 0
+    assert _run(
+        ["docker", "exec", f"app-{second_id}", "sh", "-c", "printf two > /data/second.txt"],
+        timeout=30,
+    ).returncode == 0
+    me = api(stack, "GET", "/api/me", cookie=cookie, header=None)
+    used = int(me.json()["quota"]["used"]["disk_bytes"])
+    assert used > 0
+    assert int(me.json()["quota"]["limits"]["disk_bytes"]) >= used
+    user_path = f"/api/admin/users/{_user_id(username)}"
+    original = api(stack, "GET", user_path, cookie=admin, header=None)
+    assert original.status_code == 200, original.text
+    previous = {key: original.json()[key] for key in ("profile_id", "overrides")}
+
+    def restore_quota() -> None:
+        restored = api(stack, "PUT", user_path + "/quota", cookie=admin, body=previous)
+        assert restored.status_code == 200, restored.text
         wait_quota_applied(username)
-        overflow = _run(
-            [
-                "docker",
-                "exec",
-                f"app-{second_id}",
-                "sh",
-                "-c",
-                "dd if=/dev/zero of=/data/big.bin bs=1024 count=256",
-            ],
-            timeout=30,
-        )
-        assert overflow.returncode != 0
-        after = api(stack, "GET", "/api/me", cookie=cookie, header=None).json()
-        assert int(after["quota"]["used"]["disk_bytes"]) <= requested
-        assert int(after["quota"]["limits"]["disk_bytes"]) == requested
-        still = _compose(
+
+    requested = used + 128
+    body = {**previous, "overrides": {**previous["overrides"], "disk_bytes": requested}}
+    updated = api(stack, "PUT", user_path + "/quota", cookie=admin, body=body)
+    assert updated.status_code == 200, updated.text
+    stack.cleanup.callback(restore_quota)
+    wait_quota_applied(username)
+    overflow = _run(
+        [
+            "docker",
             "exec",
-            "-T",
-            "worker",
+            f"app-{second_id}",
             "sh",
             "-c",
-            f'cat "$VOLUMES_ROOT/{object_guid(username)}/{first_id}/first.txt"',
-            timeout=30,
-        )
-        assert still.stdout == "one"
-    finally:
-        api(stack, "DELETE", f"/api/apps/{first_id}", cookie=cookie)
-        api(stack, "DELETE", f"/api/apps/{second_id}", cookie=cookie)
+            "dd if=/dev/zero of=/data/big.bin bs=1024 count=256",
+        ],
+        timeout=30,
+    )
+    assert overflow.returncode != 0
+    assert "quota exceeded" in overflow.stderr.lower() or "no space left" in overflow.stderr.lower()
+    after = api(stack, "GET", "/api/me", cookie=cookie, header=None).json()
+    assert int(after["quota"]["used"]["disk_bytes"]) <= requested
+    assert int(after["quota"]["limits"]["disk_bytes"]) == requested
+    still = _compose(
+        "exec",
+        "-T",
+        "worker",
+        "sh",
+        "-c",
+        f'cat "$VOLUMES_ROOT/{object_guid(username)}/{first_id}/first.txt"',
+        timeout=30,
+    )
+    assert still.stdout == "one"
 
 
 def _user_id(username: str) -> str:
@@ -649,54 +648,58 @@ def _user_id(username: str) -> str:
     return found
 
 
-def test_s08_replace_image_keeps_slug() -> None:
-    stack = require_stack()
+def test_s08_replace_image_keeps_slug(stack: Stack) -> None:
     username, password = owner_account()
     cookie = login(stack, username, password)
     first = publish(stack, cookie, web_archive("dump-acceptance-s08a", "s08-old"), "old.tar")
     second = publish(stack, cookie, web_archive("dump-acceptance-s08b", "s08-new"), "new.tar")
     created = create_app(stack, cookie, str(first["id"]), "kept")
     app_id = str(created["id"])
-    try:
-        assert api(stack, "POST", f"/api/apps/{app_id}/start", cookie=cookie).status_code == 200
-        running = wait_runtime(stack, cookie, app_id, "running")
-        assert _run(
-            ["docker", "exec", f"app-{app_id}", "sh", "-c", "printf stay > /data/keep.txt"],
-            timeout=30,
-        ).returncode == 0
-        replaced = api(
-            stack,
-            "PUT",
-            f"/api/apps/{app_id}/image",
-            cookie=cookie,
-            body={"image_id": str(second["id"])},
-        )
-        assert replaced.status_code == 200, replaced.text
-        card = wait_runtime(stack, cookie, app_id, "running")
-        assert card["slug"] == running["slug"]
-        assert card["url"] == running["url"]
-        assert card["id"] == app_id
-        assert card["image_id"] == str(second["id"])
-        assert card["desired_state"] == "running"
-        page = fetch_public(stack, str(card["url"]))
-        assert "s08-new" in page.text
-        read_back = _compose(
-            "exec",
-            "-T",
-            "worker",
-            "sh",
-            "-c",
-            f'cat "$VOLUMES_ROOT/{object_guid(username)}/{app_id}/keep.txt"',
-            timeout=30,
-        )
-        assert read_back.stdout == "stay"
-        assert audit_count("app.image_replaced", app_id) >= 1
-    finally:
-        api(stack, "DELETE", f"/api/apps/{app_id}", cookie=cookie)
+    assert api(stack, "POST", f"/api/apps/{app_id}/start", cookie=cookie).status_code == 200
+    running = wait_runtime(stack, cookie, app_id, "running")
+    assert _run(
+        ["docker", "exec", f"app-{app_id}", "sh", "-c", "printf stay > /data/keep.txt"],
+        timeout=30,
+    ).returncode == 0
+    replaced = api(
+        stack,
+        "PUT",
+        f"/api/apps/{app_id}/image",
+        cookie=cookie,
+        body={"image_id": str(second["id"])},
+    )
+    assert replaced.status_code == 200, replaced.text
+    # The old container can still be running when the replacement is queued.
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        jobs = job_lines(app_id, "app.replace_image")
+        if jobs and jobs[-1].startswith("succeeded|"):
+            break
+        assert not any(row.startswith("failed|") for row in jobs), jobs
+        time.sleep(0.5)
+    else:
+        raise AssertionError("app.replace_image did not finish")
+    card = wait_runtime(stack, cookie, app_id, "running")
+    assert card["slug"] == running["slug"]
+    assert card["url"] == running["url"]
+    assert card["id"] == app_id
+    assert card["image_id"] == str(second["id"])
+    assert card["desired_state"] == "running"
+    wait_public(stack, str(card["url"]), 200, "s08-new")
+    read_back = _compose(
+        "exec",
+        "-T",
+        "worker",
+        "sh",
+        "-c",
+        f'cat "$VOLUMES_ROOT/{object_guid(username)}/{app_id}/keep.txt"',
+        timeout=30,
+    )
+    assert read_back.stdout == "stay"
+    assert audit_count("app.image_replaced", app_id) >= 1
 
 
-def test_s09_five_failures() -> None:
-    stack = require_stack()
+def test_s09_five_failures(stack: Stack) -> None:
     assert stack.env["RESTART_MAX_FAILURES"] == "5"
     assert stack.env["RESTART_WINDOW_SECONDS"] == "300"
     username, password = owner_account()
@@ -704,45 +707,41 @@ def test_s09_five_failures() -> None:
     image = publish(stack, cookie, crash_archive("dump-acceptance-s09"), "crash.tar")
     created = create_app(stack, cookie, str(image["id"]), "crash")
     app_id = str(created["id"])
-    try:
-        assert api(stack, "POST", f"/api/apps/{app_id}/start", cookie=cookie).status_code == 200
-        failed = wait_runtime(stack, cookie, app_id, "failed", timeout=180)
-        assert failed["desired_state"] == "running"
-        gaps = []
-        for line in job_lines(app_id, "app.start"):
-            _status, _, gap = line.partition("|")
-            gaps.append(None if gap == "" else float(gap))
-        assert len(gaps) == 5
-        assert gaps[0] is None
-        for actual, expected in zip(gaps[1:], (1.0, 2.0, 4.0, 8.0), strict=True):
-            assert actual is not None
-            assert abs(actual - expected) < 1.5
-        assert audit_count("app.failed", app_id) >= 1
-        names = app_container_names()
-        start_jobs = len(job_lines(app_id, "app.start"))
-        time.sleep(30)
-        assert app_container_names() == names
-        assert len(job_lines(app_id, "app.start")) == start_jobs
-        assert wait_runtime(stack, cookie, app_id, "failed", timeout=5)["desired_state"] == "running"
-        restarted = api(stack, "POST", f"/api/apps/{app_id}/restart", cookie=cookie)
-        assert restarted.status_code == 200, restarted.text
-        deadline = time.monotonic() + 60
-        seen = False
-        while time.monotonic() < deadline:
-            if any(line.startswith("succeeded") or line.startswith("running") or line.startswith("pending") for line in job_lines(app_id, "app.restart")):
-                seen = True
-                break
-            time.sleep(0.5)
-        assert seen
-        assert audit_count("app.restart_requested", app_id) >= 1
-        assert _run(["docker", "inspect", f"app-{app_id}"], timeout=20).returncode == 0
-    finally:
-        api(stack, "POST", f"/api/apps/{app_id}/stop", cookie=cookie)
-        api(stack, "DELETE", f"/api/apps/{app_id}", cookie=cookie)
+    assert api(stack, "POST", f"/api/apps/{app_id}/start", cookie=cookie).status_code == 200
+    failed = wait_runtime(stack, cookie, app_id, "failed", timeout=180)
+    assert failed["desired_state"] == "running"
+    gaps = []
+    for line in job_lines(app_id, "app.start"):
+        _status, _, gap = line.partition("|")
+        gaps.append(None if gap == "" else float(gap))
+    assert len(gaps) == 5
+    assert gaps[0] is None
+    for actual, expected in zip(gaps[1:], (1.0, 2.0, 4.0, 8.0), strict=True):
+        assert actual is not None
+        assert abs(actual - expected) < 1.5
+    assert audit_count("app.failed", app_id) >= 1
+    names = app_container_names()
+    start_jobs = len(job_lines(app_id, "app.start"))
+    time.sleep(30)
+    assert app_container_names() == names
+    assert len(job_lines(app_id, "app.start")) == start_jobs
+    assert wait_runtime(stack, cookie, app_id, "failed", timeout=5)["desired_state"] == "running"
+    previous_id = inspect_container(f"app-{app_id}")["Id"]
+    restarted = api(stack, "POST", f"/api/apps/{app_id}/restart", cookie=cookie)
+    assert restarted.status_code == 200, restarted.text
+    deadline = time.monotonic() + 60
+    seen = False
+    while time.monotonic() < deadline:
+        if any(line.startswith("succeeded|") for line in job_lines(app_id, "app.restart")):
+            seen = True
+            break
+        time.sleep(0.5)
+    assert seen
+    assert audit_count("app.restart_requested", app_id) >= 1
+    assert inspect_container(f"app-{app_id}")["Id"] != previous_id
 
 
-def test_s11_admin_stop_cannot_start() -> None:
-    stack = require_stack()
+def test_s11_admin_stop_cannot_start(stack: Stack) -> None:
     username, password = owner_account()
     admin_name, admin_password = admin_account()
     owner = login(stack, username, password)
@@ -750,31 +749,27 @@ def test_s11_admin_stop_cannot_start() -> None:
     image = publish(stack, owner, web_archive("dump-acceptance-s11", "s11-marker"), "s11.tar")
     created = create_app(stack, owner, str(image["id"]), "owned")
     app_id = str(created["id"])
-    try:
-        assert api(stack, "POST", f"/api/apps/{app_id}/start", cookie=owner).status_code == 200
-        wait_runtime(stack, owner, app_id, "running")
-        stopped = api(stack, "POST", f"/api/admin/apps/{app_id}/stop", cookie=admin)
-        assert stopped.status_code == 200, stopped.text
-        card = wait_runtime(stack, owner, app_id, "exited")
-        assert card["desired_state"] == "stopped"
-        assert inspect_container(f"app-{app_id}")["State"]["Status"] != "running"
-        assert audit_count("admin.app_stopped", app_id) >= 1
-        starts = len(job_lines(app_id, "app.start"))
-        hidden = api(stack, "POST", f"/api/apps/{app_id}/start", cookie=admin)
-        assert hidden.status_code == 404
-        assert hidden.json()["error"]["code"] == "not_found"
-        assert api(stack, "GET", f"/api/apps/{app_id}", cookie=owner, header=None).json()["desired_state"] == "stopped"
-        assert len(job_lines(app_id, "app.start")) == starts
-        missing = api(stack, "POST", f"/api/admin/apps/{app_id}/start", cookie=admin)
-        assert missing.status_code == 404
-        assert api(stack, "GET", f"/api/apps/{app_id}", cookie=owner, header=None).json()["desired_state"] == "stopped"
-        assert len(job_lines(app_id, "app.start")) == starts
-    finally:
-        api(stack, "DELETE", f"/api/apps/{app_id}", cookie=owner)
+    assert api(stack, "POST", f"/api/apps/{app_id}/start", cookie=owner).status_code == 200
+    wait_runtime(stack, owner, app_id, "running")
+    stopped = api(stack, "POST", f"/api/admin/apps/{app_id}/stop", cookie=admin)
+    assert stopped.status_code == 200, stopped.text
+    card = wait_runtime(stack, owner, app_id, "exited")
+    assert card["desired_state"] == "stopped"
+    assert inspect_container(f"app-{app_id}")["State"]["Status"] != "running"
+    assert audit_count("admin.app_stopped", app_id) >= 1
+    starts = len(job_lines(app_id, "app.start"))
+    hidden = api(stack, "POST", f"/api/apps/{app_id}/start", cookie=admin)
+    assert hidden.status_code == 404
+    assert hidden.json()["error"]["code"] == "not_found"
+    assert api(stack, "GET", f"/api/apps/{app_id}", cookie=owner, header=None).json()["desired_state"] == "stopped"
+    assert len(job_lines(app_id, "app.start")) == starts
+    missing = api(stack, "POST", f"/api/admin/apps/{app_id}/start", cookie=admin)
+    assert missing.status_code == 404
+    assert api(stack, "GET", f"/api/apps/{app_id}", cookie=owner, header=None).json()["desired_state"] == "stopped"
+    assert len(job_lines(app_id, "app.start")) == starts
 
 
-def test_s15_distinct_mounts() -> None:
-    stack = require_stack()
+def test_s15_distinct_mounts(stack: Stack) -> None:
     username, password = owner_account()
     cookie = login(stack, username, password)
     image = publish(stack, cookie, web_archive("dump-acceptance-s15", "s15-marker"), "s15.tar")
@@ -782,35 +777,30 @@ def test_s15_distinct_mounts() -> None:
     second = create_app(stack, cookie, str(image["id"]), "two")
     first_id = str(first["id"])
     second_id = str(second["id"])
-    try:
-        assert api(stack, "POST", f"/api/apps/{first_id}/start", cookie=cookie).status_code == 200
-        assert api(stack, "POST", f"/api/apps/{second_id}/start", cookie=cookie).status_code == 200
-        wait_runtime(stack, cookie, first_id, "running")
-        wait_runtime(stack, cookie, second_id, "running")
-        guid = object_guid(username)
-        left = inspect_container(f"app-{first_id}")
-        right = inspect_container(f"app-{second_id}")
-        assert_container_limits(stack, left, guid, first_id)
-        assert_container_limits(stack, right, guid, second_id)
-        left_source = str(left["Mounts"][0]["Source"]).replace("\\", "/").rstrip("/")
-        right_source = str(right["Mounts"][0]["Source"]).replace("\\", "/").rstrip("/")
-        assert left_source != right_source
-        user_root = stack.env["VOLUMES_ROOT"].rstrip("/") + "/" + guid
-        assert left_source != user_root
-        assert right_source != user_root
-        assert not left_source.endswith("/" + second_id)
-        assert not right_source.endswith("/" + first_id)
-    finally:
-        api(stack, "DELETE", f"/api/apps/{first_id}", cookie=cookie)
-        api(stack, "DELETE", f"/api/apps/{second_id}", cookie=cookie)
+    assert api(stack, "POST", f"/api/apps/{first_id}/start", cookie=cookie).status_code == 200
+    assert api(stack, "POST", f"/api/apps/{second_id}/start", cookie=cookie).status_code == 200
+    wait_runtime(stack, cookie, first_id, "running")
+    wait_runtime(stack, cookie, second_id, "running")
+    guid = object_guid(username)
+    left = inspect_container(f"app-{first_id}")
+    right = inspect_container(f"app-{second_id}")
+    assert_container_limits(stack, left, guid, first_id)
+    assert_container_limits(stack, right, guid, second_id)
+    left_source = str(left["Mounts"][0]["Source"]).replace("\\", "/").rstrip("/")
+    right_source = str(right["Mounts"][0]["Source"]).replace("\\", "/").rstrip("/")
+    assert left_source != right_source
+    user_root = stack.env["VOLUMES_ROOT"].rstrip("/") + "/" + guid
+    assert left_source != user_root
+    assert right_source != user_root
+    assert not left_source.endswith("/" + second_id)
+    assert not right_source.endswith("/" + first_id)
 
 
-def test_s16_nginx_test_keeps_config() -> None:
-    stack = require_stack()
+def test_s16_nginx_test_keeps_config(stack: Stack) -> None:
     before = httpx.get(stack.base + "/", timeout=15)
     assert before.status_code == 200
     remembered = (before.status_code, before.content)
-    broken = "zz-acceptance-broken.conf"
+    broken = f"zz-acceptance-{uuid4().hex}.conf"
     try:
         written = _compose(
             "exec",
@@ -823,13 +813,20 @@ def test_s16_nginx_test_keeps_config() -> None:
             timeout=30,
         )
         assert written.returncode == 0, written.stderr
-        inserted = psql(
-            "INSERT INTO jobs (id, kind, status, attempts, object_id, payload, created_at, updated_at) "
-            "VALUES (gen_random_uuid(), 'nginx.reload', 'pending', 0, NULL, '{}'::jsonb, now(), now()) "
-            "RETURNING id::text"
-        )
-        UUID(inserted)
+        # A previous deletion or the route reconciler can already own the reload slot.
         deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            inserted = psql(
+                "INSERT INTO jobs (id, kind, status, attempts, object_id, payload, created_at, updated_at) "
+                "VALUES (gen_random_uuid(), 'nginx.reload', 'pending', 0, NULL, '{}'::jsonb, now(), now()) "
+                "ON CONFLICT DO NOTHING RETURNING id::text"
+            )
+            if inserted:
+                UUID(inserted)
+                break
+            time.sleep(0.5)
+        else:
+            raise AssertionError("nginx.reload slot did not become free")
         status = ""
         error = ""
         while time.monotonic() < deadline:
@@ -839,11 +836,11 @@ def test_s16_nginx_test_keeps_config() -> None:
                 break
             time.sleep(0.5)
         assert status == "failed"
-        assert error != ""
+        assert broken in error, error
         after = httpx.get(stack.base + "/", timeout=15)
         assert (after.status_code, after.content) == remembered
     finally:
-        _compose(
+        removed = _compose(
             "exec",
             "-T",
             "nginx",
@@ -852,3 +849,6 @@ def test_s16_nginx_test_keeps_config() -> None:
             f'rm -f "$NGINX_APPS_DIR/{broken}"',
             timeout=30,
         )
+        assert removed.returncode == 0, removed.stderr
+        checked = _compose("exec", "-T", "nginx", "nginx", "-t")
+        assert checked.returncode == 0, checked.stderr

@@ -16,7 +16,7 @@ function argument(name) {
   return process.argv[index + 1];
 }
 
-function websocketUrl(origin, appId, token) {
+function websocketUrl(origin, appId) {
   const base = origin.replace(/\/$/, "");
   if (!/^https?:\/\//.test(base)) {
     process.stderr.write("Адрес кабинета должен начинаться с http:// или https://\n");
@@ -24,15 +24,14 @@ function websocketUrl(origin, appId, token) {
   }
   const wsOrigin = base.replace(/^http/, "ws");
   const app = encodeURIComponent(appId);
-  const query = encodeURIComponent(token);
-  return `${wsOrigin}/api/apps/${app}/database/tunnel/ws?token=${query}`;
+  return `${wsOrigin}/api/apps/${app}/database/tunnel/ws`;
 }
 
 function bridge(socket, target) {
   const pending = [];
   let buffered = 0;
   let opened = false;
-  const ws = new WebSocket(target);
+  const ws = new WebSocket(target, `polygon.${token}`);
   ws.binaryType = "arraybuffer";
 
   const fail = () => {
@@ -85,10 +84,15 @@ function bridge(socket, target) {
   });
 }
 
+if (typeof WebSocket === "undefined") {
+  process.stderr.write("Для туннеля нужен Node.js 22 или новее.\n");
+  process.exit(1);
+}
+
 const origin = argument("url");
 const appId = argument("app");
 const token = argument("token");
-const target = websocketUrl(origin, appId, token);
+const target = websocketUrl(origin, appId);
 const server = net.createServer((socket) => {
   socket.setNoDelay(true);
   bridge(socket, target);

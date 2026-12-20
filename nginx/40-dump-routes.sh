@@ -1,5 +1,5 @@
 #!/bin/sh
-# Replace only __NGINX_APPS_DIR__. Do not run envsubst over nginx.conf: $host must stay.
+# Do not run envsubst over nginx.conf: $host must stay.
 set -eu
 
 if [ -z "${NGINX_APPS_DIR:-}" ]; then
@@ -22,8 +22,16 @@ case "$NGINX_APPS_DIR" in
     ;;
 esac
 
+# A browser preconnect can keep a retiring worker's stopped route alive.
+# Limit only the wait for request headers on local installations.
+header_timeout=""
+case "${CABINET_DOMAIN:-}" in
+  localhost|127.0.0.1|::1) header_timeout="client_header_timeout 2s;" ;;
+esac
+
 tmp="$(mktemp)"
-sed "s#__NGINX_APPS_DIR__#${NGINX_APPS_DIR}#g" /etc/nginx/nginx.conf > "$tmp"
+sed -e "s#__NGINX_APPS_DIR__#${NGINX_APPS_DIR}#g" \
+    -e "s|# __LOCAL_HEADER_TIMEOUT__|$header_timeout|" /etc/nginx/nginx.conf > "$tmp"
 cat "$tmp" > /etc/nginx/nginx.conf
 rm -f "$tmp"
 

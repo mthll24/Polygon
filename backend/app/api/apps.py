@@ -11,10 +11,12 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from app.auth.cookies import COOKIE_NAME
-from app.runtime.app_database import open_sqlite_snapshot, read_app_database
+from app.runtime.app_database import read_app_database
 from app.runtime.dashboard import configure, monitoring
+from app.runtime.database_files import download_snapshot, postgres_password
 from app.runtime.db_tunnel import issue_database_tunnel, serve_database_socket
 from app.runtime.logs import LogsUnavailable
+from app.runtime.pg_gateway import gateway
 from app.runtime.service import (
     AppFailed,
     admin_delete_app,
@@ -78,9 +80,9 @@ def get_app_database(app_id: str, request: Request) -> JSONResponse:
 
 
 @router.get("/api/apps/{app_id}/database/download")
-def download_app_database(app_id: str, request: Request) -> Response:
+def download_app_database(app_id: str, request: Request, index: int | None = None) -> Response:
     try:
-        prefix, snapshot = open_sqlite_snapshot(_session_id(request), app_id)
+        prefix, snapshot, size = download_snapshot(_session_id(request), app_id, index)
     except AppFailed as exc:
         return _error(exc)
     headers = {
@@ -88,8 +90,8 @@ def download_app_database(app_id: str, request: Request) -> Response:
         "X-Content-Type-Options": "nosniff",
         "Content-Disposition": f'attachment; filename="{UUID(app_id)}.sqlite"',
     }
-    if snapshot.length is not None:
-        headers["Content-Length"] = str(snapshot.length + len(prefix))
+    if size is not None:
+        headers["Content-Length"] = str(size)
 
     def chunks():
         with snapshot:
@@ -104,15 +106,34 @@ def download_app_database(app_id: str, request: Request) -> Response:
     )
 
 
+@router.api_route("/api/apps/{app_id}/database/connection", methods=["GET", "POST", "DELETE"])
+async def database_connection(app_id: str, request: Request, index: int | None = None) -> JSONResponse:
+    try:
+        result = await gateway.access(_session_id(request), app_id, index, request.method)
+    except AppFailed as exc:
+        return _error(exc)
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/api/apps/{app_id}/database/password")
+def post_database_password(app_id: str, request: Request, index: int) -> JSONResponse:
+    response = _call(lambda: postgres_password(_session_id(request), app_id, index))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @router.post("/api/apps/{app_id}/database/tunnel")
-def post_database_tunnel(app_id: str, request: Request) -> JSONResponse:
+def post_database_tunnel(app_id: str, request: Request, index: int | None = None) -> JSONResponse:
     return _call(
-        lambda: issue_database_tunnel(_session_id(request), app_id, _origin(request)),
+        lambda: issue_database_tunnel(_session_id(request), app_id, _origin(request), index),
     )
 
 
 @router.websocket("/api/apps/{app_id}/database/tunnel/ws")
 async def database_tunnel_socket(websocket: WebSocket, app_id: str, token: str = "") -> None:
+    protocol = websocket.headers.get("sec-websocket-protocol", "")
+    if protocol.startswith("polygon.") and "," not in protocol:
+        token = protocol.removeprefix("polygon.")
     await serve_database_socket(websocket, app_id, token)
 
 

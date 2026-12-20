@@ -24,8 +24,9 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from app.config import load_settings
 from app.db import bound_session
-from app.runtime.app_database import read_app_database
+from app.runtime.app_database import engine_name, read_app_database, selected_entry
 from app.runtime.containers import container_name
+from app.runtime.database_worker import relay_loopback, send_file
 from app.runtime.models import App
 from app.runtime.service import AppFailed, get_app
 from app.worker_health import progress
@@ -157,13 +158,18 @@ def issue_database_tunnel(
     session_id: UUID | None,
     app_id: str,
     origin: str,
+    index: int | None = None,
 ) -> dict[str, object]:
     """Токен владельца запущенной базы postgres или mysql."""
 
     card = get_app(session_id, app_id)
     if card.get("runtime_status") != "running":
         raise AppFailed(409, "conflict", NOT_RUNNING_MESSAGE)
-    spec = tunnel_spec(read_app_database(session_id, app_id))
+    document = read_app_database(session_id, app_id)
+    if index is not None:
+        entry = selected_entry(document, index)
+        document = {"present": True, "engine": engine_name(entry), "listen_port": entry.get("port")}
+    spec = tunnel_spec(document)
     if spec is None:
         raise AppFailed(409, "conflict", TUNNEL_ONLY_MESSAGE)
     canonical = canonical_app_id(str(card.get("id", "")))
@@ -187,14 +193,14 @@ def canonical_app_id(value: str) -> str | None:
         return None
 
 
-def connect_worker(app_id: str, port: int) -> socket.socket:
+def connect_worker(app_id: str, **params: object) -> socket.socket:
     """Открыть внутренний канал воркера и передать секрет платформы первой строкой."""
 
     sock = socket.create_connection((WORKER_HOST, TUNNEL_PORT), timeout=5)
     payload = {
         "secret": load_settings().session_secret,
         "app_id": app_id,
-        "port": port,
+        **params,
     }
     sock.sendall(json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n")
     sock.settimeout(None)
@@ -251,10 +257,11 @@ async def serve_database_socket(websocket: WebSocket, app_id: str, token: str) -
             release_grant(grant.token)
         await _reject(websocket)
         return
-    await websocket.accept()
+    protocol = websocket.headers.get("sec-websocket-protocol")
+    await websocket.accept(subprotocol=protocol if protocol == f"polygon.{token}" else None)
     sock: socket.socket | None = None
     try:
-        sock = await asyncio.to_thread(connect_worker, grant.app_id, grant.listen_port)
+        sock = await asyncio.to_thread(connect_worker, grant.app_id, port=grant.listen_port)
         await _splice_websocket(websocket, sock, grant.expires_at)
     except OSError:
         await _close_websocket(websocket)
@@ -330,9 +337,17 @@ def _handle_tunnel(connection: socket.socket, secret: str, dial: Dial) -> None:
         canonical = canonical_app_id(app_id)
         if canonical is None:
             return
+        if "operation" in payload:
+            connection.settimeout(30)
+            send_file(connection, canonical, payload)
+            return
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             return
-        remote = dial(canonical, port)
+        try:
+            remote = dial(canonical, port)
+        except ConnectionRefusedError:
+            relay_loopback(connection, canonical, port, rest)
+            return
         _nodelay(connection)
         _nodelay(remote)
         connection.settimeout(None)

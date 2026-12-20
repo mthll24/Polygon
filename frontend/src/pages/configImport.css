@@ -1,0 +1,94 @@
+.config-import, .config-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+.config-drop {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 10px;
+  color: var(--text-secondary);
+  border: 1px dashed var(--border-hairline);
+  border-radius: 10px;
+  background: #ffffff03;
+}
+.config-drop.is-dragging {
+  border-color: var(--accent-signal);
+  background: #50c8ff12;
+}
+.config-drop .btn svg, .config-source svg {
+  color: var(--accent-signal);
+  flex: none;
+}
+.config-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.config-preview .config-pair {
+  align-items: start;
+}
+.config-summary {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+.config-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-hairline);
+}
+.config-entry small { display: block; }
+.config-databases { overflow-wrap: anywhere; }
+.config-databases .config-entry { font-size: 14px; padding-block: 8px; }
+.config-preview .config-entry small.config-changed { color: #f9c55c; }
+.config-preview .config-entry small.config-added { color: var(--accent-signal); }
+.config-preview .config-switch {
+  padding-block: 6px;
+  font-size: 14px;
+}
+.config-preview .config-switch input { flex: none; }
+.env-value.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+  align-items: start;
+}
+.env-value small { grid-column: 1 / -1; }
+.env-value.field textarea {
+  resize: vertical;
+  font: inherit;
+  line-height: 20px;
+}
+.env-value.field :is(input,textarea) {
+  min-width: 0;
+  width: 100%;
+}
+.env-value.field .btn.square { min-width: 38px; min-height: 38px; }
+.config-edit .config-env {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto;
+}
+@media (max-width: 480px) {
+  .config-entry, .config-edit .config-env { grid-template-columns: minmax(0, 1fr) auto; }
+  .config-entry > * { grid-column: 1 / -1; }
+  .config-entry > div:first-child { display: flex; justify-content: space-between; gap: 8px; }
+  .config-entry > div:first-child small { flex-shrink: 0; max-width: 55%; }
+  .config-edit .config-env .env-value input { grid-column: 1; }
+  .config-drop { justify-content: center; }
+  .config-drop .btn { width: 100%; }
+  .config-preview + .dialog-actions .btn { flex: 1 1 auto; }
+}
+@media (max-width: 768px), (pointer: coarse) {
+  .env-value.field :is(input,textarea), .env-value.field .btn.square { min-height: 44px; }
+  .env-value.field .btn.square { min-width: 44px; }
+  .config-preview + .dialog-actions .btn, .config-preview .config-pair input { min-height: 44px; }
+}

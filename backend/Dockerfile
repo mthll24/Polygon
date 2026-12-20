@@ -6,7 +6,7 @@ RUN if [ -n "$PROXY" ]; then \
         export http_proxy="$PROXY" https_proxy="$PROXY" no_proxy="localhost,127.0.0.1"; \
     fi \
     && apt-get update \
-    && apt-get install -y --no-install-recommends skopeo xfsprogs \
+    && apt-get install -y --no-install-recommends skopeo xfsprogs openssl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

@@ -5,6 +5,7 @@ annotated-types==0.8.0
 anyio==4.16.0
 argon2-cffi==25.1.0
 argon2-cffi-bindings==26.2.0
+asn1crypto==1.5.1
 certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
@@ -24,6 +25,7 @@ pycparser==3.12
 pydantic==2.14.4
 pydantic_core==2.50.5
 requests==2.34.2
+scramp==1.5.0
 SQLAlchemy==2.1.10
 starlette==1.10.0
 typing_extensions==4.16.0

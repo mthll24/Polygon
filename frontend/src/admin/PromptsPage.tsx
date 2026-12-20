@@ -1,15 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
 import { errorText } from "../api/errors";
 import { getPrompt, promptNames, savePrompt, type ImagePrompt, type PromptName } from "../api/resources";
 import { Copy, Retry } from "../layout/Controls";
 import { RackButton } from "../layout/Rack";
-import { cabinetPaths } from "../paths";
 
 const titles = { preflight: "Проверка приложения", pack: "Упаковка приложения" };
 
 function PromptEditor({ name }: { name: PromptName }) {
-  const navigate = useNavigate();
   const [current, setCurrent] = useState<ImagePrompt | null>(null);
   const [draft, setDraft] = useState("");
   const [reload, setReload] = useState(0);
@@ -27,8 +24,6 @@ function PromptEditor({ name }: { name: PromptName }) {
         setCurrent(result.data);
         setDraft(result.data.content);
         setConflict(false);
-      } else if (result.status === 401) {
-        navigate(cabinetPaths.login, { replace: true });
       } else {
         setError(errorText(result.status, result.body));
       }
@@ -36,7 +31,7 @@ function PromptEditor({ name }: { name: PromptName }) {
       if (active) setError("Не удалось загрузить промт");
     });
     return () => { active = false; };
-  }, [name, reload, navigate]);
+  }, [name, reload]);
 
   const changed = current !== null && draft !== current.content;
   const canSave = changed && !!draft.trim() && !saving && !conflict;
@@ -51,8 +46,6 @@ function PromptEditor({ name }: { name: PromptName }) {
         setCurrent(result.data);
         setDraft(result.data.content);
         setSaved(true);
-      } else if (result.status === 401) {
-        navigate(cabinetPaths.login, { replace: true });
       } else {
         setConflict(result.status === 409);
         setError(errorText(result.status, result.body));

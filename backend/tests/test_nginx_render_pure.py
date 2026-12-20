@@ -205,6 +205,16 @@ def test_e6_02() -> None:
     _assert_slug_only_in_server_name(text, "notes")
 
 
+def test_local_demo_alias_uses_the_same_running_and_stopped_routes() -> None:
+    demo = {"apps_domain": "apps-corp.example", "tls_mode": "off"}
+    for running in (True, False):
+        text = _render(**demo, cabinet_domain="localhost", running=running)
+        assert _server_name(text) == "notes.apps-corp.example notes.localhost"
+    assert _server_name(_render(**demo, cabinet_domain="notes.localhost")) == "notes.apps-corp.example"
+    assert _server_name(_render(apps_domain="apps-corp.example")) == "notes.apps-corp.example"
+    assert _server_name(_render(tls_mode="off")) == "notes.apps.example.test"
+
+
 def test_e6_04() -> None:
     running_on = _render(running=True, tls_mode="on")
     assert "listen 443 ssl;" in running_on

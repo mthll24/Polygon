@@ -11,6 +11,7 @@ from app.db import bound_session, db_now
 from app.jobs import enqueue_once
 from app.quotas.models import Job
 from app.quotas.service import format_created_at
+from app.runtime.database_metadata import validate_databases
 from app.runtime.failure_text import visible_failure_message
 from app.runtime.folders import checked_mounts, replace_connections
 from app.runtime.models import AppSample
@@ -119,6 +120,7 @@ def configure(session_id: UUID | None, app_id: str, payload: object) -> dict:
         "container_port": _port,
         "data_path": _data_path,
         "env": _env,
+        "databases": validate_databases,
         "health_path": health_path,
         "auto_restart": bool,
     }

@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { onSessionExpired } from "../api/client";
 import { getMe, type ApiResult } from "../api/resources";
 import type { Me } from "../api/types";
 
@@ -92,6 +93,12 @@ export function CabinetSessionProvider({ children }: { children: ReactNode }) {
     ticket.current += 1;
     setSession(LOGGED_OUT);
   }, []);
+
+  // Register before protected pages start their requests in passive effects.
+  const username = session.me?.username;
+  useLayoutEffect(() => {
+    if (username !== undefined) return onSessionExpired(clear);
+  }, [clear, username]);
 
   useEffect(() => {
     void reload();

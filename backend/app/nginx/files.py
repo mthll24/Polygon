@@ -94,6 +94,11 @@ def sync_directive(root: Path, limit: int) -> None:
     atomic_write(root, DIRECTIVE_NAME, text)
 
 
+def _fingerprint_line(path: Path) -> str:
+    info = path.stat()
+    return f"{path.name}\t{info.st_size}\t{info.st_mtime_ns}"
+
+
 def directory_fingerprint(root: Path) -> str:
     """Имя, размер и mtime файлов каталога, кроме ``.reload-ok`` и ``*.conf.part``."""
 
@@ -106,8 +111,7 @@ def directory_fingerprint(root: Path) -> str:
         name = path.name
         if name == RELOAD_OK or name.endswith(".conf.part"):
             continue
-        info = path.stat()
-        lines.append(f"{name}\t{info.st_size}\t{info.st_mtime_ns}")
+        lines.append(_fingerprint_line(path))
     lines.sort()
     return "\n".join(lines)
 
@@ -117,6 +121,27 @@ def read_reload_ok(root: Path) -> str | None:
     if not path.is_file():
         return None
     return path.read_text(encoding="utf-8")
+
+
+def pending_routes(app_ids: list[UUID]) -> set[UUID]:
+    """Сравнить только маршруты запускаемых приложений с последней загрузкой nginx."""
+    root = configured_root()
+    if not app_ids or root is None:
+        return set()
+    try:
+        loaded = set((read_reload_ok(root) or "").splitlines())
+    except (OSError, UnicodeError):
+        return set(app_ids)
+    pending = set()
+    for app_id in app_ids:
+        path = root / conf_name(app_id)
+        try:
+            # Пока воркер ещё не заменил заглушку, её отпечаток тоже совпадает.
+            if _fingerprint_line(path) not in loaded or "return 503;" in path.read_text(encoding="utf-8"):
+                pending.add(app_id)
+        except (OSError, UnicodeError):
+            pending.add(app_id)
+    return pending
 
 
 def write_reload_ok(root: Path, fingerprint: str) -> None:

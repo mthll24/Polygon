@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-import urllib.error
 import urllib.request
 from pathlib import Path
 
 import pytest
+
+from tests.support.compose import published_url
 
 try:
     import yaml
@@ -220,23 +221,6 @@ def has_docker_socket(service: dict) -> bool:
     return "docker.sock" in blob
 
 
-def _docker_available() -> bool:
-    docker = shutil.which("docker")
-    if docker is None:
-        return False
-    try:
-        completed = subprocess.run(
-            [docker, "info"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return completed.returncode == 0
-
-
 def test_e1_01() -> None:
     env = parse_env(ENV_EXAMPLE.read_text(encoding="utf-8"))
     assert set(env) == set(CONTRACT_NAMES)
@@ -281,7 +265,10 @@ def test_e1_07() -> None:
     assert registry_ports == [
         {"host_ip": "127.0.0.1", "published": "5000", "target": "5000"}
     ]
-    for name in ("postgres", "migrate", "api", "worker"):
+    assert port_bindings(services["api"]) == [
+        {"host_ip": "127.0.0.1", "published": "15432", "target": "15432"}
+    ]
+    for name in ("postgres", "migrate", "worker"):
         assert port_bindings(services[name]) == [], name
     nginx_ports = port_bindings(services["nginx"])
     assert nginx_ports
@@ -403,23 +390,13 @@ def test_e1_08() -> None:
         if "proxy_pass" in line:
             assert "registry" not in line.lower()
 
-    if not _docker_available():
-        pytest.skip("docker is unavailable; live HTTP check of the cabinet skipped")
-
-    published = port_bindings(load_compose()["services"]["nginx"])[0]["published"]
-    base = f"http://127.0.0.1:{published}"
-    try:
-        with urllib.request.urlopen(f"{base}/", timeout=3) as response:
-            page_status = response.status
-            page = response.read().decode("utf-8", errors="replace")
-        with urllib.request.urlopen(f"{base}/api/health", timeout=3) as response:
-            health_status = response.status
-            health = response.read().decode("utf-8", errors="replace")
-    except (urllib.error.URLError, TimeoutError, OSError):
-        pytest.skip(
-            "docker is available but the cabinet is not running; "
-            "live HTTP check of / and /api/health skipped"
-        )
+    base = published_url("nginx", 80)
+    with urllib.request.urlopen(f"{base}/", timeout=3) as response:
+        page_status = response.status
+        page = response.read().decode("utf-8", errors="replace")
+    with urllib.request.urlopen(f"{base}/api/health", timeout=3) as response:
+        health_status = response.status
+        health = response.read().decode("utf-8", errors="replace")
 
     assert page_status == 200
     assert "Платформа" in page

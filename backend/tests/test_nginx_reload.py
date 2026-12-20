@@ -71,6 +71,7 @@ def test_e6_16_exec_failure_is_temporary_until_the_third_attempt(lab: Lab) -> No
     with Session(lab.engine) as db:
         row = db.get(Job, first.id)
         assert row is not None
+        assert row.run_after == row.updated_at + timedelta(seconds=2)
         row.status = "running"
         row.attempts = 3
         db.commit()

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { errorText } from "../api/errors";
 import { listSharedFolders } from "../api/resources";
 import type { AppFolder, FolderLink, SharedFolder } from "../api/types";
+import { IconButton } from "../layout/Controls";
 import { RackButton } from "../layout/Rack";
 
 export function FolderSummary({ folders }: { folders: AppFolder[] }) {
@@ -86,8 +87,12 @@ export function FolderEditor({ rows, onChange, dataPath, disabled }: Props) {
             </option>)}
           </select>
         </label>
-        <button type="button" className="btn" disabled={disabled} aria-label={"Убрать папку " + (index + 1)}
-          onClick={() => onChange(rows.filter((_, i) => i !== index))}>Убрать</button>
+        <IconButton
+          code="DEL"
+          label={"Убрать папку " + (index + 1)}
+          disabled={disabled}
+          onClick={() => onChange(rows.filter((_, i) => i !== index))}
+        />
         <label className="field">Путь в приложении
           <input spellCheck={false} aria-label={"Путь в приложении " + (index + 1)} disabled={disabled}
             maxLength={71} value={row.target} onChange={e => patch({ target: e.target.value })} />

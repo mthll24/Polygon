@@ -1,6 +1,6 @@
 import { bytes, cpu, Icon, Modal, Value } from "./Controls";
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
-import { Link, NavLink, useLocation, useNavigate } from "react-router";
+import { Link, NavLink, useLocation } from "react-router";
 import type { Me } from "../api/types";
 import { CabinetBot } from "../brand/CabinetBot";
 import { deleteSession } from "../api/resources";
@@ -236,13 +236,6 @@ export function QuotaRack({ me }: { me: Me }) {
             </div>
           );
         })}
-        <div className="meter-card">
-          <div>
-            <span>Объём всех образов</span>
-          </div>
-          <strong>{bytes(u.image_bytes)}</strong>
-          <span>До {bytes(l.max_image_bytes)} на файл</span>
-        </div>
       </div>
       <button
         className="more-resources"
@@ -356,7 +349,6 @@ export function CabinetRail({ me, isAdmin }: { me: Me; isAdmin: boolean }) {
   const { pathname } = useLocation();
   const [profile, setProfile] = useState(false);
   const onAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
-  const navigate = useNavigate();
   const { clear } = useCabinetSessionActions();
 
   async function onLogout(): Promise<void> {
@@ -364,7 +356,6 @@ export function CabinetRail({ me, isAdmin }: { me: Me; isAdmin: boolean }) {
       await deleteSession();
     } finally {
       clear();
-      navigate(cabinetPaths.login, { replace: true });
     }
   }
 

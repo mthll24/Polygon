@@ -1,0 +1,135 @@
+.image-prompts {
+  container: prompts / inline-size;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.prompt-intro,
+.prompt-action {
+  grid-column: span 2;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 21px 22px;
+  color: var(--text-primary);
+}
+
+.prompt-intro {
+  background: radial-gradient(ellipse 75% 170% at 0% 50%, #50c8ff12, transparent);
+}
+
+.prompt-intro > svg {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--accent-signal);
+  stroke-width: 1.6;
+}
+.prompt-intro h2 { margin: 0; }
+.prompt-intro p,
+.prompt-content > span {
+  display: block;
+  margin-top: 3px;
+  font: 400 13px/1.45 var(--font-sans);
+  color: var(--text-secondary);
+  text-wrap: balance;
+}
+
+.prompt-action {
+  position: relative;
+  background: transparent;
+  border: 0;
+  text-align: left;
+  touch-action: manipulation;
+}
+.prompt-action::before {
+  content: "";
+  position: absolute;
+  inset: 18px auto 18px 0;
+  border-left: var(--line);
+}
+.prompt-action > svg {
+  flex: none;
+  width: 23px;
+  height: 23px;
+  color: var(--accent-signal);
+}
+.prompt-content strong { font-size: 15px; font-weight: 600; }
+
+.prompt-copy {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-left: auto;
+  height: 36px;
+  width: 138px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: var(--line);
+  font: 550 13px/1 var(--font-sans);
+}
+.prompt-symbol { display: grid; }
+.prompt-symbol svg { grid-area: 1 / 1; }
+.prompt-symbol svg:last-child,
+.prompt-action[data-copied=true] .prompt-symbol svg:first-child {
+  opacity: 0;
+  transform: scale(.92);
+}
+.prompt-action[data-copied=true] .prompt-symbol svg:last-child {
+  opacity: 1;
+  transform: none;
+}
+.prompt-action[aria-disabled=true] { cursor: progress; }
+.prompt-action[aria-busy=true] .prompt-copy { color: var(--accent-signal); }
+.prompt-action[data-copied=true] .prompt-copy {
+  color: var(--status-ok, #077b59);
+  border-color: color-mix(in srgb, currentColor 35%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+html[data-theme="frosted"] .image-prompts .prompt-action:focus-visible {
+  border-radius: 11px;
+  outline-offset: -4px;
+}
+.image-prompts > [role=alert] {
+  grid-column: 1 / -1;
+  padding: 10px 20px;
+  border-top: var(--line);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .prompt-action[aria-disabled=false]:hover { background: var(--hover-row, var(--bg-subtle)); }
+  .prompt-action[aria-disabled=false][data-copied=false]:hover .prompt-copy {
+    color: var(--accent-signal);
+    background: var(--accent-signal-bg);
+    border-color: color-mix(in srgb, currentColor 36%, transparent);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .prompt-action:not(:focus-visible) { transition: background-color 140ms ease; }
+  .prompt-action:not(:focus-visible) .prompt-copy {
+    transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease, transform 120ms cubic-bezier(.23, 1, .32, 1);
+  }
+  .prompt-action:not(:focus-visible) .prompt-symbol svg {
+    transition: opacity 120ms ease, transform 150ms cubic-bezier(.23, 1, .32, 1);
+  }
+  .prompt-action[aria-disabled=false]:not(:focus-visible):active .prompt-copy { transform: scale(.97); }
+}
+
+@container prompts (max-width: 1440px) {
+  .prompt-copy { width: 36px; }
+  .prompt-copy > span:last-child { display: none; }
+  .prompt-intro, .prompt-action { padding: 18px; gap: 12px; }
+}
+@container prompts (max-width: 1090px) {
+  .prompt-intro { grid-column: 1 / -1; }
+  .prompt-action { grid-column: span 3; border-top: var(--line); }
+  .prompt-intro + .prompt-action::before { content: none; }
+}
+@container prompts (max-width: 700px) {
+  .prompt-intro, .prompt-action { grid-column: 1 / -1; padding: 14px 16px; }
+  .prompt-action::before { content: none; }
+  .prompt-intro > svg, .prompt-action > svg { width: 21px; height: 21px; }
+}

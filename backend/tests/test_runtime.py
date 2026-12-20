@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 import docker.errors
@@ -52,6 +52,7 @@ from app.runtime.control import probe_control
 from app.runtime.docker_api import clear_docker_client, forget_reference, set_docker_client
 from app.runtime.logs import ContainerLogPort, read_container_logs, set_log_port
 from app.runtime.models import App
+from app.runtime.pg_gateway import gateway
 from app.runtime.quota_job import handle_quota_apply
 from app.runtime.resize import reconcile_resources
 from app.runtime.routing import MemoryRouting, reconcile_routes, set_routing
@@ -322,7 +323,7 @@ def world(postgres_server: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
                 )
             )
         }
-    assert version == "0016_image_deletion"
+    assert version == "0017_app_databases"
     assert "object_id" in columns
     assert "app_id" not in columns
     with TestClient(_app()) as client:
@@ -822,6 +823,22 @@ def test_e5_14_crash_delays_then_failed(world: World) -> None:
     assert [job for job in jobs_for(world, short_id, "app.start") if job.status == "pending"] == []
 
 
+@pytest.mark.parametrize("delete", [True, False])
+def test_stop_or_delete_cancels_delayed_restart(world: World, delete: bool) -> None:
+    app_id = UUID(create(world, add_image(world, world.member_id)).json()["id"])
+    assert _crash(world, app_id) == 1
+    path = f"/api/apps/{app_id}"
+    if delete:
+        assert call(world, "DELETE", path).status_code == 204
+        run_kind(world, ("app.delete",), "app.delete")
+        assert app_row(world, str(app_id)) is None
+    else:
+        assert call(world, "POST", path + "/stop").status_code == 200
+    jobs = jobs_for(world, app_id, "app.start")
+    assert len(jobs) == 1 and jobs[0].status == "succeeded"
+    assert jobs[0].finished_at is not None and jobs[0].attempts == 0
+
+
 def test_e5_15_window_resets_counter(world: World) -> None:
     image_id = add_image(world, world.member_id)
     created = create(world, image_id)
@@ -1011,9 +1028,14 @@ def test_e5_20_logs_tail_and_worker_reader(world: World) -> None:
 
     assert read_container_logs(_Client(), "app-log", 7) == "out\n"
     assert container.logs_calls == [{"stdout": True, "stderr": True, "tail": 7}]
+    with patch.object(container, "logs", side_effect=NotFound("no such container")):
+        assert read_container_logs(_Client(), "app-log", 7) == ""
 
 
-def test_e5_21_quota_apply_xfs_and_stat(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("requested", "hard_limit"), [(4096, 4096), (134, 512)])
+def test_e5_21_quota_apply_xfs_and_stat(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, requested: int, hard_limit: int,
+) -> None:
     projects = tmp_path / "projects"
     projid = tmp_path / "projid"
     monkeypatch.setattr("app.runtime.quota_job.PROJECTS_FILE", str(projects))
@@ -1035,13 +1057,13 @@ def test_e5_21_quota_apply_xfs_and_stat(world: World, tmp_path: Path, monkeypatc
     assert project_id > 0
     directory = user_dir(world, world.member_id).as_posix()
     apply_settings(world, QUOTA_ENFORCEMENT="xfs")
-    _quota_job(world, 4096)
+    _quota_job(world, requested)
     handle_quota_apply(_running_quota(world))
     assert projects.read_text(encoding="utf-8").splitlines() == [f"{project_id}:{directory}"]
     assert projid.read_text(encoding="utf-8").splitlines() == [f"dump{project_id}:{project_id}"]
     assert commands[0][-1] == world.volumes.as_posix()
     assert f"project -s dump{project_id}" in commands[0]
-    assert f"limit -p bhard=4096 dump{project_id}" in commands[1]
+    assert f"limit -p bhard={hard_limit} dump{project_id}" in commands[1]
     assert _quota_status(world) == "succeeded"
     apply_settings(world, QUOTA_ENFORCEMENT="stat")
     seen: list[str] = []
@@ -1139,6 +1161,176 @@ def test_e5_24_owner_isolation_and_admin_list(world: World) -> None:
     match = [item for item in body["items"] if item["id"] == app_id]
     assert match[0]["username"] == "alice"
     assert match[0]["owner_username"] == "alice"
+
+
+def test_imported_databases_are_per_app_and_do_not_restart_it(world: World) -> None:
+    image_id = add_image(world, world.member_id)
+    initial = [{"engine": "SQLite", "purpose": "Входящие", "path": "/data/rows.sqlite"}]
+    created = create(world, image_id, databases=initial).json()
+    assert created["databases"] == initial
+    app_id = created["id"]
+    path = f"/api/apps/{app_id}"
+    other = create(world, image_id).json()
+    assert "databases" not in other
+    with patch("app.runtime.app_database._request") as upstream:
+        assert call(world, "GET", path + "/database", header=None).json()["databases"] == initial
+        assert call(world, "GET", path + "/database", who="other", header=None).status_code == 404
+        assert call(world, "POST", path + "/start").status_code == 200
+        run_kind(world, HEAVY_KINDS, "app.start")
+        updated = [*initial, {"engine": "PostgreSQL", "purpose": "Настройки", "port": 5432}]
+        payload = {"settings_version": created["settings_version"], "databases": updated}
+        response = call(world, "PATCH", path + "/settings", body=payload)
+        assert response.status_code == 200
+        assert response.json()["databases"] == updated
+        assert call(world, "PATCH", path + "/settings", body=payload).status_code == 409
+        assert not jobs_for(world, UUID(app_id), "app.restart")
+        version = response.json()["settings_version"]
+        legacy = call(world, "PATCH", path + "/settings", body={"settings_version": version, "env": []})
+        assert legacy.json()["databases"] == updated
+        assert call(world, "GET", path + "/database", header=None).json()["databases"] == updated
+        assert "databases" not in call(world, "GET", "/api/apps/" + other["id"], header=None).json()
+        clear = call(world, "PATCH", path + "/settings", body={"settings_version": version, "databases": []})
+        assert clear.json()["databases"] == []
+        assert call(world, "GET", path + "/database", header=None).json() == {"present": False}
+        upstream.assert_not_called()
+
+
+def test_database_import_rejects_credentials_and_invalid_entries(world: World) -> None:
+    image_id = add_image(world, world.member_id)
+    entry = {"engine": "SQLite", "purpose": "Строки"}
+    for invalid in (None, {}, [dict(entry, password="secret")], [dict(entry, port=True)],
+                    [dict(entry, path="sqlite:///secret")], [dict(entry, purpose=" ")], [entry] * 500):
+        assert_error(create(world, image_id, databases=invalid), 422, "invalid_databases")
+    app = create(world, image_id).json()
+    path = f"/api/apps/{app['id']}"
+    invalid_update = {"settings_version": app["settings_version"], "container_port": 7777,
+                      "databases": [dict(entry, listen_port=9000)]}
+    assert_error(call(world, "PATCH", path + "/settings", body=invalid_update), 422, "invalid_databases")
+    assert call(world, "GET", path, header=None).json()["container_port"] == app["container_port"]
+
+
+def test_database_catalog_is_private_and_skips_app_requests(world: World) -> None:
+    image_id = add_image(world, world.member_id)
+    app_id = create(world, image_id).json()["id"]
+    url = f"/api/apps/{app_id}/database"
+    entries = [
+        {"engine": "PostgreSQL 16", "purpose": "Настройки", "database": "example", "port": 5432},
+        {"engine": "SQLite", "purpose": "Результаты", "path": "/data/rows.sqlite"},
+    ]
+    catalog = world.volumes / ".database-catalog"
+    catalog.mkdir()
+    path = catalog / f"{DIGEST.removeprefix('sha256:')}.json"
+    path.write_text(json.dumps(entries), encoding="utf-8")
+    with patch("app.runtime.app_database._request") as upstream:
+        assert call(world, "GET", url, header=None).json() == {"present": False}
+        assert call(world, "POST", f"/api/apps/{app_id}/start").status_code == 200
+        run_kind(world, HEAVY_KINDS, "app.start")
+        assert call(world, "GET", url, who="other", header=None).status_code == 404
+        assert call(world, "GET", url, header=None).json() == {"present": True, "databases": entries}
+        assert call(world, "GET", url + "/download", header=None).status_code == 404
+        assert call(world, "POST", url + "/tunnel").status_code == 409
+        path.write_text(json.dumps([dict(entries[0], password="test")]), encoding="utf-8")
+        assert_error(call(world, "GET", url, header=None), 500, "invalid_database_catalog")
+        upstream.assert_not_called()
+
+
+def test_database_actions_use_only_the_selected_owned_running_entry(world: World) -> None:
+    image_id = add_image(world, world.member_id)
+    entries = [
+        {"engine": "ClickHouse", "purpose": "External"},
+        {"engine": "PostgreSQL 16", "purpose": "Settings", "port": 5432,
+         "path": "/data/postgres-private/cluster"},
+        {"engine": "SQLite", "purpose": "Rows", "path": "/data/rows.sqlite"},
+        {"engine": "SQLite", "purpose": "Invalid", "path": "/data/../private.sqlite"},
+        {"engine": "MySQL 8", "purpose": "Local", "port": 3306},
+    ]
+    app_id = create(world, image_id, databases=entries, data_path="/data").json()["id"]
+    url = f"/api/apps/{app_id}/database"
+    for method, suffix in [("POST", "/tunnel?index=1"), ("POST", "/password?index=1"),
+                           ("GET", "/download?index=2")]:
+        assert call(world, method, url + suffix).status_code == 409
+        assert call(world, method, url + suffix, who="other").status_code == 404
+    assert call(world, "POST", f"/api/apps/{app_id}/start").status_code == 200
+    run_kind(world, HEAVY_KINDS, "app.start")
+    assert call(world, "POST", url + "/tunnel?index=0").status_code == 409
+    assert call(world, "POST", url + "/tunnel?index=-1").status_code == 404
+    assert call(world, "POST", url + "/tunnel?index=1").status_code == 200
+    assert call(world, "POST", url + "/tunnel?index=4").status_code == 200
+    with patch("app.runtime.database_files.connect_worker") as worker:
+        assert call(world, "POST", url + "/password?index=4").status_code == 404
+        assert call(world, "GET", url + "/download?index=3").status_code == 404
+        worker.assert_not_called()
+        sock = worker.return_value.__enter__.return_value
+        sock.makefile.return_value = io.BytesIO(b"helper unavailable")
+        assert call(world, "POST", url + "/password?index=1").status_code == 502
+        worker.reset_mock()
+        sock.makefile.return_value = io.BytesIO(b"OK:generated")
+        response = call(world, "POST", url + "/password?index=1")
+        assert response.json() == {"password": "generated"}
+        assert "no-store" in response.headers["cache-control"]
+        worker.assert_called_once_with(app_id, operation="password", root="/data")
+        body = b"SQLite format 3\x00" + bytes(1024)
+        sock.makefile.return_value = io.BytesIO(len(body).to_bytes(8, "big") + body)
+        response = call(world, "GET", url + "/download?index=2")
+        assert response.content == body
+        assert int(response.headers["content-length"]) == len(body)
+        worker.assert_called_with(app_id, operation="snapshot", root="/data", path="/data/rows.sqlite")
+
+
+def test_postgres_gateway_access_is_private_reusable_and_revocable(world: World) -> None:
+    image = add_image(world, world.member_id)
+    entries = [
+        {"engine": "SQLite", "path": "/data/rows.sqlite", "purpose": "Rows"},
+        {"engine": "PostgreSQL 16", "database": "workbench", "port": 5432,
+         "path": "/data/postgres-private/cluster", "purpose": "Internal"},
+    ]
+    app_id = create(world, image, databases=entries, data_path="/data").json()["id"]
+    base = f"/api/apps/{app_id}/database/connection"
+    url = base + "?index=1"
+    assert call(world, "POST", url).status_code == 409
+    assert call(world, "POST", f"/api/apps/{app_id}/start").status_code == 200
+    run_kind(world, HEAVY_KINDS, "app.start")
+    for method in ("GET", "POST", "DELETE"):
+        assert call(world, method, url, who="other").status_code == 404
+        assert call(world, method, url, who="admin").status_code == 404
+        assert call(world, method, url, who="none").status_code == 401
+    assert call(world, "POST", url, header=None).status_code == 403
+    assert call(world, "GET", url).json()["active"] is False
+    server = Mock()
+    with (
+        patch.object(gateway, "tls", Mock()),
+        patch.object(gateway, "grants", {}),
+        patch("app.runtime.pg_gateway.postgres_password", return_value={"password": "internal-secret"}),
+        patch("app.runtime.pg_protocol.upstream", return_value=(None, server, b"", b"")) as probe,
+    ):
+        assert call(world, "POST", base + "?index=0").status_code == 409
+        assert call(world, "POST", base + "?index=-1").status_code == 404
+        response = call(world, "POST", url)
+        assert response.status_code == 200
+        access = response.json()
+        assert "no-store" in response.headers["cache-control"]
+        assert "internal-secret" not in response.text
+        assert access["database"] == "workbench" and access["port"] == 15432
+        assert access["username"].startswith("polygon_") and access["password"]
+        assert access["sslmode"] == "require"
+        assert "password" not in call(world, "GET", url).json()
+        assert call(world, "POST", url).json() == access
+        assert probe.await_count == 1
+        assert probe.await_args.args[0].port == 5432
+        server.close.assert_called_once()
+        grant = gateway.grants[access["username"]]
+        client = Mock()
+        grant.clients.add(client)
+        assert call(world, "DELETE", url).json()["active"] is False
+        client.cancel.assert_called_once()
+        assert not gateway.grants
+        fresh = call(world, "POST", url).json()
+        assert fresh["username"] != access["username"]
+        gateway.grants[fresh["username"]].expires = 0
+        assert call(world, "GET", url).json()["active"] is False
+        probe.side_effect = ConnectionError
+        assert call(world, "POST", url).status_code == 502
+        assert not gateway.grants
 
 
 def test_sqlite_snapshot_via_cabinet(world: World) -> None:
@@ -1528,7 +1720,14 @@ def test_e5_34_log_config_storage_opt_and_remove(world: World) -> None:
     assert all(item == {"force": True, "v": True} for item in world.docker.containers.removes)
 
 
-def test_e5_35_forget_local_image(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("busy_message", [
+    "image is being used by a container",
+    "409 Conflict: unable to delete image (must be forced) - container 21aec822195a "
+    "is using its referenced image 2f255ee460d3",
+])
+def test_e5_35_forget_local_image(
+    world: World, monkeypatch: pytest.MonkeyPatch, busy_message: str,
+) -> None:
     image_id = add_image(world, world.member_id)
     created = create(world, image_id)
     app_id = created.json()["id"]
@@ -1539,7 +1738,7 @@ def test_e5_35_forget_local_image(world: World, monkeypatch: pytest.MonkeyPatch)
     assert call(world, "PUT", f"/api/apps/{app_id}/image", body={"image_id": str(ready)}).status_code == 200
     assert run_kind(world, HEAVY_KINDS, "app.replace_image")["status"] == "succeeded"  # type: ignore[index]
     assert (old_ref, False) in world.docker.images.removed
-    world.docker.images.remove_error = Exception("image is being used by a container")
+    world.docker.images.remove_error = docker.errors.APIError(busy_message)
     assert call(world, "DELETE", f"/api/apps/{app_id}").status_code == 204
     assert run_kind(world, ("app.delete", "quota.apply", "app.stop"), "app.delete")["status"] == "succeeded"  # type: ignore[index]
     new_ref = image_reference(
@@ -1641,7 +1840,14 @@ def test_e5_36_janitor(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
         assert db.get(AuditEvent, audit_id) is not None
 
 
-def test_e5_37_xfs_startup_check(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize(("stdout", "stderr"), [
+    ("Accounting: OFF\nEnforcement: OFF\n", ""),
+    ("", "xfs_quota: cannot setup path for mount /volumes: No such device or address"),
+    ("", ""),
+])
+def test_e5_37_xfs_startup_check(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], stdout: str, stderr: str,
+) -> None:
     monkeypatch.setattr("app.config._cached", None)
     monkeypatch.setenv("DATABASE_URL", "postgresql://dump:dump@127.0.0.1:54329/dump_runtime")
     monkeypatch.setenv("SESSION_SECRET", "test-secret")
@@ -1652,7 +1858,7 @@ def test_e5_37_xfs_startup_check(monkeypatch: pytest.MonkeyPatch, capsys: pytest
 
     def fake_run(argv, **kwargs):
         calls.append([str(part) for part in argv])
-        return __import__("subprocess").CompletedProcess(argv, 0, "Accounting: OFF\nEnforcement: OFF\n", "")
+        return __import__("subprocess").CompletedProcess(argv, 0, stdout, stderr)
 
     monkeypatch.setattr("app.runtime.quota_job.subprocess.run", fake_run)
 

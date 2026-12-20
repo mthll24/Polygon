@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiJson, apiRequest, apiTus } from "./client";
+import { apiJson, apiRequest, apiTus, onSessionExpired } from "./client";
 import { deleteSession, getMe, postSession, replaceAppImage, startApp } from "./resources";
 
 type Captured = {
@@ -52,6 +52,49 @@ function lastCall(calls: Captured[]): Captured {
 describe("api client", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("expires a session once and ignores a late 401 after the same user signs in again", async () => {
+    const clear = vi.fn();
+    let unsubscribe = onSessionExpired(clear);
+    let release!: (response: Response) => void;
+    const delayed = new Promise<Response>(resolve => { release = resolve; });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockReturnValueOnce(delayed)
+      .mockImplementation(() => Promise.resolve(new Response(null, { status: 401 }))));
+    try {
+      const oldRequest = apiRequest("/api/apps");
+      await Promise.all([apiRequest("/api/images"), apiRequest("/api/apps/a/logs")]);
+      expect(clear).toHaveBeenCalledTimes(1);
+      unsubscribe();
+      unsubscribe = onSessionExpired(clear);
+      release(new Response(null, { status: 401 }));
+      await oldRequest;
+      expect(clear).toHaveBeenCalledTimes(1);
+      await apiRequest("/api/apps/a/database/connection?index=0");
+      expect(clear).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("keeps login, profile refresh, forbidden and server errors out of the expiry handler", async () => {
+    const clear = vi.fn();
+    const unsubscribe = onSessionExpired(clear);
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 })));
+    try {
+      await postSession("alice", "wrong");
+      await getMe();
+      await apiRequest("/api/admin/users");
+      await apiRequest("/api/apps");
+      expect(clear).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
   });
 
   it("test_e7_02_headers", async () => {

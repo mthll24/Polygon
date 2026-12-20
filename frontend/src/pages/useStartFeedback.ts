@@ -13,7 +13,7 @@ export function useStartFeedback(snapshot: App[] | App | null) {
       const app = apps.find((item) => item.id === id);
       if (!app || app.desired_state !== "running" || app.runtime_status === "failed") {
         pending.current.delete(id);
-      } else if (app.runtime_status === "running") {
+      } else if (app.runtime_status === "running" && !app.route_pending) {
         pending.current.delete(id);
         react("success");
       }

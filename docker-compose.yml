@@ -103,6 +103,8 @@ services:
         - PROXY=${PROXY:-}
     image: dump-backend:local
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "127.0.0.1:15432:15432"
     environment: *platform-env
     volumes:
       - "./docs/preflight-single-container-prompt.md:/docs/preflight-single-container-prompt.md:ro"
@@ -178,6 +180,7 @@ services:
       - "8080:80"
     environment:
       NGINX_APPS_DIR: ${NGINX_APPS_DIR}
+      CABINET_DOMAIN: ${CABINET_DOMAIN}
     volumes:
       - "${NGINX_APPS_DIR}:${NGINX_APPS_DIR}"
       - "./nginx/stopped.html:/usr/share/nginx/dump/stopped.html:ro"

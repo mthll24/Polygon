@@ -36,7 +36,18 @@ function sendsPlatformHeader(method: RequestMethod): boolean {
   }
 }
 
-export function apiRequest(path: string, init: RequestInit = {}): Promise<Response> {
+let expireSession: (() => void) | undefined;
+
+export function onSessionExpired(clear: () => void) {
+  // A new login, even under the same name, has its own callback identity.
+  const expire = () => clear();
+  expireSession = expire;
+  return () => {
+    if (expireSession === expire) expireSession = undefined;
+  };
+}
+
+export async function apiRequest(path: string, init: RequestInit = {}): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
   const knownMethod = asRequestMethod(method);
@@ -45,12 +56,19 @@ export function apiRequest(path: string, init: RequestInit = {}): Promise<Respon
   } else if (method === "GET") {
     headers.delete(PLATFORM_HEADER);
   }
-  return fetch(path, {
+  // The session provider orders /me responses itself. A failed login is a form error.
+  const expire = path === "/api/me" || path === "/api/session" ? undefined : expireSession;
+  const response = await fetch(path, {
     ...init,
     method,
     headers,
     credentials: "include",
   });
+  if (response.status === 401 && expire && expire === expireSession && !init.signal?.aborted) {
+    expireSession = undefined;
+    expire();
+  }
+  return response;
 }
 
 export function apiJson(path: string, init: RequestInit = {}): Promise<Response> {

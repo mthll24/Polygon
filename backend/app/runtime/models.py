@@ -72,6 +72,10 @@ class App(Base):
         JSON().with_variant(JSONB(), "postgresql"),
         nullable=False,
     )
+    # NULL keeps discovery for legacy applications. [] explicitly disables it.
+    databases: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
+    )
     cpu_millicores: Mapped[int | None] = mapped_column(BigInteger)
     memory_bytes: Mapped[int | None] = mapped_column(BigInteger)
     pending_cpu: Mapped[int | None] = mapped_column(BigInteger)

@@ -1,9 +1,11 @@
 import { useStartFeedback } from "./useStartFeedback";
 import { LifecycleButton } from "./LifecycleButton";
-import { bytes, cpu, DeleteAction, Empty, Sections, Retry } from "../layout/Controls";
+import { bytes, cpu, DeleteAction, DialogCloseButton, Empty, IconButton, Sections, Retry } from "../layout/Controls";
 import { Link, useLocation } from "react-router";
 import { usePoll, POLL_INTERVAL_MS } from "./poll";
 import { imageListNeedsPolling } from "./images/imageListPolling";
+import { imageOptionLabel } from "./images/imageMetadata";
+import { ImageDetails } from "./images/ImageDetails";
 import { deleteApp, startApp, stopApp } from "../api/resources";
 import { AppStatus, lifecycle } from "./statusTone";
 import { useCabinetSession, useCabinetSessionActions } from "../session/useCabinetSession";
@@ -15,49 +17,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { errorText } from "../api/errors";
 import { createApp, listApps, listImages } from "../api/resources";
-import type { App, AppEnv, Image } from "../api/types";
+import type { App, DatabaseSummary, Image } from "../api/types";
+import { ConfigImport, EnvValue } from "./ConfigImport";
+import { type EnvDraft, MAX_ENV_PAIRS, envPayload, envProblem, pathProblem, validPort as isValidPort } from "./polygonConfig";
 import { useCabinetBotOperation } from "../brand/CabinetBot";
-import { cabinetAppPath, cabinetPaths } from "../paths";
+import { cabinetAppPath, cabinetPaths, publicAppUrl } from "../paths";
 import { RackButton } from "../layout/Rack";
 import { imageIsReady } from "./statusTone";
 
-const MAX_ENV_PAIRS = 64;
 const DEFAULT_DATA_PATH = "/data";
 const DELETE_POLL_WINDOW_MS = 15_000;
 const appCommands = { start: startApp, stop: stopApp, delete: deleteApp };
 
 type AppCommand = { id: string; kind: keyof typeof appCommands };
 
-type EnvDraft = {
-  id: number;
-  name: string;
-  value: string;
-};
-
-function readPort(value: string): number | null {
-  if (!/^[0-9]+$/.test(value)) {
-    return null;
-  }
-  const port = Number(value);
-  if (!Number.isInteger(port)) {
-    return null;
-  }
-  return port;
-}
-
-function envPayload(rows: readonly EnvDraft[]): AppEnv[] {
-  return rows
-    .filter((row) => row.name !== "" || row.value !== "")
-    .slice(0, MAX_ENV_PAIRS)
-    .map((row) => ({ name: row.name, value: row.value }));
-}
-
-function imageLabel(image: Image): string {
-  if (image.filename !== "") {
-    return image.filename;
-  }
-  return image.id;
-}
+type EnvRow = EnvDraft & { id: number };
 
 export function AppsPage() {
   const { me } = useCabinetSession();
@@ -66,8 +40,6 @@ export function AppsPage() {
 
   const startBotOperation = useCabinetBotOperation();
   const navigate = useNavigate();
-  const navigateRef = useRef(navigate);
-  navigateRef.current = navigate;
   const aliveRef = useRef(true);
   const nextEnvId = useRef(0);
   const createDialogRef = useRef<HTMLDialogElement>(null);
@@ -93,7 +65,10 @@ export function AppsPage() {
   const [dataPath, setDataPath] = useState(DEFAULT_DATA_PATH);
   const [folderRows, setFolderRows] = useState<FolderLink[]>([]);
   const [formOpen, setFormOpen] = useState(false);
-  const [envRows, setEnvRows] = useState<EnvDraft[]>([]);
+  const [envRows, setEnvRows] = useState<EnvRow[]>([]);
+  const [databases, setDatabases] = useState<DatabaseSummary[]>();
+  const [imported, setImported] = useState(false);
+  const advancedRef = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -109,21 +84,13 @@ export function AppsPage() {
         return;
       }
       if (!appsResult.ok) {
-        if (appsResult.status === 401) {
-          navigateRef.current(cabinetPaths.login, { replace: true });
-          return;
-        }
         setListError(errorText(appsResult.status, appsResult.body));
       } else {
         setListError(null);
-        setApps(appsResult.data);
-        setTemplate(appsResult.template ?? "");
+        setApps(appsResult.data.map(app => ({ ...app, url: publicAppUrl(app.url) })));
+        setTemplate(publicAppUrl(appsResult.template ?? ""));
       }
       if (!imagesResult.ok) {
-        if (imagesResult.status === 401) {
-          navigateRef.current(cabinetPaths.login, { replace: true });
-          return;
-        }
         setListError(errorText(imagesResult.status, imagesResult.body));
         return;
       }
@@ -142,7 +109,7 @@ export function AppsPage() {
 
   function selectImage(image: Image | undefined) {
     setImageId(image?.id ?? "");
-    setPortText(String(image?.exposed_ports?.[0] ?? ""));
+    if (!imported) setPortText(String(image?.exposed_ports?.[0] ?? ""));
   }
 
   function openForm() {
@@ -167,7 +134,7 @@ export function AppsPage() {
   const watchStart = useStartFeedback(apps);
   const transitioning = apps?.some(
       (a) =>
-        ["starting", "stopping"].includes(a.runtime_status) ||
+        a.route_pending || ["starting", "stopping"].includes(a.runtime_status) ||
         (a.desired_state === "running" && ["pending", "exited"].includes(a.runtime_status)) ||
         (a.desired_state === "stopped" && a.runtime_status === "running"),
     );
@@ -207,7 +174,7 @@ export function AppsPage() {
         setFailed(command);
         setListError(errorText(result.status, result.body));
         finish("error");
-        if (result.status === 401) navigate(cabinetPaths.login, { replace: true });
+        if (result.status === 401) return;
       } else {
         if (kind === "start") watchStart(id);
         if (kind === "delete") {
@@ -229,13 +196,12 @@ export function AppsPage() {
       if (aliveRef.current) setBusy(null);
     }
   }
-  const port = readPort(portText);
-  const validPort = port !== null && port > 0 && port <= 65535;
+  const port = Number(portText);
+  const validPort = isValidPort(portText);
   const validSlug = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i.test(slug);
-  const validPath = dataPath.startsWith("/") && dataPath.length > 1 && !dataPath.split("/").includes("..");
-  const invalidEnv = envPayload(envRows).some(
-    (row, i, all) => !/^[_A-Z][_A-Z0-9]*$/.test(row.name) || all.findIndex((r) => r.name === row.name) !== i,
-  );
+  const pathError = pathProblem(dataPath);
+  const entries = envRows.filter(row => row.name !== "" || row.value !== "");
+  const envError = envProblem(entries);
 
   function addEnv(): void {
     nextEnvId.current += 1;
@@ -251,8 +217,8 @@ export function AppsPage() {
     });
   }
 
-  function changeEnv(id: number, field: "name" | "value", value: string): void {
-    setEnvRows((current) => current.map((row) => (row.id === id ? { ...row, [field]: value } : row)));
+  function changeEnv(id: number, patch: Partial<EnvDraft>): void {
+    setEnvRows(current => current.map(row => row.id === id ? { ...row, ...patch } : row));
   }
 
   function removeEnv(id: number): void {
@@ -265,7 +231,7 @@ export function AppsPage() {
       return;
     }
     setChecked(true);
-    if (!validPort || !validSlug || !validPath || invalidEnv || !imageId || folderProblem(folderRows, dataPath)) {
+    if (!validPort || !validSlug || pathError || envError || !imageId || folderProblem(folderRows, dataPath)) {
       setFormError(null);
       return;
     }
@@ -280,16 +246,13 @@ export function AppsPage() {
         container_port: port,
         data_path: dataPath,
         shared_folders: folderRows,
-        env: envPayload(envRows),
+        env: envPayload(entries),
+        databases,
       });
       if (!aliveRef.current) {
         return;
       }
       if (!created.ok) {
-        if (created.status === 401) {
-          navigate(cabinetPaths.login, { replace: true });
-          return;
-        }
         finishBotOperation("error");
         if (created.status === 409) void reload();
         setFormError(errorText(created.status, created.body));
@@ -326,7 +289,7 @@ export function AppsPage() {
   const filtered = (apps ?? []).filter(
     (a) =>
       (filter === "Все" ||
-        (filter === "Запущенные" ? a.runtime_status === "running" : lifecycle(a).status === "stopped")) &&
+        (filter === "Запущенные" ? lifecycle(a).running : lifecycle(a).status === "stopped")) &&
       (a.slug + " " + a.url).toLowerCase().includes(search.toLowerCase().trim()),
   );
   return (
@@ -391,7 +354,7 @@ export function AppsPage() {
                       </Link>
                       <AppStatus app={app} />
                     </div>
-                    <a className="addr" href={app.url} target="_blank" rel="noreferrer">
+                    <a className="addr" href={state.status === "starting" ? undefined : app.url} target="_blank" rel="noreferrer">
                       {app.url} ↗
                     </a>
                     {app.runtime_status === "failed" && app.failure_message ? (
@@ -440,6 +403,7 @@ export function AppsPage() {
         aria-describedby="app-create-description"
         onClose={() => {
           setFormOpen(false);
+          setEnvRows(rows => rows.map(row => ({ ...row, visible: false })));
           createButtonRef.current?.focus({ preventScroll: true });
         }}
         onCancel={(event) => {
@@ -450,15 +414,7 @@ export function AppsPage() {
           <div className="card-section app-create-header">
             <div className="section-head">
               <h2 id="app-create-title">Новое приложение</h2>
-              <button
-                type="button"
-                className="btn app-dialog-icon"
-                aria-label="Закрыть"
-                disabled={creating}
-                onClick={() => createDialogRef.current?.close()}
-              >
-                <span aria-hidden="true">×</span>
-              </button>
+              <DialogCloseButton disabled={creating} onClick={() => createDialogRef.current?.close()} />
             </div>
             <p id="app-create-description" className="muted">
               После создания приложение можно будет запустить из его карточки.
@@ -475,24 +431,41 @@ export function AppsPage() {
               <>
                 <label className="field">
                   <span>Образ</span>
-                  <select
-                    ref={imageSelectRef}
-                    aria-label="Образ"
-                    name="image_id"
-                    value={imageId}
-                    onChange={(event) =>
-                      selectImage(readyImages.find((image) => image.id === event.target.value))
-                    }
-                  >
-                    <option value="">Выберите образ</option>
-                    {readyImages.map((image) => (
-                      <option key={image.id} value={image.id}>
-                        {imageLabel(image)}
-                      </option>
-                    ))}
-                  </select>
+                  <span className="create-image-picker">
+                    <select
+                      ref={imageSelectRef}
+                      aria-label="Образ"
+                      name="image_id"
+                      value={imageId}
+                      onChange={(event) =>
+                        selectImage(readyImages.find((image) => image.id === event.target.value))
+                      }
+                    >
+                      <option value="">Выберите образ</option>
+                      {readyImages.map((image) => (
+                        <option key={image.id} value={image.id}>
+                          {imageOptionLabel(image)}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedImage && <span className="create-image-preview" aria-hidden="true">
+                      <ImageDetails image={selectedImage} />
+                    </span>}
+                  </span>
                   {checked && !imageId && <small role="alert">Выберите готовый образ</small>}
                 </label>
+                {formOpen && (
+                  <ConfigImport current={{ port: portText, dataPath, env: entries, databases }} folders={folderRows}
+                    disabled={creating} onApply={config => {
+                      setPortText(config.port);
+                      setDataPath(config.dataPath);
+                      setDatabases(config.databases);
+                      setEnvRows(config.env.map(row => ({ ...row, id: ++nextEnvId.current })));
+                      setImported(true);
+                      setFormError(null);
+                      if (advancedRef.current) advancedRef.current.open = true;
+                    }} />
+                )}
                 <label className="field">
                   <span>Название приложения</span>
                   <input
@@ -536,7 +509,7 @@ export function AppsPage() {
                 </label>
                 {me && <AppResources quota={me.quota} draft={draft} onChange={setDraft} />}
                 {formOpen && <FolderEditor rows={folderRows} onChange={setFolderRows} dataPath={dataPath} disabled={creating} />}
-                <details className="advanced" open={(checked && (!validPath || invalidEnv)) || undefined}>
+                <details className="advanced" ref={advancedRef} open={(checked && !!(pathError || envError)) || undefined}>
                   <summary>Дополнительные настройки</summary>
                   <label className="field">
                     <span>Путь данных</span>
@@ -549,7 +522,7 @@ export function AppsPage() {
                       spellCheck={false}
                     />
                   </label>
-                  {checked && !validPath && <small role="alert">Укажите абсолютный путь, например /data</small>}
+                  {checked && pathError && <small role="alert">{pathError}</small>}
                   <fieldset className="env-set">
                     <legend>Переменные окружения</legend>
                     <div className="env-count">
@@ -559,7 +532,7 @@ export function AppsPage() {
                       </span>
                       <span className="meta">Значения видны владельцу</span>
                     </div>
-                    {envRows.map((row) => (
+                    {envRows.map((row, index) => (
                       <div key={row.id} className="env-row">
                         <label className="field">
                           <span>Переменная</span>
@@ -567,25 +540,20 @@ export function AppsPage() {
                             aria-label="Переменная"
                             type="text"
                             value={row.name}
-                            onChange={(event) => changeEnv(row.id, "name", event.target.value)}
+                            onChange={(event) => changeEnv(row.id, { name: event.target.value })}
                             autoComplete="off"
                             spellCheck={false}
                           />
                         </label>
-                        <label className="field">
+                        <div className="field">
                           <span>Значение</span>
-                          <input
-                            aria-label="Значение"
-                            type="text"
-                            value={row.value}
-                            onChange={(event) => changeEnv(row.id, "value", event.target.value)}
-                            autoComplete="off"
-                            spellCheck={false}
-                          />
-                        </label>
-                        <RackButton code="−" className="ghost" onClick={() => removeEnv(row.id)}>
-                          Убрать
-                        </RackButton>
+                          <EnvValue row={row} label="Значение" onChange={patch => changeEnv(row.id, patch)} />
+                        </div>
+                        <IconButton
+                          code="DEL"
+                          label={"Удалить переменную " + (row.name || index + 1)}
+                          onClick={() => removeEnv(row.id)}
+                        />
                       </div>
                     ))}
                     <div>
@@ -594,11 +562,7 @@ export function AppsPage() {
                       </RackButton>
                     </div>
                   </fieldset>
-                  {checked && invalidEnv && (
-                    <small role="alert">
-                      Используйте уникальные имена из заглавных латинских букв, цифр и _. Не начинайте с цифры.
-                    </small>
-                  )}
+                  {(checked || imported) && envError && <small role="alert">{envError}</small>}
                 </details>
                 {formError !== null ? (
                   <p className="notice" role="alert">

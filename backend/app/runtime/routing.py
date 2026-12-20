@@ -8,7 +8,17 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.nginx.files import pending_routes
 from app.runtime.models import App
+
+
+def publishing_apps(apps: list[App], now: datetime) -> set[UUID]:
+    """Проверять публикацию только при запуске, без обхода всех конфигураций."""
+    return pending_routes([
+        app.id for app in apps
+        if app.runtime_status == "running" and app.desired_state == "running"
+        and app.running_since and (now - app.running_since).total_seconds() < 40
+    ])
 
 
 class RoutingPort:

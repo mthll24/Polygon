@@ -89,17 +89,17 @@ export function desiredTone(state: DesiredState): BadgeTone {
   }
 }
 
-type State = { desired_state: string; runtime_status: string; health?: string | null };
+type State = { desired_state: string; runtime_status: string; route_pending?: boolean; health?: string | null };
 export function lifecycle(app: State) {
   const { desired_state, runtime_status } = app;
   const requested = desired_state === "running";
-  const running = runtime_status === "running";
+  const running = runtime_status === "running" && !app.route_pending;
   const stopped = !requested && ["pending", "exited", "stopped"].includes(runtime_status);
   const status = stopped
     ? "stopped"
     : running && !requested
       ? "stopping"
-      : requested && runtime_status === "exited"
+      : requested && (runtime_status === "exited" || app.route_pending)
         ? "starting"
         : runtime_status;
   return {

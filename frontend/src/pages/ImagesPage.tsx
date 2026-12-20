@@ -2,17 +2,16 @@ import { DialogCloseButton, Icon, Modal, bytes, Copy, Empty, Retry } from "../la
 import { useCabinetSession, useCabinetSessionActions } from "../session/useCabinetSession";
 import type { DragEvent, FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
 import { ApiError, errorText } from "../api/errors";
 import { deleteImage, listImages, updateImageDescription, type CreatedImage } from "../api/resources";
 import type { Image } from "../api/types";
 import { useCabinetBotOperation } from "../brand/CabinetBot";
-import { cabinetPaths } from "../paths";
 import { RackButton, SegmentedMeter } from "../layout/Rack";
 import { ImageActions, ImageState } from "./images/ImageActions";
 import { useImageList } from "./images/useImageList";
 import { uploadImage } from "./images/uploadImage";
 import { PromptButtons } from "./images/PromptButtons";
+import { uploadStamp } from "./images/imageMetadata";
 
 function clampPercent(value: number): number {
   if (!Number.isFinite(value)) {
@@ -33,26 +32,6 @@ const EMPTY_DESCRIPTION = "...";
 function descriptionLabel(value: string | undefined): string {
   const text = value?.trim() ?? "";
   return text === "" ? EMPTY_DESCRIPTION : text;
-}
-
-function uploadStamp(value: string | undefined): { iso: string; label: string } | null {
-  if (value === undefined || value === "") {
-    return null;
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return null;
-  }
-  return {
-    iso: value,
-    label: date.toLocaleString("ru-RU", {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }),
-  };
 }
 
 function thrownText(caught: unknown): string {
@@ -91,7 +70,6 @@ function DescriptionDialog({ image, close, saved }: {
   const [description, setDescription] = useState(image.description ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const navigate = useNavigate();
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -102,8 +80,6 @@ function DescriptionDialog({ image, close, saved }: {
       const result = await updateImageDescription(image.id, description.trim());
       if (result.ok) {
         saved(result.data);
-      } else if (result.status === 401) {
-        navigate(cabinetPaths.login, { replace: true });
       } else {
         setError(errorText(result.status, result.body));
       }
@@ -136,9 +112,6 @@ export function ImagesPage() {
   const { me } = useCabinetSession();
   const { refreshQuota } = useCabinetSessionActions();
   const startBotOperation = useCabinetBotOperation();
-  const navigate = useNavigate();
-  const navigateRef = useRef(navigate);
-  navigateRef.current = navigate;
   const aliveRef = useRef(true);
   const uploadDialogRef = useRef<HTMLDialogElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -247,7 +220,6 @@ export function ImagesPage() {
         return;
       }
       if (caught instanceof ApiError && caught.status === 401) {
-        navigateRef.current(cabinetPaths.login, { replace: true });
         return;
       }
       finishBotOperation("error");

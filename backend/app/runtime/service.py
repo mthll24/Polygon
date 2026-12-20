@@ -10,7 +10,7 @@ from pathlib import PurePosixPath
 from typing import NoReturn
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -27,12 +27,14 @@ from app.quotas.models import Job
 from app.quotas.paths import volume_path
 from app.quotas.service import format_created_at
 from app.runtime.containers import container_name
+from app.runtime.database_metadata import validate_databases
 from app.runtime.failure_text import visible_failure_message
 from app.runtime.failures import AppFailed as AppFailed
 from app.runtime.folders import checked_mounts, connections, replace_connections
 from app.runtime.logs import get_log_port
 from app.runtime.models import App, AppSample
 from app.runtime.paths import app_directory, ensure_app_directory
+from app.runtime.routing import publishing_apps
 from app.runtime.usage import RESOURCE_FIELDS, allocation_usage, assigned, holds_resources
 
 NOT_FOUND_MESSAGE = "Не найдено"
@@ -79,7 +81,9 @@ _ACTIVE = ("pending", "running")
 def create_app(session_id: UUID | None, payload: object) -> dict[str, object]:
     """Строка и каталог. Контейнер и ``RoutingPort`` не вызываются."""
 
-    if not isinstance(payload, dict) or set(payload).difference(RESOURCE_FIELDS, {"shared_folders"}) != _CREATE_KEYS:
+    if not isinstance(payload, dict) or set(payload).difference(
+        RESOURCE_FIELDS, {"shared_folders", "databases"}
+    ) != _CREATE_KEYS:
         _validation("body")
     image_id = _uuid_field(payload.get("image_id"), "image_id")
     created_dir = False
@@ -97,6 +101,7 @@ def create_app(session_id: UUID | None, payload: object) -> dict[str, object]:
             port = _port(payload.get("container_port"))
             data_path = _data_path(payload.get("data_path"))
             env = _env(payload.get("env"))
+            databases = validate_databases(payload["databases"]) if "databases" in payload else None
             root = volume_path(user)
             if not os.path.isdir(root):
                 _conflict()
@@ -115,6 +120,7 @@ def create_app(session_id: UUID | None, payload: object) -> dict[str, object]:
                 container_port=port,
                 data_path=data_path,
                 env=env,
+                databases=databases,
                 cpu_millicores=cpu,
                 memory_bytes=memory,
                 desired_state="stopped",
@@ -160,20 +166,26 @@ def create_app(session_id: UUID | None, payload: object) -> dict[str, object]:
 def _with_health(db: Session, apps: list[App], user: User) -> list[dict[str, object]]:
     running = [app.id for app in apps if app.runtime_status == "running"]
     checks = {}
+    pending = set()
     if running:
+        now = db_now(db)
+        pending = publishing_apps(apps, now)
         rows = db.execute(
             select(AppSample.app_id, AppSample.health)
             .join(App, App.id == AppSample.app_id)
             .where(
                 AppSample.app_id.in_(running),
-                AppSample.at >= db_now(db) - timedelta(seconds=40),
+                AppSample.at >= now - timedelta(seconds=40),
                 AppSample.at >= App.running_since,
                 AppSample.version == App.settings_version,
             )
             .order_by(AppSample.at)
         )
         checks = {row.app_id: row.health for row in rows}
-    return [dict(app_payload(app, user.username), health=checks.get(app.id)) for app in apps]
+    return [
+        dict(app_payload(app, user.username), health=checks.get(app.id), route_pending=app.id in pending)
+        for app in apps
+    ]
 
 
 def list_apps(session_id: UUID | None) -> list[dict[str, object]]:
@@ -188,6 +200,19 @@ def get_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
         user, _row = _user(db, session_id)
         app = _own_app(db, user, _app_id(app_id))
         return _with_health(db, [app], user)[0]
+
+
+def database_source(session_id: UUID | None, app_id: str) -> tuple[str, str | None, list[dict] | None] | None:
+    """Только владелец может читать описания и запрашивать документ приложения."""
+
+    with bound_session() as db:
+        user, _row = _user(db, session_id)
+        app = _own_app(db, user, _app_id(app_id))
+        if app.databases is not None:
+            return app.slug, None, app.databases
+        if app.runtime_status != "running":
+            return None
+        return app.slug, _own_image(db, user, app.image_id).digest, None
 
 
 def start_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
@@ -402,6 +427,8 @@ def app_payload(app: App, username: str, *, owner: bool = False) -> dict[str, ob
     }
     if owner:
         body["owner_username"] = username
+    elif app.databases is not None:
+        body["databases"] = app.databases
     return body
 
 
@@ -411,17 +438,30 @@ def app_url(slug: str) -> str:
     return f"{scheme}://{slug}.{settings.apps_domain}"
 
 
-def _mark_stop(db: Session, app: App, actor_id: UUID, via: str) -> None:
+def _request_stopped(db: Session, app: App) -> None:
     db.refresh(app, with_for_update=True)
     app.desired_state = "stopped"
     app.updated_at = db_now(db)
+    # A delayed retry must not run against a deleted app or delay a later manual start.
+    db.execute(
+        update(Job)
+        .where(
+            Job.object_id == app.id,
+            Job.kind == "app.start",
+            Job.status == "pending",
+            Job.run_after.is_not(None),
+        )
+        .values(status="succeeded", finished_at=app.updated_at, updated_at=app.updated_at)
+    )
+
+
+def _mark_stop(db: Session, app: App, actor_id: UUID, via: str) -> None:
+    _request_stopped(db, app)
     enqueue_once("app.stop", app.id, _task(actor_id, via))
 
 
 def _queue_delete(db: Session, app: App, actor_id: UUID, via: str) -> None:
-    db.refresh(app, with_for_update=True)
-    app.desired_state = "stopped"
-    app.updated_at = db_now(db)
+    _request_stopped(db, app)
     if not _active_job(db, "app.delete", app.id):
         enqueue_once("app.delete", app.id, _task(actor_id, via))
 

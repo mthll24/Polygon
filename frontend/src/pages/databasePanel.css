@@ -1,0 +1,166 @@
+.db-guide {
+  padding-top: 4px;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.db-guide h3 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.db-guide p,
+.db-guide ol {
+  margin: 0;
+  max-width: 88ch;
+}
+
+.db-guide ol {
+  padding-left: 1.5em;
+}
+
+.db-guide li + li,
+.db-guide details p,
+.db-guide li .db-action {
+  margin-top: 8px;
+}
+
+.db-guide li::marker {
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.db-action,
+.db-download {
+  justify-self: start;
+  justify-items: start;
+  min-width: 0;
+}
+
+.db-guide code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.db-guide summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.db-guide details {
+  border-top: var(--cutline);
+  padding-top: 10px;
+}
+
+.db-columns {
+  display: grid;
+  gap: 20px;
+  align-items: start;
+}
+
+.db-columns > details {
+  grid-column: 1 / -1;
+}
+
+.db-meta:empty {
+  display: none;
+}
+
+@media (min-width: 700px) {
+  .db-columns .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .db-columns .facts > div:nth-child(even) {
+    border-right: 0;
+  }
+}
+
+@media (min-width: 1120px) {
+  .db-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 32px;
+  }
+
+  .db-columns > .stack + .stack {
+    padding-left: 32px;
+    border-left: var(--line);
+  }
+}
+
+.pg-heading,
+.pg-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.pg-heading {
+  justify-content: space-between;
+}
+
+.pg-guide > .stack {
+  align-content: start;
+}
+
+.pg-params {
+  margin: 0;
+  border-block: var(--line);
+}
+
+.pg-params > div {
+  display: grid;
+  grid-template-columns: minmax(86px, 23%) minmax(0, 1fr);
+  align-items: center;
+  min-height: 44px;
+  padding-block: 4px;
+}
+
+.pg-params > div + div {
+  border-top: var(--line);
+}
+
+.pg-params dt {
+  color: var(--text-secondary);
+}
+
+.pg-params dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.pg-params .copy-value {
+  display: flex;
+  width: 100%;
+  flex-wrap: nowrap;
+}
+
+.pg-params code {
+  margin-right: auto;
+}
+
+.pg-guide details[open] summary {
+  margin-bottom: 8px;
+}
+
+.pg-guide ol li + li {
+  margin-top: 12px;
+}
+
+.db-meta-details {
+  font-size: 13px;
+  color: var(--text-secondary);
+  border-top: var(--line);
+  padding-top: 12px;
+}
+
+.db-meta-details summary {
+  cursor: pointer;
+}
+
+.db-meta-details p {
+  margin: 10px 0 0;
+}

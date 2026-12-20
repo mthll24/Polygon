@@ -94,7 +94,10 @@ def is_missing(exc: BaseException) -> bool:
 
 def is_image_busy(exc: BaseException) -> bool:
     text = str(exc).lower()
-    return "being used" in text or "image is in use" in text or "is being used" in text
+    # Docker Engine with the containerd image store uses a different 409 message.
+    return any(phrase in text for phrase in (
+        "being used", "image is in use", "is using its referenced image",
+    ))
 
 
 def container_image_ref(container: object) -> str | None:

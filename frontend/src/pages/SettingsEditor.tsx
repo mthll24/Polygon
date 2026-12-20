@@ -3,7 +3,9 @@ import { updateSettings } from "../api/resources";
 import { errorText } from "../api/errors";
 import type { App, FolderLink, SettingsPatch } from "../api/types";
 import { FolderEditor, folderProblem } from "./FolderEditor";
-import { Icon, Modal } from "../layout/Controls";
+import { Icon, IconButton, Modal } from "../layout/Controls";
+import { ConfigImport, EnvValue } from "./ConfigImport";
+import { type EnvDraft, MAX_ENV_PAIRS, envPayload, envProblem, pathProblem, sameDatabases, validPort } from "./polygonConfig";
 
 type Props = { app: App; close: () => void; saved: (app: App, restart: boolean) => void };
 
@@ -17,26 +19,27 @@ export function SettingsEditor({ app, close, saved }: Props) {
   const [path, setPath] = useState(original.data_path);
   const [health, setHealth] = useState(original.health_path ?? "");
   const [restart, setRestart] = useState(original.auto_restart ?? true);
-  const [rows,setRows] = useState(() => original.env.map(pair => ({ ...pair, visible:false })));
+  const [rows, setRows] = useState<EnvDraft[]>(original.env);
+  const [databases, setDatabases] = useState(original.databases);
   const [confirming, setConfirming] = useState(false);
   const submitRef = useRef<HTMLButtonElement>(null);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
-  const env = rows.map(({name,value}) => ({name,value}));
+  const env = envPayload(rows);
   const patch: SettingsPatch = { settings_version: original.settings_version ?? 0 };
   if (Number(port)!==original.container_port) patch.container_port = Number(port);
   if (path!==original.data_path) patch.data_path = path;
   if (JSON.stringify(folders) !== JSON.stringify(initialFolders)) patch.shared_folders = folders;
   if (JSON.stringify(env)!==JSON.stringify(original.env)) patch.env = env;
+  if (databases && !sameDatabases(databases, original.databases)) patch.databases = databases;
   if ((health||null)!==(original.health_path??null)) patch.health_path = health||null;
   if (restart!==(original.auto_restart??true)) patch.auto_restart = restart;
   const recreate = app.desired_state==="running" && !!(patch.container_port || patch.data_path || patch.env);
-  const invalidName = rows.some((pair,i) => !/^[A-Z_][A-Z0-9_]*$/.test(pair.name)
-    || rows.some((other,j) => i!==j && pair.name===other.name));
-  const invalidPath = !path.startsWith("/") || path==="/" || path.startsWith("//") || path.split("/").includes("..") || path.includes(":");
+  const envError = envProblem(rows);
+  const pathError = pathProblem(path);
   const invalidHealth = health!=="" && (!/^\/[a-zA-Z0-9._~/-]{0,255}$/.test(health) || health.includes("//") || health.split("/").includes(".."));
   const stale = app.settings_version !== original.settings_version;
-  const disabled = busy || stale || Object.keys(patch).length===1 || invalidName || invalidPath || invalidHealth ||
+  const disabled = busy || stale || Object.keys(patch).length===1 || !validPort(port) || !!envError || !!pathError || invalidHealth ||
     app.resources_pending || !!folderProblem(folders, path) || (!!patch.shared_folders && !canEditFolders);
   async function save() {
     if (disabled) return;
@@ -60,6 +63,7 @@ export function SettingsEditor({ app, close, saved }: Props) {
     patch.container_port !== undefined ? "Порт контейнера" : "",
     patch.data_path !== undefined ? "Путь данных" : "",
     patch.env !== undefined ? "Переменные окружения" : "",
+    patch.databases !== undefined ? "Описание баз данных" : "",
     patch.health_path !== undefined ? "Проверка доступности" : "",
     patch.auto_restart !== undefined ? "Автоперезапуск" : "",
   ].filter(Boolean);
@@ -81,15 +85,26 @@ export function SettingsEditor({ app, close, saved }: Props) {
       else void save();
     }}>
       <fieldset disabled={busy} className="stack">
+        <ConfigImport current={{ port, dataPath: path, env: rows.filter(row => row.name || row.value), databases }}
+          folders={folders} disabled={busy || stale}
+          onApply={config => {
+            setPort(config.port);
+            setPath(config.dataPath);
+            setRows(config.env);
+            setDatabases(config.databases);
+            setError("");
+          }} />
         <div className="config-pair">
           <label className="field">Порт контейнера
-            <input type="number" min={1} max={65535} required value={port} onChange={e=>setPort(e.target.value)}/>
+            <input type="number" min={1} max={65535} required value={port} onChange={e=>setPort(e.target.value)}
+              aria-invalid={!validPort(port)}/>
+            {!validPort(port) && <small role="alert">Укажите порт от 1 до 65535.</small>}
           </label>
           <label className="field">Путь данных
-            <input required value={path} onChange={e=>setPath(e.target.value)} aria-invalid={invalidPath}/>
+            <input required value={path} onChange={e=>setPath(e.target.value)} aria-invalid={!!pathError}/>
           </label>
         </div>
-        {invalidPath && <small role="alert">Укажите абсолютный путь, например /data</small>}
+        {pathError && <small role="alert">{pathError}</small>}
         {patch.data_path && <small>Тот же каталог будет подключён по новому пути. Приложение должно использовать этот путь.</small>}
         {canEditFolders ? <FolderEditor rows={folders} onChange={setFolders} dataPath={path} disabled={busy} /> :
           <small>Для изменения сетевых папок остановите приложение.</small>}
@@ -101,7 +116,7 @@ export function SettingsEditor({ app, close, saved }: Props) {
         <label className="config-switch"><input type="checkbox" checked={restart} onChange={e=>setRestart(e.target.checked)}/>
           Перезапускать при аварийном завершении</label>
         <div className="section-head"><h3>Переменные окружения</h3>
-          <button className="btn" type="button" disabled={rows.length>=64} onClick={()=>setRows([...rows,{name:"",value:"",visible:false}])}><Icon name="+"/>Добавить</button>
+          <button className="btn" type="button" disabled={rows.length >= MAX_ENV_PAIRS} onClick={()=>setRows([...rows,{name:"",value:"",visible:false}])}><Icon name="+"/>Добавить</button>
         </div>
         {rows.map((row,i)=>{
           function change(update: Partial<typeof row>) {
@@ -109,15 +124,15 @@ export function SettingsEditor({ app, close, saved }: Props) {
           }
           return <div className="config-env" key={i}>
             <input className="compact" aria-label={"Имя переменной "+(i+1)} placeholder="NAME" value={row.name} required onChange={e=>change({name:e.target.value})}/>
-            <input className="compact" aria-label={"Значение "+(row.name||i+1)} autoComplete="new-password" type={row.visible?"text":"password"}
-              value={row.value} onChange={e=>change({value:e.target.value})}/>
-            <button type="button" className="btn square" aria-label={(row.visible?"Скрыть ":"Показать ")+(row.name||i+1)}
-              onClick={()=>change({visible:!row.visible})}><Icon name={row.visible?"hide":"eye"}/></button>
-            <button className="btn square" type="button" aria-label={"Удалить переменную "+(row.name||i+1)}
-              onClick={()=>setRows(rows.filter((_,j)=>j!==i))}><Icon name="×"/></button>
+            <EnvValue row={row} label={"Значение " + (row.name || i+1)} onChange={change} />
+            <IconButton
+              code="DEL"
+              label={"Удалить переменную " + (row.name || i + 1)}
+              onClick={() => setRows(rows.filter((_, j) => j !== i))}
+            />
           </div>;
         })}
-        {invalidName && <small role="alert">Используйте уникальные имена из A–Z, цифр и _. Начните с буквы или _.</small>}
+        {envError && <small role="alert">{envError}</small>}
       </fieldset>
       {recreate && <div className="probe-help">Контейнер будет пересоздан. Приложение ненадолго станет недоступным. Сохранятся файлы в каталоге данных и сетевых папках.</div>}
       {(stale||error) && <div role="alert">{stale?"Настройки изменились в другой вкладке. Закройте форму и откройте её снова.":error}</div>}

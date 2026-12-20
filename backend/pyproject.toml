@@ -14,6 +14,7 @@ dependencies = [
     "argon2-cffi",
     "docker",
     "websockets",
+    "scramp>=1.5.0",
 ]
 
 [project.optional-dependencies]

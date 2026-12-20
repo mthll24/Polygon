@@ -65,6 +65,8 @@ export type FolderLink = { folder_id: string; target: string; mode: FolderMode }
 export type AppFolder = FolderLink & { name: string | null; permitted: boolean };
 
 export type App = {
+  route_pending?: boolean;
+  databases?: DatabaseSummary[];
   shared_folders?: AppFolder[];
   health?: string | null;
   settings_version?: number;
@@ -86,7 +88,7 @@ export type App = {
   url: string;
 };
 
-export type SettingsPatch = Partial<Pick<App, "container_port" | "data_path" | "env" | "health_path" | "auto_restart">> & {
+export type SettingsPatch = Partial<Pick<App, "container_port" | "data_path" | "env" | "databases" | "health_path" | "auto_restart">> & {
   shared_folders?: FolderLink[];
   settings_version: number;
   restart_confirmed?: boolean;
@@ -118,8 +120,17 @@ export type Monitoring = {
   failed_at: string | null;
 };
 
+export type DatabaseSummary = {
+  engine: string;
+  purpose: string;
+  database?: string;
+  path?: string;
+  port?: number;
+};
+
 export type AppDatabase =
   | { present: false }
+  | { present: true; databases: DatabaseSummary[] }
   | {
       present: true;
       engine: string;
@@ -134,6 +145,19 @@ export type AppDatabase =
       download_path: string | null;
     };
 
+export type PostgresAccess = {
+  host: string;
+  port: number;
+  sslmode: "require" | "verify-full";
+} & ({ active: false } | {
+  active: true;
+  username: string;
+  password?: string;
+  database: string;
+  expires_at: string;
+  connections: number;
+});
+
 export type DatabaseTunnel = {
   token: string;
   command: string;
@@ -141,6 +165,7 @@ export type DatabaseTunnel = {
 };
 
 export type CreateAppInput = Partial<Resources> & {
+  databases?: DatabaseSummary[];
   shared_folders?: FolderLink[];
   image_id: string;
   slug: string;

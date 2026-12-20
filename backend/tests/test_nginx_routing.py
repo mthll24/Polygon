@@ -78,6 +78,20 @@ def test_e6_05(lab: Lab) -> None:
     assert (lab.root / DIRECTIVE_NAME).is_file()
 
 
+def test_publication_waits_for_the_running_route_only(lab: Lab) -> None:
+    app_id = uuid4()
+    port = RoutingPort()
+    assert route_files.pending_routes([app_id]) == {app_id}
+    port.apply(app_id, "notes", 8080, False)
+    _succeed_reload(lab)
+    assert route_files.pending_routes([app_id]) == {app_id}
+    port.apply(app_id, "notes", 8080, True)
+    assert route_files.pending_routes([app_id]) == {app_id}
+    _succeed_reload(lab)
+    port.apply(uuid4(), "other", 8080, True)
+    assert route_files.pending_routes([app_id]) == set()
+
+
 def test_e6_07(lab: Lab) -> None:
     with Session(lab.engine) as db:
         _insert_reload(db, "pending")

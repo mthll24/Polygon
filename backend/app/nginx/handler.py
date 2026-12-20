@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
 
 from sqlalchemy import select, text
@@ -61,7 +62,7 @@ def _cycle_once(
     fingerprint = directory_fingerprint(directory)
     code, detail = _run(control, _TEST_ARGV)
     if code is None:
-        fail(db, job, detail, temporary=True)
+        _retry_exec(db, job, detail)
         return True
     if code != 0:
         fail(db, job, detail or "nginx -t failed", temporary=False)
@@ -70,7 +71,7 @@ def _cycle_once(
         return False
     code, detail = _run(control, _RELOAD_ARGV)
     if code is None:
-        fail(db, job, detail, temporary=True)
+        _retry_exec(db, job, detail)
         return True
     if code != 0:
         fail(db, job, detail or "nginx -s reload failed", temporary=False)
@@ -85,6 +86,12 @@ def _cycle_once(
     if final or directory_fingerprint(directory) != fingerprint:
         enqueue_nginx_reload(db)
     return True
+
+
+def _retry_exec(db: Session, job: Job, detail: str) -> None:
+    # Compose can start the worker before nginx is available for docker exec.
+    if not fail(db, job, detail, temporary=True):
+        job.run_after = job.updated_at + timedelta(seconds=2 ** job.attempts)
 
 
 def _run(control: NginxControl, argv: list[str]) -> tuple[int | None, str]:

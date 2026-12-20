@@ -1,4 +1,5 @@
-# Жёсткий предел S-07. Обычный стенд этот файл не подключает:
+# Для S-07 задайте XFS_DEVICE по пути устройства из /proc/mounts.
+# Создайте файлы /etc/projects и /etc/projid на хосте, если их ещё нет.
 # docker compose -f docker-compose.yml -f docker-compose.xfs.yml up --build
 services:
   api:
@@ -9,6 +10,17 @@ services:
       QUOTA_ENFORCEMENT: xfs
     cap_add:
       - SYS_ADMIN
+    # xfs_quota needs the device node for quotactl, not raw read/write access.
+    devices:
+      - "${XFS_DEVICE:?Set the device backing VOLUMES_ROOT}:${XFS_DEVICE}:m"
     volumes:
-      - /etc/projects:/etc/projects
-      - /etc/projid:/etc/projid
+      - type: bind
+        source: /etc/projects
+        target: /etc/projects
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /etc/projid
+        target: /etc/projid
+        bind:
+          create_host_path: false

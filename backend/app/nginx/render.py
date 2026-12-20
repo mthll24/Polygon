@@ -137,6 +137,12 @@ def render_app_config(
 
     template = _TEMPLATE_PATH.read_text(encoding="utf-8")
     rendered = _replace_marker(template, "__LISTEN_DIRECTIVE__", listen)
+    # The example domain has no public DNS. Keep its canonical Host for internal
+    # requests and also serve the local cabinet's browser links on loopback.
+    if tls_mode == _TLS_OFF and apps_domain.lower() == "apps-corp.example":
+        alias = f"{slug}.localhost"
+        if alias != cabinet_domain.lower():
+            server_name += " " + alias
     rendered = _replace_marker(rendered, "__SERVER_NAME__", server_name)
     rendered = _replace_marker(rendered, "__SSL_DIRECTIVES__", ssl)
     rendered = _replace_marker(rendered, "__SERVER_EXTRA__", server_extra)

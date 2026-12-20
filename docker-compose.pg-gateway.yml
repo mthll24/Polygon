@@ -1,0 +1,8 @@
+# Remote IDE clients. Supply a certificate for CABINET_DOMAIN and its matching key.
+services:
+  api:
+    ports: !override
+      - "${PG_GATEWAY_BIND:?Set the private address of the Polygon server}:15432:15432"
+    volumes:
+      - "${TLS_CERT_PATH:?Provide the certificate chain}:/run/pg-gateway/tls.crt:ro"
+      - "${TLS_KEY_PATH:?Provide the key}:/run/pg-gateway/tls.key:ro"

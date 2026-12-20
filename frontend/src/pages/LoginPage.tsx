@@ -330,7 +330,6 @@ export function LoginPage() {
       if (result.ok) {
         if (animateEntry) rememberLoginBot();
         await reload();
-        navigate(cabinetPaths.apps);
         return;
       }
       setError(errorText(result.status, result.body, "login"));

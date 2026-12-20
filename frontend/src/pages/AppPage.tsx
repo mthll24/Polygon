@@ -1,5 +1,8 @@
+import { DatabasePanel } from "./DatabasePanel";
+import { appDatabases } from "./appDatabases";
 import { AppStatus, lifecycle } from "./statusTone";
-import { FolderSummary } from "./FolderEditor";
+import { ImageChoices, LaunchSettings } from "./AppSettings";
+import { ImageDetails } from "./images/ImageDetails";
 import { MonitoringPanel } from "./MonitoringPanel";
 import { SettingsEditor } from "./SettingsEditor";
 import { useStartFeedback } from "./useStartFeedback";
@@ -9,15 +12,13 @@ import { useCabinetSession, useCabinetSessionActions } from "../session/useCabin
 import { AppResources, selectedResources } from "./AppResources";
 import type { Resources } from "../api/types";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { errorText } from "../api/errors";
 import {
-  databaseDownloadPath,
   deleteApp,
   getApp,
   getAppDatabase,
   getAppLogs,
-  openDatabaseTunnel,
   listImages,
   replaceAppImage,
   restartApp,
@@ -27,7 +28,7 @@ import {
 } from "../api/resources";
 import type { ApiResult } from "../api/resources";
 import type { App, AppDatabase, Image } from "../api/types";
-import { cabinetPaths } from "../paths";
+import { cabinetPaths, publicAppUrl } from "../paths";
 import { RackButton } from "../layout/Rack";
 import { needsPolling } from "./appPolling";
 import { useTwoSecondPoll } from "./poll";
@@ -35,51 +36,7 @@ import { imageIsReady } from "./statusTone";
 
 type FollowUp = "reload" | "leave";
 
-function imageLabel(image: Image): string {
-  if (image.filename !== "") {
-    return image.filename;
-  }
-  return image.id;
-}
-
-function pushFact(
-  facts: { label: string; value: string }[],
-  label: string,
-  value: string | null | undefined,
-): void {
-  if (typeof value === "string" && value !== "") {
-    facts.push({ label, value });
-  }
-}
-
-function serverEngine(engine: string): boolean {
-  return engine === "postgres" || engine === "mysql";
-}
-
-function databaseFacts(database: AppDatabase & { present: true }): { label: string; value: string }[] {
-  const facts: { label: string; value: string }[] = [{ label: "Движок", value: database.engine }];
-  if (serverEngine(database.engine)) {
-    pushFact(facts, "База", database.database);
-    pushFact(facts, "Пользователь", database.username);
-    pushFact(facts, "Пароль", database.password);
-    return facts;
-  }
-  if (database.engine === "sqlite") {
-    pushFact(facts, "Файл", database.path);
-    pushFact(facts, "Строка подключения", database.uri);
-    return facts;
-  }
-  pushFact(facts, "Строка подключения", database.uri);
-  pushFact(facts, "Файл", database.path);
-  pushFact(facts, "Сервер", database.host);
-  if (database.port !== null) {
-    facts.push({ label: "Порт", value: String(database.port) });
-  }
-  pushFact(facts, "База", database.database);
-  pushFact(facts, "Пользователь", database.username);
-  pushFact(facts, "Пароль", database.password);
-  return facts;
-}
+const DATABASE_RETRY_MS = [1000, 2000, 4000, 8000];
 
 export function AppPage() {
   const { me } = useCabinetSession();
@@ -88,7 +45,8 @@ export function AppPage() {
 
   const params = useParams();
   const location = useLocation();
-  const settingsLink = new URLSearchParams(location.search).get("tab") === "settings";
+  const linkedTab = new URLSearchParams(location.search).get("tab");
+  const initialTab = linkedTab === "settings" ? "Настройки" : linkedTab === "database" ? "База данных" : "Обзор";
   const replaceSection = useRef<HTMLElement>(null);
   const [confirmation, setConfirmation] = useState<"restart" | "replace" | null>(null);
   const id = params.id ?? "";
@@ -103,20 +61,23 @@ export function AppPage() {
     setDraft({});
     void reload();
   }, [id, app?.cpu_millicores, app?.memory_bytes, app?.desired_state, app?.resources_pending, reload]);
-  const [database, setDatabase] = useState<AppDatabase | null>(null);
-  const [databaseError, setDatabaseError] = useState("");
+  const [discoveredDatabase, setDatabase] = useState<AppDatabase | null>(null);
+  const [databaseStatus, setDatabaseStatus] = useState<"waiting" | { error: string } | null>(null);
+  const [databaseRetry, setDatabaseRetry] = useState(0);
   const [logs, setLogs] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [logsError, setLogsError] = useState<string | null>(null);
-  const [readyImages, setReadyImages] = useState<Image[]>([]);
+  const [readyImages, setReadyImages] = useState<Image[] | null>(null);
+  const [imageError, setImageError] = useState("");
+  const [imageRetry, setImageRetry] = useState(0);
   const [nextImageId, setNextImageId] = useState("");
   const [lastActionAt, setLastActionAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState("Обзор");
   useEffect(() => {
-    if (settingsLink) setTab("Настройки");
-  }, [location.key, settingsLink]);
+    setTab(initialTab);
+  }, [location.key, initialTab]);
   useEffect(() => {
     if (!app || tab !== "Настройки" || location.hash !== "#replace-image") return;
     replaceSection.current?.scrollIntoView?.({ block: "start" });
@@ -134,10 +95,6 @@ export function AppPage() {
       return () => clearTimeout(t);
     }
   }, [saved]);
-  const [tunnelCommand, setTunnelCommand] = useState<string | null>(null);
-  const [tunnelError, setTunnelError] = useState<string | null>(null);
-  const [tunnelBusy, setTunnelBusy] = useState(false);
-
   useEffect(() => {
     aliveRef.current = true;
     return () => {
@@ -156,49 +113,13 @@ export function AppPage() {
         return;
       }
       if (!appResult.ok) {
-        if (appResult.status === 401) {
-          navigateRef.current(cabinetPaths.login, { replace: true });
-          return;
-        }
         setError(errorText(appResult.status, appResult.body));
       } else {
         setError(null);
         setApp(appResult.data);
         setNow(Date.now());
-        if (appResult.data.runtime_status === "running") {
-          const databaseResult = await getAppDatabase(requestedId).catch(() => null);
-          if (!aliveRef.current || idRef.current !== requestedId) {
-            return;
-          }
-          if (!databaseResult?.ok) {
-            if (databaseResult?.status === 401) {
-              navigateRef.current(cabinetPaths.login, { replace: true });
-              return;
-            }
-            setDatabaseError(databaseResult?.status === 502
-              ? `Приложение не вернуло параметры базы. Проверьте, что оно отвечает на порту ${appResult.data.container_port}.`
-              : "Не удалось получить параметры базы данных.");
-            setDatabase(null);
-            setTunnelCommand(null);
-          } else {
-            setDatabaseError("");
-            setDatabase(databaseResult.data.present ? databaseResult.data : null);
-            if (!databaseResult.data.present) setTunnelCommand(null);
-          }
-        } else {
-          setDatabaseError("");
-          setDatabase(null);
-          setTunnelCommand(null);
-        }
-      }
-      if (!aliveRef.current || idRef.current !== requestedId) {
-        return;
       }
       if (!logsResult.ok) {
-        if (logsResult.status === 401) {
-          navigateRef.current(cabinetPaths.login, { replace: true });
-          return;
-        }
         setLogsError(errorText(logsResult.status, logsResult.body));
         return;
       }
@@ -212,21 +133,57 @@ export function AppPage() {
     }
   }, []);
 
+  // Database capabilities belong to the running version, not the two-second logs poll.
+  const databasePort = app?.id === id && app.desired_state === "running"
+    && app.runtime_status === "running" && !app.route_pending && !app.databases
+    ? app.container_port : null;
   useEffect(() => {
-    setTab(settingsLink ? "Настройки" : "Обзор");
+    setDatabase(null);
+    if (databasePort === null) {
+      setDatabaseStatus(null);
+      return;
+    }
+    const controller = new AbortController();
+    let timer: number | undefined;
+    async function discover(attempt: number) {
+      const result = await getAppDatabase(id, controller.signal).catch(() => null);
+      if (controller.signal.aborted) return;
+      if (result?.ok) {
+        setDatabaseStatus(null);
+        setDatabase(result.data);
+        return;
+      }
+      // The container may already be running while nginx still serves its stopped route.
+      const delay = DATABASE_RETRY_MS[attempt];
+      if (result?.status === 502 && delay !== undefined) {
+        setDatabaseStatus("waiting");
+        timer = window.setTimeout(() => void discover(attempt + 1), delay);
+        return;
+      }
+      setDatabaseStatus({ error: result?.status === 502
+        ? `Приложение не вернуло параметры базы. Проверьте, что оно отвечает на порту ${databasePort}.`
+        : result ? errorText(result.status, result.body) : "Не удалось получить параметры базы данных." });
+    }
+    void discover(0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [id, app?.image_id, app?.settings_version, databasePort, databaseRetry]);
+
+  useEffect(() => {
+    setTab(initialTab);
     setConfirmation(null);
     setEditing(false);
     setSettingsNotice("");
     setNextImageId("");
     setActionError("");
     setApp(null);
-    setDatabaseError("");
+    setDatabaseStatus(null);
     setDatabase(null);
     setLogs("");
     setError(null);
     setLogsError(null);
-    setTunnelCommand(null);
-    setTunnelError(null);
     setLastActionAt(null);
     setNow(Date.now());
     void load();
@@ -234,62 +191,23 @@ export function AppPage() {
 
   useEffect(() => {
     let alive = true;
+    setImageError("");
     void listImages()
       .then((result) => {
-        if (!alive) {
-          return;
-        }
-        if (!result.ok) {
-          if (result.status === 401) {
-            navigateRef.current(cabinetPaths.login, { replace: true });
-          }
-          return;
-        }
-        setReadyImages(result.data.filter((image) => imageIsReady(image.status)));
+        if (!alive) return;
+        if (result.ok) setReadyImages(result.data.filter(image => imageIsReady(image.status)));
+        else setImageError(errorText(result.status, result.body));
       })
       .catch(() => {
-        if (!alive) {
-          return;
-        }
+        if (alive) setImageError("Не удалось загрузить список образов");
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [imageRetry]);
 
   const active = app !== null && needsPolling(app, lastActionAt, now);
   useTwoSecondPoll(active && !busy, load);
-
-  async function requestTunnel(): Promise<void> {
-    if (id === "") {
-      return;
-    }
-    setTunnelBusy(true);
-    setTunnelError(null);
-    try {
-      const result = await openDatabaseTunnel(id);
-      if (!aliveRef.current || idRef.current !== id) {
-        return;
-      }
-      if (!result.ok) {
-        if (result.status === 401) {
-          navigateRef.current(cabinetPaths.login, { replace: true });
-          return;
-        }
-        setTunnelError(errorText(result.status, result.body));
-        return;
-      }
-      setTunnelCommand(result.data.command);
-    } catch {
-      if (aliveRef.current) {
-        setTunnelError("Нет ответа от сервера");
-      }
-    } finally {
-      if (aliveRef.current) {
-        setTunnelBusy(false);
-      }
-    }
-  }
 
   async function mutate(action: () => Promise<ApiResult<unknown>>, follow: FollowUp, name = ""): Promise<void> {
     if (id === "") {
@@ -302,10 +220,6 @@ export function AppPage() {
       const result = await action();
       if (!aliveRef.current || idRef.current !== id) return;
       if (!result.ok) {
-        if (result.status === 401) {
-          navigateRef.current(cabinetPaths.login, { replace: true });
-          return;
-        }
         if (result.status === 409) void reload();
         setActionError(errorText(result.status, result.body));
         return;
@@ -343,10 +257,8 @@ export function AppPage() {
   }
 
   async function onReplace(): Promise<void> {
-    if (nextImageId === "" || id === "") {
-      return;
-    }
-    await mutate(() => replaceAppImage(id, nextImageId), "reload", "replace");
+    if (!nextImage || busy || app?.resources_pending) return;
+    await mutate(() => replaceAppImage(id, nextImage.id), "reload", "replace");
   }
 
   if (!app)
@@ -359,8 +271,10 @@ export function AppPage() {
         </RackButton>
       </section>
     );
-  const tabs = ["Обзор", "Ресурсы", "Настройки", ...(database?.present || databaseError ? ["База данных"] : []), "Журнал"];
+  const databases = appDatabases(app, discoveredDatabase);
+  const tabs = ["Обзор", "Ресурсы", "Настройки", ...(databases.length || databaseStatus ? ["База данных"] : []), "Журнал"];
   const current = tabs.includes(tab) ? tab : "Обзор";
+  const url = publicAppUrl(app.url);
   const state = lifecycle(app);
   const { canStart, canRestart, running, requested } = state;
   const toggling = actionName === "start" || actionName === "stop";
@@ -370,7 +284,8 @@ export function AppPage() {
     !!resources &&
     Object.keys(draft).length > 0 &&
     (resources.cpu_millicores !== app.cpu_millicores || resources.memory_bytes !== app.memory_bytes);
-  const image = readyImages.find((item) => item.id === app.image_id);
+  const image = readyImages?.find(item => item.id === app.image_id);
+  const nextImage = nextImageId !== app.image_id ? readyImages?.find(item => item.id === nextImageId) : undefined;
   const failureNote = app.failure_message?.trim() ?? "";
   const recentLogs = logs.trim() ? logs.trimEnd().split("\n").slice(-5).join("\n") : failureNote;
   const journal = logs.trim() ? logs : failureNote;
@@ -388,10 +303,10 @@ export function AppPage() {
             <AppStatus app={app} />
           </div>
           <div className="row-actions">
-            <a className="addr" href={app.url} target="_blank" rel="noreferrer">
-              {app.url} ↗
+            <a className="addr" href={state.status === "starting" ? undefined : url} target="_blank" rel="noreferrer">
+              {url} ↗
             </a>
-            <Copy label="адрес" value={app.url} />
+            <Copy label="адрес" value={url} />
           </div>
         </div>
         <div className="app-actions">
@@ -427,7 +342,6 @@ export function AppPage() {
       </div>
       {confirmation && (() => {
         const isRestart = confirmation === "restart";
-        const nextImage = readyImages.find((item) => item.id === nextImageId);
         const available = !busy && !app.resources_pending && (isRestart ? canRestart : !!nextImage);
         return <ConfirmDialog
           title={(isRestart ? "Перезапустить" : "Заменить образ") + " · " + app.slug}
@@ -440,7 +354,12 @@ export function AppPage() {
             else void onReplace();
           }}>
           {!available ? <p>Состояние приложения изменилось. Проверьте доступные действия.</p> : <>
-            {!isRestart && <p>{image ? imageLabel(image) : app.image_id} → {nextImage && imageLabel(nextImage)}</p>}
+            {!isRestart && nextImage && (
+              <div className="version-confirm">
+                <p>Сейчас · <code>{image?.filename} {app.image_id.slice(0, 8)}</code></p>
+                <ImageDetails image={nextImage} />
+              </div>
+            )}
             <p>Приложение может ненадолго стать недоступным.</p>
           </>}
         </ConfirmDialog>;
@@ -517,26 +436,13 @@ export function AppPage() {
         </section>
       )}
       {current === "Настройки" && (
-        <section className="sheet stack card-section">
-          <div className="section-head">
-            <h2>Параметры запуска</h2>
-            <IconButton
-              code="edit"
-              label="Изменить настройки"
-              disabled={busy || app.resources_pending || ["starting", "stopping"].includes(app.runtime_status)}
-              onClick={() => {
-                setSettingsNotice("");
-                setEditing(true);
-              }}
-            />
-          </div>
-          <div className="row-actions">
-            <span>Порт · {app.container_port}</span> <span>Путь данных · <code>{app.data_path}</code></span>
-            <span>Проверка · {app.health_path ? "HTTP "+app.health_path : "TCP"}</span>
-            <span>Автоперезапуск · {app.auto_restart===false?"Выключен":"Включён"}</span>
-          </div>
-          {!!app.shared_folders?.length && <FolderSummary folders={app.shared_folders} />}
-          {settingsNotice && <p role="status">{settingsNotice}</p>}
+        <div className="app-settings">
+          <LaunchSettings app={app} notice={settingsNotice}
+            disabled={busy || !!app.resources_pending || ["starting", "stopping"].includes(app.runtime_status)}
+            onEdit={() => {
+              setSettingsNotice("");
+              setEditing(true);
+            }} />
           {editing && <SettingsEditor app={app} close={()=>setEditing(false)} saved={(updated,recreate)=>{
             setEditing(false);
             setApp(updated);
@@ -545,110 +451,41 @@ export function AppPage() {
             setNow(Date.now());
             void load();
           }}/>}
-          <section id="replace-image" ref={replaceSection} tabIndex={-1} className="detail-pane" aria-label="Замена образа">
+          <section id="replace-image" ref={replaceSection} tabIndex={-1} className="sheet replacement" aria-label="Замена образа">
             <div className="section-head">
               <h2>Замена образа</h2>
+              <Link className="manage-images" to={cabinetPaths.images}>Мои образы <span aria-hidden="true">→</span></Link>
             </div>
-            <div className="image-selector">
-              <label className="field">
-                <span>Новый образ</span>
-                <select
-                  aria-label="Новый образ"
-                  value={nextImageId}
-                  onChange={(event) => setNextImageId(event.target.value)}
-                >
-                  <option value="">Выберите образ</option>
-                  {readyImages.map((image) => (
-                    <option key={image.id} value={image.id}>
-                      {imageLabel(image)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            {imageError ? <Retry message={imageError} retry={() => setImageRetry(n => n + 1)} />
+              : !readyImages ? <p role="status" className="muted">Загружаем образы…</p>
+              : readyImages.length ? (
+                <ImageChoices images={readyImages} current={image} selected={nextImage}
+                  disabled={busy || !!app.resources_pending} onSelect={setNextImageId} />
+              ) : <p className="muted">Нет готовых образов.</p>}
+            <div className="replacement-actions">
+              {readyImages?.length === 1 && image && <p>Для замены загрузите ещё один образ.</p>}
               <RackButton
-                code="SET"
-                disabled={busy || app.resources_pending || nextImageId === ""}
+                code="replace"
+                variant={nextImage ? "primary" : "default"}
+                disabled={busy || app.resources_pending || !nextImage}
+                aria-haspopup={requested || running ? "dialog" : undefined}
                 onClick={() => requested || running ? setConfirmation("replace") : void onReplace()}
               >
-                Заменить образ
+                {busy && actionName === "replace" ? "Заменяем…" : "Заменить образ"}
               </RackButton>
             </div>
-            <p className="form-footnote" style={{ marginTop: 12 }}>
-              Адрес и каталог данных сохраняются.
-            </p>
           </section>
-          <section className="detail-pane" aria-label="Окружение">
-            <div className="section-head">
-              <h2>Окружение</h2>
-              <span className="meta">{app.env.length}</span>
-            </div>
-            {app.env.length > 0 ? (
-              <ul className="env-list">
-                {app.env.map((pair, index) => (
-                  <li key={`${pair.name}-${index}`}>
-                    <span>{pair.name}</span>
-                    <Value label={pair.name} value={pair.value} secret />
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted">Переменные окружения не заданы.</p>
-            )}
-          </section>
-
-        </section>
+        </div>
       )}
-      {current === "База данных" && databaseError && <Retry message={databaseError} retry={load} />}
-      {current === "База данных" && database !== null && database.present ? (
-        <section className="sheet card-section stack" aria-label="Подключение к базе">
-          <div className="section-head">
-            <h2>Подключение к базе</h2>
-          </div>
-          <dl className="facts">
-            {databaseFacts(database).map((fact) => (
-              <div key={fact.label}>
-                <dt>{fact.label}</dt>
-                <dd>
-                  <Value
-                    label={fact.label}
-                    value={fact.value}
-                    secret={["Пароль", "Строка подключения"].includes(fact.label)}
-                  />
-                </dd>
-              </div>
-            ))}
-          </dl>
-          {database.engine === "sqlite" &&
-          typeof database.download_path === "string" &&
-          database.download_path.startsWith("/") ? (
-            <p className="form-footnote">
-              <a className="addr" href={databaseDownloadPath(id)}>
-                Скачать файл базы
-              </a>{" "}
-              Копия для IDE. Откройте скачанный файл локально.
-            </p>
-          ) : null}
-          {serverEngine(database.engine) && typeof database.listen_port === "number" ? (
-            <div>
-              <RackButton code="DB" disabled={tunnelBusy} onClick={() => void requestTunnel()}>
-                {tunnelBusy ? "Получаем команду…" : tunnelError ? "Повторить запрос" : "Команда туннеля"}
-              </RackButton>
-              {tunnelError !== null ? (
-                <p className="notice" role="alert">
-                  {tunnelError}
-                </p>
-              ) : null}
-              {tunnelCommand !== null ? <Value label="Команда подключения" value={tunnelCommand} secret /> : null}
-              <p className="form-footnote">
-                <a className="addr" href="/polygon-db.mjs" download>
-                  polygon-db.mjs
-                </a>{" "}
-                После запуска команды в IDE указывают хост 127.0.0.1 и порт, который команда напечатала.
-              </p>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
+      {current === "База данных" && databaseStatus && (
+        databaseStatus === "waiting"
+          ? <p role="status">Ожидаем ответа приложения. Параметры базы обновятся автоматически.</p>
+          : <Retry message={databaseStatus.error} retry={() => setDatabaseRetry(value => value + 1)} />
+      )}
+      {current === "База данных" && databases.length > 0 && (
+        <DatabasePanel key={`${id}-${app.image_id}-${app.settings_version}-${app.runtime_status}`}
+          app={app} entries={databases} />
+      )}
 
       {current === "Журнал" && <Terminal logs={journal} error={logsError} clear={() => setLogs("")} />}
     </section>

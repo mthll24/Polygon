@@ -23,6 +23,7 @@ from app.images.admin import router as images_admin_router
 from app.images.paths import ensure_uploads_root
 from app.images.router import router as images_router
 from app.images.tus import router as tus_router
+from app.runtime.pg_gateway import gateway
 from app.worker_health import healthy
 
 # Импорт модуля — точка входа uvicorn: отказ конфигурации здесь, до bind.
@@ -32,7 +33,8 @@ settings: Settings = load_settings()
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     ensure_uploads_root()
-    yield
+    async with gateway.listen():
+        yield
 
 
 app = FastAPI(

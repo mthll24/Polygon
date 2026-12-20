@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cabinetRouter } from "../router";
+import { publicAppUrl } from "../paths";
 import { FolderPermissions } from "../admin/FoldersPage";
 import { CabinetSessionProvider } from "../session/useCabinetSession";
 import { AppPage } from "./AppPage";
@@ -400,8 +401,8 @@ describe("cabinet screens", () => {
     const rack=await screen.findByRole("region",{name:"Квота"});
     expect(rack.textContent).toContain("50 МиБ / 2 ГиБ");
     expect(rack.textContent).toContain("100 МиБ / 10 ГиБ");
-    expect(rack.textContent).toContain("412,5 МиБ");
-    expect(rack.textContent).toContain("До 2 ГиБ на файл");
+    expect(rack.textContent).not.toContain("Объём всех образов");
+    expect(rack.textContent).not.toContain("До 2 ГиБ на файл");
     expect(screen.queryByText("предел 1024 МБ")).toBeNull();
     expect(screen.queryByText("использовано 52428800/2147483648")).toBeNull();
   });
@@ -544,11 +545,137 @@ describe("cabinet screens", () => {
     expect(port.value).toBe("");
   });
 
+  it("previews a dropped configuration and posts exactly the reviewed values", async () => {
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/images") return jsonResponse(200, [imageRecord("web", "ready", "web.tar", null)]);
+      if (url === "/api/shared-folders") return jsonResponse(200, { items: [] });
+      if (url === "/api/apps" && method === "GET") return jsonResponse(200, []);
+      if (url === "/api/apps" && method === "POST") return jsonResponse(201, { id: "created" });
+      return jsonResponse(404, {});
+    });
+    render(<MemoryRouter><CabinetSessionProvider><LocationText /><AppsPage /></CabinetSessionProvider></MemoryRouter>);
+    const open = screen.getByRole("button", { name: "Создать приложение" }) as HTMLButtonElement;
+    await waitFor(() => expect(open.disabled).toBe(false));
+    fireEvent.click(open);
+    fireEvent.change(screen.getByLabelText("Образ"), { target: { value: "web" } });
+    fireEvent.change(screen.getByLabelText("slug"), { target: { value: "demo" } });
+    const value = "  Строка\nдва = $!  ";
+    const databases = [{ engine: "SQLite", purpose: "Сохранённые строки", path: "/data/results.sqlite" }];
+    const source = { name: "REPORTS_DSN", value: "postgres://reader:a%40b@reports.example:5432/in?sslmode=require" };
+    const config = { version: 1, container_port: 9001, data_path: "/data",
+      databases: [{ engine: "PostgreSQL", purpose: "Внешний источник" }, ...databases],
+      env: [source, { name: "MESSAGE", value }, { name: "TOKEN", value: null, required: true }] };
+    const file = { name: "polygon.json", size: 200, arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(config)).buffer };
+    fireEvent.drop(screen.getByText("Импортировать настройки"), { dataTransfer: { files: [file] } });
+    const apply = await screen.findByRole("button", { name: "Применить настройки" }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    expect(screen.getByText("/data/results.sqlite")).toBeTruthy();
+    expect(screen.queryByText("Внешний источник")).toBeNull();
+    const dsn = screen.getByLabelText("Значение REPORTS_DSN") as HTMLInputElement;
+    expect(dsn.type).toBe("password");
+    expect(dsn.value).toBe(source.value);
+    const token = screen.getByLabelText("Значение TOKEN") as HTMLInputElement;
+    expect(token.type).toBe("password");
+    fireEvent.change(token, { target: { value: "user-value" } });
+    fireEvent.click(screen.getByLabelText("Показать MESSAGE"));
+    expect((screen.getByLabelText("Значение MESSAGE") as HTMLTextAreaElement).value).toBe(value);
+    fireEvent.click(apply);
+    expect((screen.getByLabelText("Порт") as HTMLInputElement).value).toBe("9001");
+    expect(calls.some(c => c.method === "POST")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Создать" }));
+    expect(JSON.parse(requireCall(calls, "POST", "/api/apps").body!).databases).toEqual(databases);
+    expect(JSON.parse(requireCall(calls, "POST", "/api/apps").body!).env).toEqual([
+      source, { name: "MESSAGE", value }, { name: "TOKEN", value: "user-value" },
+    ]);
+    await screen.findByText("/apps/created");
+  });
+
+  it("replaces database descriptions on a running app without recreating the container", async () => {
+    const card = { id: "a", slug: "demo", container_port: 8080, data_path: "/data", settings_version: 3,
+      databases: [{ engine: "SQLite", purpose: "Данные" }], env: [], url: "http://demo.example",
+      desired_state: "running", runtime_status: "running", cpu_millicores: 500, memory_bytes: 1048576 };
+    const databases = [{engine: "PostgreSQL", purpose: "Сессии", database: "demo", port: 5432}];
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (url === "/api/apps/a") return jsonResponse(200, card);
+      if (url === "/api/images") return jsonResponse(200, []);
+      if (url.includes("/logs?")) return new Response("ok");
+      if (url.endsWith("/settings") && method === "PATCH") {
+        Object.assign(card, { databases, settings_version: 4 });
+        return jsonResponse(200, card);
+      }
+      return jsonResponse(404, {});
+    });
+    renderRouter("/apps/a");
+    fireEvent.click(await screen.findByText("Настройки"));
+    fireEvent.click(screen.getByRole("button", {name: "Изменить настройки"}));
+    const text = JSON.stringify({version: 1, container_port: 8080, data_path: "/data", env: [], databases});
+    fireEvent.change(screen.getByLabelText("Файл настроек"), { target: { files: [{
+      name: "polygon.json", size: text.length, arrayBuffer: async () => new TextEncoder().encode(text).buffer,
+    }] } });
+    fireEvent.click(await screen.findByText("Заменить отличающиеся значения в форме"));
+    fireEvent.click(screen.getByText("Применить настройки"));
+    fireEvent.click(screen.getByRole("button", {name: "Сохранить"}));
+    await screen.findByText("Настройки сохранены");
+    expect(JSON.parse(requireCall(calls, "PATCH", "/api/apps/a/settings").body!)).toEqual({
+      settings_version: 3, databases, restart_confirmed: false,
+    });
+    fireEvent.click(screen.getByRole("button", {name: "База данных"}));
+    expect(screen.getByText("Сессии")).toBeTruthy();
+    expect(calls.some(c => c.url.endsWith("/database"))).toBe(false);
+  });
+
+  it("leaves the draft intact on cancel and confirms overwrites separately from restart", async () => {
+    const card = { id:"a", slug:"demo", container_port:8080, data_path:"/data", settings_version:3,
+      env: [{ name: "MODE", value: "old" }, { name: "KEEP", value: "kept" }],
+      url:"http://demo.example", desired_state:"running", runtime_status:"running", cpu_millicores:500, memory_bytes:1048576 };
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (url === "/api/apps/a") return jsonResponse(200, card);
+      if (url === "/api/images") return jsonResponse(200, []);
+      if (url.endsWith("/database")) return jsonResponse(200, {present:false});
+      if (url.includes("/logs?")) return new Response("ok");
+      if (url.endsWith("/settings") && method === "PATCH") return jsonResponse(200, card);
+      return jsonResponse(404, {});
+    });
+    renderRouter("/apps/a");
+    fireEvent.click(await screen.findByText("Настройки"));
+    fireEvent.click(screen.getByRole("button", { name: "Изменить настройки" }));
+    const picker = screen.getByLabelText("Файл настроек");
+    const port = screen.getByLabelText("Порт контейнера") as HTMLInputElement;
+    fireEvent.change(port, { target: { value: "8088" } });
+    const select = (text: string) => fireEvent.change(picker, { target: { files: [{
+      name: "polygon.json", size: text.length, arrayBuffer: async () => new TextEncoder().encode(text).buffer,
+    }] } });
+    select("invalid");
+    fireEvent.click(await screen.findByText("Вернуться"));
+    expect(port.value).toBe("8088");
+    const config = JSON.stringify({ version: 1, container_port: 9000, data_path: "/app/data",
+      env: [{ name: "MODE", value: "new" }] });
+    select(config);
+    const preview = await screen.findByRole("dialog", { name: "Импорт настроек" });
+    fireEvent.click(await within(preview).findByText("Отмена"));
+    expect(port.value).toBe("8088");
+    expect((screen.getByLabelText("Значение MODE") as HTMLInputElement).value).toBe("old");
+    select(config);
+    const apply = await screen.findByText("Применить настройки") as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    fireEvent.click(screen.getByText("Заменить отличающиеся значения в форме"));
+    fireEvent.click(apply);
+    fireEvent.click(screen.getByText("Сохранить и пересоздать"));
+    expect(calls.some(c => c.method === "PATCH")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Подтвердить пересоздание" }));
+    await waitFor(() => expect(JSON.parse(requireCall(calls, "PATCH", "/api/apps/a/settings").body!)).toEqual({
+      settings_version: 3, container_port: 9000, data_path: "/app/data", restart_confirmed: true,
+      env: [{name:"MODE", value:"new"}, {name:"KEEP", value:"kept"}],
+    }));
+  });
+
   it("test_e7_11_form_fields", async () => {
     const calls = stubFetch((url, method) => {
       if (url === "/api/images" && method === "GET") {
         return jsonResponse(200, [
-          imageRecord("image-ready", "ready", "ledger.tar", null),
+          { ...imageRecord("image-ready", "ready", "ledger.tar", null), description: "Для отчётов" },
           imageRecord("image-up", "uploading", "pending.tar", "скрыто"),
         ]);
       }
@@ -593,8 +720,9 @@ describe("cabinet screens", () => {
     fireEvent.click(await screen.findByText("Дополнительные настройки"));
     const dataPath = screen.getByLabelText("data_path") as HTMLInputElement;
     expect(dataPath.value).toBe("/data");
-    expect(await screen.findByRole("option", { name: "ledger.tar" })).toBeTruthy();
-    expect(screen.queryByRole("option", { name: "pending.tar" })).toBeNull();
+    const ledger = await screen.findByRole("option", { name: /ledger\.tar.*Для отчётов/ });
+    expect(ledger.textContent).toContain(new Date("2026-12-13T08:58:00Z").toLocaleDateString("ru-RU"));
+    expect(screen.queryByRole("option", { name: /pending\.tar/ })).toBeNull();
 
     const form = screen.getByRole("form", { name: "Новое приложение" });
     const forbiddenNames = ["disk", "disk_bytes"];
@@ -608,7 +736,7 @@ describe("cabinet screens", () => {
     fireEvent.click(screen.getByRole("button", { name: "Добавить" }));
     fireEvent.change(screen.getByLabelText("Переменная"), { target: { value: "MODE" } });
     const valueInput = screen.getByLabelText("Значение") as HTMLInputElement;
-    expect(valueInput.type).toBe("text");
+    expect(valueInput.type).toBe("password");
     fireEvent.change(valueInput, { target: { value: "on" } });
     const add = screen.getByRole("button", { name: "Добавить" });
     for (let index = 1; index < 64; index += 1) {
@@ -651,11 +779,18 @@ describe("cabinet screens", () => {
     });
     renderRouter("/images");
     const check = await screen.findByRole("button", { name: "Скопировать промт для проверки" });
+    const pack = screen.getByRole("button", { name: "Скопировать промт для упаковки" });
+    expect(within(check).getByText("Проверка")).toBeTruthy();
+    expect(within(pack).getByText("Упаковка")).toBeTruthy();
     fireEvent.click(check);
     await screen.findByText(/Промт скопирован/);
+    expect(within(check).getByText("Скопировано")).toBeTruthy();
+    expect(within(pack).getByText("Скопировать")).toBeTruthy();
     expect(writeText).toHaveBeenLastCalledWith(preflight);
-    fireEvent.click(screen.getByRole("button", { name: "Скопировать промт для упаковки" }));
+    fireEvent.click(pack);
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("Упаковка"));
+    expect(within(pack).getByText("Скопировано")).toBeTruthy();
+    expect(within(check).getByText("Скопировать")).toBeTruthy();
     preflight = "Обновлённая проверка";
     fireEvent.click(check);
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(preflight));
@@ -961,6 +1096,46 @@ describe("cabinet screens", () => {
     expect(screen.queryByText("100")).toBeNull();
   });
 
+  it("uses the local nginx port only for demo links opened on loopback", () => {
+    const local = new URL("http://127.0.0.1:18080/apps");
+    const remote = new URL("http://cabinet.company.test/apps");
+    const url = "http://ledger.apps-corp.example";
+    expect(publicAppUrl(url, local)).toBe("http://ledger.localhost:18080");
+    expect(publicAppUrl("http://{slug}.apps-corp.example", local)).toBe("http://{slug}.localhost:18080");
+    expect(publicAppUrl(url, remote)).toBe(url);
+    for (const explicit of ["https://ledger.apps-corp.example", "http://ledger.apps.test:8080/open"]) {
+      expect(publicAppUrl(explicit, local)).toBe(explicit);
+    }
+  });
+
+  it("preserves the API scheme for public app links, search and the creation preview", async () => {
+    stubFetch((url) => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (url === "/api/images") return jsonResponse(200, [imageRecord("i", "ready", "demo.tar", null)]);
+      if (url === "/api/apps") {
+        const result = jsonResponse(200, [
+          { id: "a", slug: "ledger", url: "http://ledger.example", runtime_status: "running" },
+          { id: "b", slug: "notes", url: "https://notes.example", runtime_status: "running" },
+        ]);
+        result.headers.set("X-App-URL", "http://{slug}.example");
+        return result;
+      }
+      return jsonResponse(404, {});
+    });
+    renderRouter("/apps");
+    const link = await screen.findByRole("link", { name: "http://ledger.example ↗" });
+    expect(link.getAttribute("href")).toBe("http://ledger.example");
+    expect(screen.getByRole("link", { name: "https://notes.example ↗" }).getAttribute("href")).toBe("https://notes.example");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "http://ledger.example" } });
+    expect(screen.getByRole("link", { name: "ledger" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "notes" })).toBeNull();
+    const dialog = screen.getByRole("dialog", { hidden: true }) as HTMLDialogElement;
+    dialog.showModal = () => { dialog.open = true; };
+    fireEvent.click(screen.getByRole("button", { name: "Создать приложение" }));
+    fireEvent.change(screen.getByLabelText("slug"), { target: { value: "demo" } });
+    expect(screen.getByText("http://demo.example")).toBeTruthy();
+  });
+
   it("shows start and delete in the list after the app stops", async () => {
     const app = {
       id: "app-1",
@@ -1047,6 +1222,8 @@ describe("cabinet screens", () => {
       if (url === "/api/images" && method === "GET") {
         return jsonResponse(200, [
           imageRecord("image-1", "ready", "ledger.tar", null),
+          { ...imageRecord("image-2", "ready", "ledger.tar", null), description: "Сборка с отчётами",
+            created_at: "2026-12-16T10:00:00Z" },
           imageRecord("image-bad", "rejected", "bad.tar", "нет"),
         ]);
       }
@@ -1078,7 +1255,7 @@ describe("cabinet screens", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(calls.some((call) => call.method === "DELETE")).toBe(false);
     fireEvent.click(screen.getByText("Настройки"));
-    expect(screen.getByText(/Порт · 8080/)).toBeTruthy();
+    expect(screen.getByText("Порт").nextElementSibling?.textContent).toBe("8080");
     expect(screen.getByText("/data")).toBeTruthy();
     expect(screen.queryByText("s3cret")).toBeNull();
     fireEvent.click(screen.getByLabelText("Показать TOKEN"));
@@ -1088,8 +1265,13 @@ describe("cabinet screens", () => {
     expect(calls.some((call) => call.method === "GET" && call.url === "/api/apps/app-1/logs?tail=200")).toBe(true);
     expect(calls.some((call) => call.url.includes("/start"))).toBe(false);
     expect(calls.every((call) => call.url.startsWith("/api/"))).toBe(true);
-    expect(await screen.findByRole("option", { name: "ledger.tar" })).toBeTruthy();
-    expect(screen.queryByRole("option", { name: "bad.tar" })).toBeNull();
+    const currentImage = await screen.findByRole<HTMLInputElement>("radio", { name: /ledger\.tar.*Текущий.*Без описания/ });
+    const replacement = screen.getByRole("radio", { name: /ledger\.tar.*image-2.*Сборка с отчётами/ });
+    expect(currentImage.checked).toBe(true);
+    expect(screen.queryByRole("radio", { name: /bad\.tar/ })).toBeNull();
+    expect(screen.queryByText("Новый образ")).toBeNull();
+    const replace = screen.getByRole<HTMLButtonElement>("button", { name: "Заменить образ" });
+    expect(replace.disabled).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: /^Запустить / }));
     await waitFor(() => {
@@ -1097,6 +1279,15 @@ describe("cabinet screens", () => {
     });
     expect(screen.queryByRole("button", { name: "Действия" })).toBeNull();
     const restart = await screen.findByRole("button", { name: "Перезапустить ledger" });
+    fireEvent.click(replacement);
+    fireEvent.click(replace);
+    const confirmImage = screen.getByRole("dialog", { name: "Заменить образ · ledger" });
+    expect(within(confirmImage).getByText("Сборка с отчётами")).toBeTruthy();
+    expect(within(confirmImage).getByRole("time").getAttribute("datetime")).toBe("2026-12-16T10:00:00Z");
+    fireEvent.click(within(confirmImage).getByRole("button", { name: "Отмена" }));
+    expect(calls.some(call => call.method === "PUT")).toBe(false);
+    fireEvent.click(currentImage);
+    expect(replace.disabled).toBe(true);
     expect(restart.textContent).toBe("");
     fireEvent.click(restart);
     expect(calls.some(c=>c.url.endsWith("/restart"))).toBe(false);
@@ -1110,13 +1301,13 @@ describe("cabinet screens", () => {
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", {name:"Остановить"}));
     await screen.findByRole("button",{name:/^Запустить /});
     expect(calls.some(c=>c.url.endsWith("/stop") && c.method==="POST")).toBe(true);
-    fireEvent.change(screen.getByLabelText("Новый образ"), { target: { value: "image-1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Заменить образ" }));
+    fireEvent.click(replacement);
+    fireEvent.click(replace);
     await waitFor(() => {
       expect(calls.some((call) => call.method === "PUT" && call.url === "/api/apps/app-1/image")).toBe(true);
     });
     const put = requireCall(calls, "PUT", "/api/apps/app-1/image");
-    expect(JSON.parse(put.body ?? "")).toEqual({ image_id: "image-1" });
+    expect(JSON.parse(put.body ?? "")).toEqual({ image_id: "image-2" });
 
     fireEvent.click(screen.getByRole("button", { name: "Удалить ledger" }));
     expect(calls.some(c=>c.method==="DELETE")).toBe(false);
@@ -1125,6 +1316,142 @@ describe("cabinet screens", () => {
     expect(calls.some((call) => call.method === "DELETE" && call.url === "/api/apps/app-1")).toBe(true);
     expect(screen.getByTestId("location").textContent).toBe("/apps");
     expect(screen.queryByRole("region", { name: "Подключение к базе" })).toBeNull();
+  });
+
+  it("hides the database tab when the app uses only external sources", async () => {
+    const calls = stubFetch((url) => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (url === "/api/images") return jsonResponse(200, []);
+      if (url === "/api/apps/a") return jsonResponse(200, {
+        id: "a", slug: "reports", container_port: 8080, data_path: "/data", url: "https://reports.example",
+        env: [{ name: "REPORTS_PASSWORD", value: "private-source-value" }],
+        runtime_status: "running", desired_state: "running",
+        databases: [
+          { engine: "PostgreSQL", purpose: "Отчёты", database: "remote" },
+          { engine: "ClickHouse", purpose: "Внешний источник данных для отчётов", port: 8123 },
+          { engine: "SQLite", purpose: "Справочник", path: "/shared/input/ref.sqlite" },
+        ],
+      });
+      if (url.includes("/logs?")) return new Response("ok");
+      return jsonResponse(404, {});
+    });
+    renderRouter("/apps/a?tab=database");
+    await screen.findByRole("heading", { name: "reports" });
+    expect(screen.queryByRole("button", { name: "База данных" })).toBeNull();
+    expect(calls.some(call => call.url.includes("/database"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Настройки" }));
+    expect(screen.getByText("REPORTS_PASSWORD")).toBeTruthy();
+    expect(screen.queryByText("private-source-value")).toBeNull();
+  });
+
+  it("shows the image database list without requesting it again on each status refresh", async () => {
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (url === "/api/images") return jsonResponse(200, []);
+      if (url === "/api/apps/a") return jsonResponse(200, {
+        id: "a", image_id: "img", slug: "data", container_port: 8080, data_path: "/data",
+        env: [], runtime_status: "running", desired_state: "running", url: "http://data.example",
+      });
+      if (url.endsWith("/connection?index=0")) return jsonResponse(200,
+        { host: "127.0.0.1", port: 15432, sslmode: "require", active: false });
+      if (url.endsWith("/database")) return jsonResponse(200, { present: true, databases: [
+        { engine: "PostgreSQL 16", purpose: "Настройки", database: "example", port: 5432 },
+        { engine: "PostgreSQL 16", purpose: "Внешний источник данных для отчётов" },
+        { engine: "SQLite", purpose: "Входящие строки", path: "/data/rows.sqlite" },
+      ] });
+      if (url.includes("/logs?")) return new Response("ok");
+      return jsonResponse(404, {});
+    });
+    renderRouter("/apps/a");
+    fireEvent.click(await screen.findByRole("button", { name: "База данных" }));
+    const pg = screen.getByRole("region", { name: "PostgreSQL 16" });
+    expect(within(pg).getByText("example")).toBeTruthy();
+    expect(within(pg).getByText("5432")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "SQLite" })).getByText("/data/rows.sqlite")).toBeTruthy();
+    expect(screen.getByText("Скачать файл базы").getAttribute("href")).toBe("/api/apps/a/database/download?index=2");
+    expect(await within(pg).findByText("127.0.0.1")).toBeTruthy();
+    expect(within(pg).getByText("15432")).toBeTruthy();
+    fireEvent.click(within(pg).getByRole("button", { name: "Создать подключение" }));
+    await waitFor(() => expect(calls.some(c => c.method === "POST" && c.url === "/api/apps/a/database/connection?index=0")).toBe(true));
+    const loads = () => calls.filter(call => call.url === "/api/apps/a").length;
+    const before = loads();
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(loads()).toBeGreaterThan(before));
+    expect(calls.filter(call => call.url.endsWith("/database"))).toHaveLength(1);
+  });
+
+  it("issues and revokes temporary PostgreSQL credentials without requesting the internal password", async () => {
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (url === "/api/images") return jsonResponse(200, []);
+      if (url === "/api/apps/a") return jsonResponse(200, {
+        id: "a", image_id: "img", slug: "data", container_port: 8080, data_path: "/data",
+        env: [], runtime_status: "running", desired_state: "running", url: "http://data.example",
+        databases: [
+          { engine: "ClickHouse", purpose: "Внешний источник" },
+          { engine: "PostgreSQL 16", purpose: "Настройки", database: "example", port: 5432,
+            path: "/data/postgres-private/cluster" },
+        ],
+      });
+      if (url.endsWith("/connection?index=1")) return jsonResponse(200, {
+        host: "127.0.0.1", port: 15432, sslmode: "require", active: method === "POST",
+        ...(method === "POST" ? { database: "example", username: "polygon_a", password: "private-value",
+          expires_at: "2030-01-01T00:00:00Z" } : {}),
+      });
+      if (url.includes("/logs?")) return new Response("ok");
+      return jsonResponse(404, {});
+    });
+    renderRouter("/apps/a?tab=database");
+    await screen.findByRole("button", { name: "Создать подключение" });
+    expect(calls.some(c => c.url.includes("/database") && c.method === "POST")).toBe(false);
+    expect(screen.queryByRole("region", { name: "ClickHouse" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Создать подключение" }));
+    const reveal = await screen.findByLabelText("Показать Password");
+    expect(screen.queryByText("private-value")).toBeNull();
+    fireEvent.click(reveal);
+    expect(screen.getByText("private-value")).toBeTruthy();
+    expect(screen.getByText("polygon_a")).toBeTruthy();
+    expect(screen.getByText("jdbc:postgresql://127.0.0.1:15432/example?sslmode=require")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Отозвать доступ" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Отозвать" }));
+    await screen.findByRole("button", { name: "Создать подключение" });
+    expect(screen.queryByText("private-value")).toBeNull();
+    expect(calls.filter(c => c.url.includes("/connection?index=1")).map(c => c.method)).toEqual(["GET", "POST", "DELETE"]);
+    expect(calls.some(c => c.url.includes("/database/password"))).toBe(false);
+  });
+
+  it("recovers database discovery from a cold start without a manual refresh", async () => {
+    let attempts = 0;
+    let publishing = true;
+    stubFetch(url => {
+      if (url === "/api/me") return jsonResponse(200, owner(false));
+      if (url === "/api/images") return jsonResponse(200, []);
+      if (url === "/api/apps/a") return jsonResponse(200, {
+        id: "a", image_id: "img", slug: "notes", container_port: 8080, data_path: "/data",
+        env: [], runtime_status: "running", desired_state: "running", url: "http://notes.example",
+        route_pending: publishing, health: "ok",
+      });
+      if (url.includes("/logs?")) return new Response("ok");
+      if (url.endsWith("/database")) {
+        if (++attempts === 1) return jsonResponse(502, envelope("app_unavailable", "Нет ответа"));
+        return jsonResponse(200, { present: true, engine: "postgres", listen_port: 5432, database: "notes" });
+      }
+      if (url.endsWith("/connection")) return jsonResponse(200,
+        { active: false, host: "127.0.0.1", port: 15432, sslmode: "require" });
+      return jsonResponse(404, {});
+    });
+    renderRouter("/apps/a?tab=database");
+    expect(await screen.findByText("Запускается")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /notes.example/ })).toBeNull();
+    expect(attempts).toBe(0);
+    publishing = false;
+    fireEvent(document, new Event("visibilitychange"));
+    expect(await screen.findByText(/Параметры базы обновятся автоматически/)).toBeTruthy();
+    expect(screen.getByText("Работает")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /notes.example/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Создать подключение" }, { timeout: 3000 })).toBeTruthy();
+    expect(attempts).toBe(2);
+    expect(screen.queryByText(/Ожидаем ответа приложения/)).toBeNull();
   });
 
   it("test_card_shows_database_requisites_when_the_app_publishes_them", async () => {
@@ -1145,7 +1472,7 @@ describe("cabinet screens", () => {
         return new Response("listening on 0.0.0.0:8080\n", { status: 200 });
       }
       if (url === "/api/apps/app-1/database" && method === "GET") {
-        if (!reachable) return jsonResponse(502, envelope("app_unavailable", "Нет ответа"));
+        if (!reachable) return jsonResponse(500, envelope("invalid_database_catalog", "Ошибка каталога"));
         return jsonResponse(200, {
           present: true,
           engine: "sqlite",
@@ -1176,7 +1503,7 @@ describe("cabinet screens", () => {
       </CabinetSessionProvider></MemoryRouter>,
     );
     fireEvent.click(await screen.findByRole("button",{name:"База данных"}));
-    expect(await screen.findByText(/отвечает на порту 8080/)).toBeTruthy();
+    expect(await screen.findByText(/Ошибка каталога/)).toBeTruthy();
     reachable = true;
     fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
     expect(await screen.findByRole("region", { name: "Подключение к базе" })).toBeTruthy();
@@ -1191,7 +1518,7 @@ describe("cabinet screens", () => {
     expect(screen.getByText(/копия для IDE/i)).toBeTruthy();
   });
 
-  it("test_card_shows_tunnel_command_for_postgres", async () => {
+  it("test_card_shows_tunnel_command_for_mysql", async () => {
     const card = {
       id: "app-1",
       image_id: "image-1",
@@ -1210,12 +1537,12 @@ describe("cabinet screens", () => {
       if (url === "/api/apps/app-1/database" && method === "GET") {
         return jsonResponse(200, {
           present: true,
-          engine: "postgres",
+          engine: "mysql",
           path: null,
           uri: null,
           host: null,
           port: null,
-          listen_port: 5432,
+          listen_port: 3306,
           database: "appdb",
           username: "app",
           password: "secret",
@@ -1250,11 +1577,48 @@ describe("cabinet screens", () => {
     expect(screen.queryByText("secret")).toBeNull();
     fireEvent.click(screen.getByLabelText("Показать Пароль"));
     expect(screen.getByText("secret")).toBeTruthy();
-    expect(screen.queryByText("5432")).toBeNull();
+    expect(screen.queryByText("3306")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Команда туннеля" }));
     fireEvent.click(await screen.findByLabelText("Показать Команда подключения"));
     expect(screen.getByText("node polygon-db.mjs --url http://cabinet.corp.example --app app-1 --token abc")).toBeTruthy();
     expect(calls.some((call) => call.method === "POST" && call.url === "/api/apps/app-1/database/tunnel")).toBe(true);
+  });
+
+  it("stays on login after a visible tab resumes with an expired session", async () => {
+    let expired = false;
+    let rejected = 0;
+    const calls = stubFetch((url, method) => {
+      if (url === "/api/me") return expired
+        ? jsonResponse(401, envelope("unauthenticated", "Сессия истекла"))
+        : jsonResponse(200, owner(false));
+      if (url === "/api/session" && method === "POST") {
+        expired = false;
+        return emptyResponse(204);
+      }
+      // Limit the simulated failures so a redirect loop fails deterministically.
+      if (expired && url === "/api/apps" && ++rejected <= 3) {
+        return jsonResponse(401, envelope("unauthenticated", "Сессия истекла"));
+      }
+      if (url === "/api/apps") return jsonResponse(200, [{
+        id: "a", slug: "ledger", image_id: "img", runtime_status: "running",
+        desired_state: "running", url: "http://ledger.example",
+      }]);
+      if (url === "/api/images") return jsonResponse(200, []);
+      return jsonResponse(404, {});
+    });
+    renderRouter("/apps");
+    await screen.findByRole("link", { name: "ledger" });
+    expired = true;
+    await act(async () => { fireEvent(document, new Event("visibilitychange")); });
+    expect(rejected).toBe(1);
+    expect(screen.getByTestId("location").textContent).toBe("/login");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(calls.filter(c => c.url === "/api/apps")).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "alice" } });
+    fireEvent.change(screen.getByLabelText("Пароль"), { target: { value: "secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Войти" }));
+    await screen.findByRole("link", { name: "ledger" });
+    expect(screen.getByTestId("location").textContent).toBe("/apps");
   });
 
   it("test_e7_root_session_redirect", async () => {
