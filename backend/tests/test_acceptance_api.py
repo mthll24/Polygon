@@ -45,14 +45,12 @@ from tests.support.image_archives import docker_members
 from tests.support.ldap_server import BindEvent, Directory, LdapServer, SearchEvent, UnbindEvent
 from tests.support.skopeo_double import read_log
 from tests.test_access_directory import (
-    ADMINS_GROUP,
     ALICE_DN,
     ALICE_PASSWORD,
     BASE_DN,
     BIND_DN,
     BIND_PASSWORD,
     USER_FILTER,
-    USERS_GROUP,
     _add_user,
 )
 from tests.test_quotas import ADMIN_DSN, place, quota_body
@@ -204,8 +202,6 @@ def _mapping(
         "AD_BASE_DN": BASE_DN,
         "AD_BIND_DN": BIND_DN,
         "AD_BIND_PASSWORD": BIND_PASSWORD,
-        "AD_USERS_GROUP": USERS_GROUP,
-        "AD_ADMINS_GROUP": ADMINS_GROUP,
         "AD_USER_FILTER": USER_FILTER,
         "BREAK_GLASS_ENABLED": "false",
         "BREAK_GLASS_USERNAME": "breakglass",
@@ -284,6 +280,16 @@ def session_cookie(response) -> str:
     assert name == COOKIE_NAME
     UUID(value)
     return value
+
+
+def promote_admin(api: ApiWorld, username: str = "admin") -> str:
+    login(api, username, ADMIN_PASSWORD)
+    with api.engine.begin() as connection:
+        connection.execute(
+            text("UPDATE users SET ad_admin_override = true WHERE username = :name"),
+            {"name": username},
+        )
+    return session_cookie(login(api, username, ADMIN_PASSWORD))
 
 
 def add_person(
@@ -453,7 +459,7 @@ def test_s01_first_login(api: ApiWorld) -> None:
         "alice",
         password=password,
         display_name="Алиса",
-        groups=(USERS_GROUP,),
+        groups=(),
     )
     assert len(default_profiles(api.engine)) == 1
 
@@ -467,16 +473,11 @@ def test_s01_first_login(api: ApiWorld) -> None:
     assert raw_cookie != password
 
     directory_steps = steps(api.ldap)
-    assert [type(step) for step in directory_steps[:4]] == [
+    assert [type(step) for step in directory_steps[:3]] == [
         BindEvent,
         SearchEvent,
         BindEvent,
-        SearchEvent,
     ]
-    group_read = directory_steps[3]
-    assert isinstance(group_read, SearchEvent)
-    assert "memberOf" in group_read.attributes
-    assert group_read.bound_dn.casefold() == BIND_DN.casefold()
 
     people = users(api.engine)
     assert len(people) == 1
@@ -533,7 +534,7 @@ def test_s03_reject_archive(api: ApiWorld) -> None:
         "alice",
         password=ALICE_PASSWORD,
         display_name="Алиса",
-        groups=(USERS_GROUP,),
+        groups=(),
     )
     cookie = session_cookie(login(api, "alice", ALICE_PASSWORD))
     api.skopeo_log.write_text("", encoding="utf-8")
@@ -573,7 +574,7 @@ def test_s10_foreign_is_not_found(api: ApiWorld) -> None:
         "alice",
         password=ALICE_PASSWORD,
         display_name="Алиса",
-        groups=(USERS_GROUP,),
+        groups=(),
     )
     add_person(
         api.catalog,
@@ -581,7 +582,7 @@ def test_s10_foreign_is_not_found(api: ApiWorld) -> None:
         "bob",
         password=BOB_PASSWORD,
         display_name="Борис",
-        groups=(USERS_GROUP,),
+        groups=(),
     )
     alice = session_cookie(login(api, "alice", ALICE_PASSWORD))
     bob = session_cookie(login(api, "bob", BOB_PASSWORD))
@@ -635,7 +636,7 @@ def test_s12_quota_shrink_rejected(api: ApiWorld) -> None:
         "alice",
         password=ALICE_PASSWORD,
         display_name="Алиса",
-        groups=(USERS_GROUP,),
+        groups=(),
     )
     add_person(
         api.catalog,
@@ -643,10 +644,10 @@ def test_s12_quota_shrink_rejected(api: ApiWorld) -> None:
         "admin",
         password=ADMIN_PASSWORD,
         display_name="Админ",
-        groups=(ADMINS_GROUP,),
+        groups=(),
     )
     alice = session_cookie(login(api, "alice", ALICE_PASSWORD))
-    admin = session_cookie(login(api, "admin", ADMIN_PASSWORD))
+    admin = promote_admin(api)
     owner = user_named(api.engine, "alice")
     place(api, owner.id, "data.bin", 100)
     me = request(api, "GET", "/api/me", cookie=alice, header=None)
@@ -683,7 +684,7 @@ def test_s13_missing_requested_with(api: ApiWorld) -> None:
         "alice",
         password=ALICE_PASSWORD,
         display_name="Алиса",
-        groups=(USERS_GROUP,),
+        groups=(),
     )
     add_person(
         api.catalog,
@@ -691,10 +692,10 @@ def test_s13_missing_requested_with(api: ApiWorld) -> None:
         "admin",
         password=ADMIN_PASSWORD,
         display_name="Админ",
-        groups=(ADMINS_GROUP,),
+        groups=(),
     )
     alice = session_cookie(login(api, "alice", ALICE_PASSWORD))
-    admin = session_cookie(login(api, "admin", ADMIN_PASSWORD))
+    admin = promote_admin(api)
     owner = user_named(api.engine, "alice")
     image_id = add_image(api, owner.id)
     created = request(api, "POST", "/api/apps", cookie=alice, body=app_body(image_id, "hello"))
@@ -842,7 +843,7 @@ def test_s18_stale_upload_released(api: ApiWorld) -> None:
         "alice",
         password=ALICE_PASSWORD,
         display_name="Алиса",
-        groups=(USERS_GROUP,),
+        groups=(),
     )
     cookie = session_cookie(login(api, "alice", ALICE_PASSWORD))
     limit = int(
@@ -924,7 +925,7 @@ def test_s19_login_throttle(api: ApiWorld) -> None:
         "alice",
         password=ALICE_PASSWORD,
         display_name="Алиса",
-        groups=(USERS_GROUP,),
+        groups=(),
     )
     add_person(
         api.catalog,
@@ -932,7 +933,7 @@ def test_s19_login_throttle(api: ApiWorld) -> None:
         "bob",
         password=BOB_PASSWORD,
         display_name="Борис",
-        groups=(USERS_GROUP,),
+        groups=(),
     )
     before = api.ldap.accepted
     empty = login(api, "alice", "")

@@ -1,4 +1,4 @@
-"""Каталог LDAPS: неверный пароль, фильтр, группы и порядок bind."""
+"""Каталог LDAPS: неверный пароль, фильтр и порядок bind."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from app.auth.directory import (
     DirectoryUnavailable,
     DirectoryUser,
     InvalidCredentials,
-    NotInGroup,
     authenticate,
 )
 
@@ -22,8 +21,6 @@ from tests.support.ldap_server import BindEvent, Directory, LdapServer, SearchEv
 BASE_DN = "dc=example,dc=test"
 BIND_DN = "cn=svc,dc=example,dc=test"
 BIND_PASSWORD = "svc-secret"
-USERS_GROUP = "cn=platform-users,ou=groups,dc=example,dc=test"
-ADMINS_GROUP = "cn=platform-admins,ou=groups,dc=example,dc=test"
 USER_FILTER = "(sAMAccountName={username})"
 ALICE_DN = "cn=alice,ou=people,dc=example,dc=test"
 ALICE_PASSWORD = "alice-secret"
@@ -52,8 +49,6 @@ def _trust(
     monkeypatch.setenv("AD_BASE_DN", BASE_DN)
     monkeypatch.setenv("AD_BIND_DN", BIND_DN)
     monkeypatch.setenv("AD_BIND_PASSWORD", BIND_PASSWORD)
-    monkeypatch.setenv("AD_USERS_GROUP", USERS_GROUP)
-    monkeypatch.setenv("AD_ADMINS_GROUP", ADMINS_GROUP)
     monkeypatch.setenv("AD_USER_FILTER", USER_FILTER)
     monkeypatch.setenv("SSL_CERT_FILE", server.ca_file if ca_file is None else ca_file)
 
@@ -86,7 +81,7 @@ def _steps(server: LdapServer) -> tuple[BindEvent | SearchEvent, ...]:
 
 def test_e2_17(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapServer) -> None:
     password = "wrong-password-e2-17"
-    _add_user(catalog, ALICE_DN, sam="alice", member_of=(USERS_GROUP,))
+    _add_user(catalog, ALICE_DN, sam="alice")
     _trust(monkeypatch, ldap)
 
     with pytest.raises(InvalidCredentials):
@@ -112,7 +107,7 @@ def test_e2_17(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapSe
 
 
 def test_e2_19(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapServer) -> None:
-    _add_user(catalog, ALICE_DN, sam="alice", member_of=(USERS_GROUP,))
+    _add_user(catalog, ALICE_DN, sam="alice")
     _trust(monkeypatch, ldap)
 
     with pytest.raises(InvalidCredentials):
@@ -131,12 +126,11 @@ def test_e2_19(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapSe
 
 
 def test_e2_20(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapServer) -> None:
-    _add_user(catalog, ALICE_DN, sam="alice", member_of=(USERS_GROUP,))
+    _add_user(catalog, ALICE_DN, sam="alice")
     _add_user(
         catalog,
         "cn=alice2,ou=people,dc=example,dc=test",
         sam="alice",
-        member_of=(USERS_GROUP,),
     )
     _trust(monkeypatch, ldap)
 
@@ -167,38 +161,8 @@ def test_e2_23(monkeypatch: pytest.MonkeyPatch, ldap: LdapServer) -> None:
     assert searches[0].filter == r"(sAMAccountName=a\29\28objectClass=\2a)"
 
 
-def test_e2_24(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapServer) -> None:
-    _add_user(
-        catalog,
-        ALICE_DN,
-        sam="alice",
-        member_of=("cn=other,ou=groups,dc=example,dc=test",),
-    )
-    _trust(monkeypatch, ldap)
-
-    with pytest.raises(NotInGroup):
-        authenticate("alice", ALICE_PASSWORD)
-
-    steps = _steps(ldap)
-    assert [type(step) for step in steps] == [BindEvent, SearchEvent, BindEvent, SearchEvent]
-    user_bind = steps[2]
-    groups = steps[3]
-    assert isinstance(user_bind, BindEvent)
-    assert user_bind.success is True
-    assert user_bind.dn == ALICE_DN
-    assert isinstance(groups, SearchEvent)
-    assert groups.bound_dn == BIND_DN
-    assert "memberOf" in groups.attributes
-    trace = "\n".join(ldap.trace())
-    assert ALICE_PASSWORD not in trace
-    assert USER_FILTER not in trace
-
-
-def test_e2_54(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapServer) -> None:
-    mixed = "CN=Platform-Users,OU=Groups,DC=Example,DC=Test"
-    assert mixed != USERS_GROUP
-    assert mixed.casefold() == USERS_GROUP.casefold()
-    guid = _add_user(catalog, ALICE_DN, sam="alice", member_of=(mixed,))
+def test_e2_70(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapServer) -> None:
+    guid = _add_user(catalog, ALICE_DN, sam="alice")
     _trust(monkeypatch, ldap)
 
     user = authenticate("alice", ALICE_PASSWORD)
@@ -207,34 +171,53 @@ def test_e2_54(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapSe
     assert user.dn == ALICE_DN
     assert user.object_guid == str(guid)
     assert user.display_name == "Алиса"
-    assert user.is_user is True
-    assert user.is_admin is False
+    steps = _steps(ldap)
+    assert [type(step) for step in steps] == [BindEvent, SearchEvent, BindEvent]
+    service_bind, search, user_bind = steps
+    assert isinstance(service_bind, BindEvent)
+    assert service_bind.success is True
+    assert service_bind.dn == BIND_DN
+    assert isinstance(search, SearchEvent)
+    assert search.returned == 1
+    assert isinstance(user_bind, BindEvent)
+    assert user_bind.success is True
+    assert user_bind.dn == ALICE_DN
+    assert all(step.bound_dn != ALICE_DN for step in steps if isinstance(step, SearchEvent))
+    trace = "\n".join(ldap.trace())
+    assert ALICE_PASSWORD not in trace
+    assert BIND_PASSWORD not in trace
+    assert USER_FILTER not in trace
 
 
-def test_e2_55(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapServer) -> None:
-    nested = "cn=platform-users-child,ou=groups,dc=example,dc=test"
-    assert nested.casefold() != USERS_GROUP.casefold()
-    assert nested.casefold() != ADMINS_GROUP.casefold()
-    _add_user(catalog, ALICE_DN, sam="alice", member_of=(nested,))
+def test_e2_71(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapServer) -> None:
+    former = (
+        "cn=platform-users,ou=groups,dc=example,dc=test",
+        "CN=Platform-Admins,OU=Groups,DC=Example,DC=Test",
+        "cn=platform-users-child,ou=groups,dc=example,dc=test",
+    )
+    guid = _add_user(catalog, ALICE_DN, sam="alice", member_of=former)
     _trust(monkeypatch, ldap)
 
-    with pytest.raises(NotInGroup):
-        authenticate("alice", ALICE_PASSWORD)
+    user = authenticate("alice", ALICE_PASSWORD)
+
+    assert user.object_guid == str(guid)
+    searches = [step for step in _steps(ldap) if isinstance(step, SearchEvent)]
+    assert len(searches) == 1
+    assert all(name.casefold() != "memberof" for name in searches[0].attributes)
+    assert ldap.accepted == 2
 
 
 def test_e2_61(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapServer) -> None:
     sam = "a*lice"
-    guid = _add_user(catalog, ALICE_DN, sam=sam, display_name="Алиса", member_of=(USERS_GROUP,))
+    guid = _add_user(catalog, ALICE_DN, sam=sam, display_name="Алиса")
     _trust(monkeypatch, ldap)
 
     user = authenticate(sam, ALICE_PASSWORD)
 
     assert user.object_guid == str(guid)
-    assert user.is_user is True
-    assert user.is_admin is False
     steps = _steps(ldap)
-    assert len(steps) == 4
-    service_bind, search_user, user_bind, search_groups = steps
+    assert len(steps) == 3
+    service_bind, search_user, user_bind = steps
     assert isinstance(service_bind, BindEvent)
     assert service_bind.success is True
     assert service_bind.dn == BIND_DN
@@ -250,12 +233,6 @@ def test_e2_61(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapSe
     assert user_bind.success is True
     assert user_bind.dn == ALICE_DN
     assert user_bind.connection_id != service_bind.connection_id
-    assert isinstance(search_groups, SearchEvent)
-    assert search_groups.scope == "baseObject"
-    assert search_groups.base.casefold() == ALICE_DN.casefold()
-    assert any(name.casefold() == "memberof" for name in search_groups.attributes)
-    assert search_groups.bound_dn == BIND_DN
-    assert search_groups.connection_id == service_bind.connection_id
     assert ldap.accepted == 2
 
 
@@ -263,7 +240,7 @@ def test_e2_64(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapSe
     source = _DIRECTORY_SOURCE.read_text(encoding="utf-8")
     assert "CERT_REQUIRED" in source
     assert "CERT_NONE" not in source
-    _add_user(catalog, ALICE_DN, sam="alice", member_of=(USERS_GROUP,))
+    _add_user(catalog, ALICE_DN, sam="alice")
     _trust(monkeypatch, ldap, ca_file=ldap.unrelated_ca_file)
 
     with pytest.raises(DirectoryUnavailable):

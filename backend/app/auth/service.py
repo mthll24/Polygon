@@ -16,7 +16,6 @@ from app.auth.directory import (
     AmbiguousDirectory,
     DirectoryUnavailable,
     InvalidCredentials,
-    NotInGroup,
 )
 from app.auth.models import User
 from app.auth.provision import assign_on_login
@@ -30,7 +29,6 @@ from app.quotas.models import QuotaProfile
 
 BAD_PASSWORD = "Неверное имя или пароль."
 SESSION_MESSAGE = "Требуется сессия."
-NOT_IN_GROUP_MESSAGE = "Нет членства в группе платформы."
 DIRECTORY_MESSAGE = "Каталог Active Directory недоступен."
 _USERNAME_PLACEHOLDER = "{username}"
 
@@ -196,13 +194,11 @@ def _identify(db: OrmSession, username: str, password: str) -> _Identity:
         _reject(db, username, "ambiguous_directory", 503, "ad_unavailable", DIRECTORY_MESSAGE)
     except InvalidCredentials:
         _reject(db, username, "invalid_credentials", 401, "unauthenticated", BAD_PASSWORD)
-    except NotInGroup:
-        _reject(db, username, "not_in_group", 403, "forbidden", NOT_IN_GROUP_MESSAGE)
     return _Identity(
         username=username,
         display_name=found.display_name,
-        is_user=bool(found.is_user),
-        is_admin=bool(found.is_admin),
+        is_user=True,
+        is_admin=False,
         ad_object_guid=_guid(found.object_guid),
     )
 

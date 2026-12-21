@@ -1,4 +1,4 @@
-"""Вход через LDAPS: служебный поиск, простой bind пользователя, затем группы."""
+"""Вход через LDAPS: служебный поиск записи и простой bind пользователя."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from ldap3.utils.conv import escape_filter_chars
 _TIMEOUT_SECONDS = 5
 _USERNAME_PLACEHOLDER = "{username}"
 _USER_ATTRIBUTES = ["distinguishedName", "objectGUID", "displayName"]
-_GROUP_ATTRIBUTES = ["memberOf"]
 
 
 class DirectoryUnavailable(Exception):
@@ -32,23 +31,17 @@ class InvalidCredentials(Exception):
     """Запись не найдена или пароль пользователя отклонён."""
 
 
-class NotInGroup(Exception):
-    """В ``memberOf`` нет группы пользователей и нет группы администраторов."""
-
-
 @dataclass(frozen=True, slots=True)
 class DirectoryUser:
-    """Запись каталога после успешного bind и проверки групп."""
+    """Запись каталога после успешного bind. Роль у каталога не читается."""
 
     dn: str
     object_guid: str
     display_name: str
-    is_user: bool
-    is_admin: bool
 
 
 def authenticate(username: str, password: str) -> DirectoryUser:
-    """Найти учётную запись, проверить пароль простым bind и прочитать ``memberOf``.
+    """Найти учётную запись и проверить пароль простым bind.
 
     Пароль считается непустым: пустое значение отсекает служба входа до вызова.
     В фильтре ожидается ровно одно ``{username}``; иначе соединение не открывается.
@@ -58,8 +51,6 @@ def authenticate(username: str, password: str) -> DirectoryUser:
     base_dn = _setting("AD_BASE_DN")
     bind_dn = _setting("AD_BIND_DN")
     bind_password = _setting("AD_BIND_PASSWORD")
-    users_group = _setting("AD_USERS_GROUP")
-    admins_group = _setting("AD_ADMINS_GROUP")
     ldap_filter = _user_filter(_setting("AD_USER_FILTER"), username)
 
     try:
@@ -80,7 +71,6 @@ def authenticate(username: str, password: str) -> DirectoryUser:
             scope=ldap3.SUBTREE,
             attributes=_USER_ATTRIBUTES,
             size_limit=2,
-            ambiguous_on_many=True,
         )
         if len(found) == 0:
             raise InvalidCredentials
@@ -93,28 +83,7 @@ def authenticate(username: str, password: str) -> DirectoryUser:
         _open(user_connection)
         if not _bind(user_connection):
             raise InvalidCredentials
-
-        groups = _search(
-            service,
-            base=dn,
-            ldap_filter="(objectClass=*)",
-            scope=ldap3.BASE,
-            attributes=_GROUP_ATTRIBUTES,
-            size_limit=1,
-            ambiguous_on_many=False,
-        )
-        if len(groups) != 1:
-            raise DirectoryUnavailable
-        is_user, is_admin = _membership(groups[0], users_group, admins_group)
-        if not is_user and not is_admin:
-            raise NotInGroup
-        return DirectoryUser(
-            dn=dn,
-            object_guid=object_guid,
-            display_name=display_name,
-            is_user=is_user,
-            is_admin=is_admin,
-        )
+        return DirectoryUser(dn=dn, object_guid=object_guid, display_name=display_name)
     finally:
         _close(user_connection)
         _close(service)
@@ -191,8 +160,9 @@ def _search(
     scope: str,
     attributes: list[str],
     size_limit: int,
-    ambiguous_on_many: bool,
 ) -> list[Entry]:
+    """Поиск с пределом выборки. Больше одной записи — ``AmbiguousDirectory``."""
+
     try:
         connection.search(
             search_base=base,
@@ -208,12 +178,10 @@ def _search(
         raise DirectoryUnavailable from exc
     code = _result_code(connection)
     if code == RESULT_SIZE_LIMIT_EXCEEDED:
-        if ambiguous_on_many:
-            raise AmbiguousDirectory
-        raise DirectoryUnavailable
+        raise AmbiguousDirectory
     if code != RESULT_SUCCESS:
         raise DirectoryUnavailable
-    if ambiguous_on_many and len(found) > 1:
+    if len(found) > 1:
         raise AmbiguousDirectory
     return found
 
@@ -289,21 +257,3 @@ def _display_name(entry: Entry, username: str) -> str:
     if not isinstance(value, str) or value == "":
         return username
     return value
-
-
-def _membership(entry: Entry, users_group: str, admins_group: str) -> tuple[bool, bool]:
-    groups = {name.casefold() for name in _member_names(entry)}
-    return users_group.casefold() in groups, admins_group.casefold() in groups
-
-
-def _member_names(entry: Entry) -> list[str]:
-    attribute = _attribute(entry, "memberOf")
-    if attribute is None:
-        return []
-    names: list[str] = []
-    for item in attribute.values:
-        if isinstance(item, bytes):
-            names.append(item.decode("utf-8"))
-        elif isinstance(item, str):
-            names.append(item)
-    return names

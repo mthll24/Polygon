@@ -496,7 +496,6 @@ class LdapServer:
             for entry in returned
         ]
         payloads.append(_encode(message_id, "searchResDone", _ldap_result(SearchResultDone, result)))
-        _send(tls, b"".join(payloads))
         self._append(
             SearchEvent(
                 connection_id=connection_id,
@@ -510,6 +509,7 @@ class LdapServer:
                 result=result,
             )
         )
+        _send(tls, b"".join(payloads))
 
     def _append(self, event: LdapEvent) -> None:
         with self._lock:

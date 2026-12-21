@@ -21,9 +21,9 @@
 
 ## 3. Роли
 
-- Пользователь группы `AD_USERS_GROUP` работает со своими образами и приложениями и видит свою квоту.
-- Администратор группы `AD_ADMINS_GROUP` управляет профилями квот, видит всех пользователей, все приложения и образы, журнал, принудительно останавливает и удаляет чужое приложение и чужой образ. Запускать чужое приложение администратор не может.
-- Один человек может состоять в обеих группах. Администратор может назначить зарегистрированному пользователю AD роль в карточке «Пользователи». Назначенная роль сохраняется при следующем входе. AD проверяет пароль и членство в разрешённой группе.
+- Пользователь — каждый, чей пароль принят AD, и локальная запись с ролью пользователя. Он работает со своими образами и приложениями и видит свою квоту.
+- Администратор — аварийная запись, локальная запись с ролью администратора или пользователь AD, которому назначили эту роль. Он управляет профилями квот, видит всех пользователей, все приложения и образы, журнал, принудительно останавливает и удаляет чужое приложение и чужой образ. Запускать чужое приложение администратор не может.
+- Группы AD не используются: каталог только проверяет пароль. Администратор может назначить вошедшему пользователю AD роль в карточке «Пользователи». Назначенная роль сразу действует в его сессиях и сохраняется при следующем входе.
 - В разделе «Пользователи» администратор может создать локальную запись с ролью пользователя или администратора. Для входа используется имя вида `.\ivan`. Локальные пароли хранятся как хеши Argon2id.
 - Администратор может удалить другую локальную учётную запись после подтверждения в карточке. Сначала нужно удалить её приложения и образы. При удалении платформа отзывает сессии, очищает хеш пароля и персональные квоты, освобождает логин и сохраняет прежний идентификатор для журнала.
 - Аварийная локальная учётная запись администратора выключена, пока `BREAK_GLASS_ENABLED` не равен `true`. Она не ходит в AD.
@@ -67,7 +67,7 @@ docs/platform-implementation-plan.md
 
 Имена переменных окружения платформы фиксированы:
 
-`DATABASE_URL`, `SESSION_SECRET`, `SESSION_TTL_SECONDS`, `AD_URL`, `AD_BASE_DN`, `AD_BIND_DN`, `AD_BIND_PASSWORD`, `AD_USERS_GROUP`, `AD_ADMINS_GROUP`, `AD_USER_FILTER`, `BREAK_GLASS_ENABLED`, `BREAK_GLASS_USERNAME`, `BREAK_GLASS_PASSWORD_HASH`, `REGISTRY_URL`, `REGISTRY_NAMESPACE`, `SKOPEO_BIN`, `DOCKER_HOST`, `PLATFORM_NETWORK`, `VOLUMES_ROOT`, `NETWORK_FOLDERS_ROOT`, `UPLOADS_ROOT`, `NGINX_APPS_DIR`, `NGINX_CONTAINER_NAME`, `APPS_DOMAIN`, `CABINET_DOMAIN`, `TLS_CERT_PATH`, `TLS_KEY_PATH`, `TLS_MODE`, `DEFAULT_DATA_PATH`, `TARGET_ARCH`, `QUOTA_ENFORCEMENT`, `WORKER_POLL_SECONDS`, `RESTART_MAX_FAILURES`, `RESTART_WINDOW_SECONDS`.
+`DATABASE_URL`, `SESSION_SECRET`, `SESSION_TTL_SECONDS`, `AD_URL`, `AD_BASE_DN`, `AD_BIND_DN`, `AD_BIND_PASSWORD`, `AD_USER_FILTER`, `BREAK_GLASS_ENABLED`, `BREAK_GLASS_USERNAME`, `BREAK_GLASS_PASSWORD_HASH`, `REGISTRY_URL`, `REGISTRY_NAMESPACE`, `SKOPEO_BIN`, `DOCKER_HOST`, `PLATFORM_NETWORK`, `VOLUMES_ROOT`, `NETWORK_FOLDERS_ROOT`, `UPLOADS_ROOT`, `NGINX_APPS_DIR`, `NGINX_CONTAINER_NAME`, `APPS_DOMAIN`, `CABINET_DOMAIN`, `TLS_CERT_PATH`, `TLS_KEY_PATH`, `TLS_MODE`, `DEFAULT_DATA_PATH`, `TARGET_ARCH`, `QUOTA_ENFORCEMENT`, `WORKER_POLL_SECONDS`, `RESTART_MAX_FAILURES`, `RESTART_WINDOW_SECONDS`.
 
 `TLS_MODE` принимает `on` или `off`. `QUOTA_ENFORCEMENT` принимает `xfs` или `stat`. `DEFAULT_DATA_PATH` по умолчанию `/data`. `TARGET_ARCH` по умолчанию `linux/amd64`. `NETWORK_FOLDERS_ROOT` задаёт корень сетевых папок и по умолчанию равен `/mnt/network`.
 
@@ -75,9 +75,9 @@ docs/platform-implementation-plan.md
 
 Вход: `POST /api/session` с именем и паролем. Успех — `204` и cookie `platform_session`. Cookie: `HttpOnly`, `Secure` при `TLS_MODE=on`, `SameSite=Lax`. В cookie лежит только идентификатор сессии. Пароль AD в журнал не пишется и в базе не хранится.
 
-После успешного bind служебная учётная запись читает группы. Нет членства в группе пользователей и в группе администраторов — `403` с кодом `forbidden`, сессия не создаётся. Ошибка соединения с AD — `503` с кодом `ad_unavailable`. Неверный пароль — `401` с кодом `unauthenticated`.
+Успешный bind даёт сессию пользователя; группы AD не читаются. Ошибка соединения с AD — `503` с кодом `ad_unavailable`. Неверный пароль — `401` с кодом `unauthenticated`.
 
-Сессия хранит `is_user` и `is_admin`, снятые в момент входа. Административная смена роли обновляет действующие сессии. Повторная проверка групп выполняется при следующем входе. `DELETE /api/session` отзывает сессию.
+Сессия хранит `is_user` и `is_admin`, снятые в момент входа. Административная смена роли обновляет действующие сессии. Назначенная роль применяется при следующем входе. `DELETE /api/session` отзывает сессию.
 
 Изменяющие запросы требуют заголовок `X-Requested-With: platform`. Без него — `403` с кодом `forbidden`.
 

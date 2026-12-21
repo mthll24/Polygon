@@ -14,8 +14,6 @@ x-platform-env: &platform-env
   AD_BASE_DN: ${AD_BASE_DN}
   AD_BIND_DN: ${AD_BIND_DN}
   AD_BIND_PASSWORD: ${AD_BIND_PASSWORD}
-  AD_USERS_GROUP: ${AD_USERS_GROUP}
-  AD_ADMINS_GROUP: ${AD_ADMINS_GROUP}
   AD_USER_FILTER: ${AD_USER_FILTER}
   BREAK_GLASS_ENABLED: ${BREAK_GLASS_ENABLED}
   BREAK_GLASS_USERNAME: ${BREAK_GLASS_USERNAME}
@@ -105,7 +103,11 @@ services:
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     ports:
       - "127.0.0.1:15432:15432"
-    environment: *platform-env
+    environment:
+      <<: *platform-env
+      # Без AD_CA_FILE переменная пуста: доверие образа остаётся, OpenSSL читает
+      # хеш-каталог /etc/ssl/certs. С файлом он добавляется к доверию образа.
+      SSL_CERT_FILE: ${AD_CA_FILE:+/certs/ad-ca.pem}
     volumes:
       - "./docs/preflight-single-container-prompt.md:/docs/preflight-single-container-prompt.md:ro"
       - "./docs/pack-single-container-prompt.md:/docs/pack-single-container-prompt.md:ro"
@@ -113,6 +115,13 @@ services:
       - "${UPLOADS_ROOT}:${UPLOADS_ROOT}"
       - "${NGINX_APPS_DIR}:${NGINX_APPS_DIR}"
       - platform-run:/run/platform
+      # create_host_path: false — опечатка в пути даёт ошибку при up, а не пустой каталог.
+      - type: bind
+        source: ${AD_CA_FILE:-/dev/null}
+        target: /certs/ad-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       - platform
     depends_on:

@@ -18,8 +18,6 @@ CONTRACT_NAMES: tuple[str, ...] = (
     "AD_BASE_DN",
     "AD_BIND_DN",
     "AD_BIND_PASSWORD",
-    "AD_USERS_GROUP",
-    "AD_ADMINS_GROUP",
     "AD_USER_FILTER",
     "BREAK_GLASS_ENABLED",
     "BREAK_GLASS_USERNAME",
@@ -65,8 +63,6 @@ class Settings:
     ad_base_dn: str
     ad_bind_dn: str
     ad_bind_password: str = field(repr=False)
-    ad_users_group: str
-    ad_admins_group: str
     ad_user_filter: str
     break_glass_enabled: str
     break_glass_username: str
@@ -118,8 +114,6 @@ def settings_from_mapping(environ: Mapping[str, str]) -> Settings:
         ad_base_dn=_text(environ, "AD_BASE_DN"),
         ad_bind_dn=_text(environ, "AD_BIND_DN"),
         ad_bind_password=_text(environ, "AD_BIND_PASSWORD"),
-        ad_users_group=_text(environ, "AD_USERS_GROUP"),
-        ad_admins_group=_text(environ, "AD_ADMINS_GROUP"),
         ad_user_filter=_text(environ, "AD_USER_FILTER"),
         break_glass_enabled=_text(environ, "BREAK_GLASS_ENABLED"),
         break_glass_username=_text(environ, "BREAK_GLASS_USERNAME"),

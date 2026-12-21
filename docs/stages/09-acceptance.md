@@ -70,7 +70,7 @@
 
 Уровень: API-тест на pytest.
 
-Предусловие. Профиль `default` уже есть, и он единственный с `is_default=true`. `TARGET_ARCH` здесь не участвует. Учётная запись состоит в `AD_USERS_GROUP` и не состоит в `AD_ADMINS_GROUP`. Это вход AD, не аварийная учётная запись. Испытание поднимает LDAPS и заполняет `AD_URL`, `AD_BASE_DN`, `AD_BIND_DN`, `AD_BIND_PASSWORD`, `AD_USERS_GROUP`, `AD_USER_FILTER`. Служебная учётная запись после bind читает группы. `VOLUMES_ROOT` — каталог испытания.
+Предусловие. Профиль `default` уже есть, и он единственный с `is_default=true`. `TARGET_ARCH` здесь не участвует. Это вход AD, не аварийная учётная запись: группы не читаются. Испытание поднимает LDAPS и заполняет `AD_URL`, `AD_BASE_DN`, `AD_BIND_DN`, `AD_BIND_PASSWORD`, `AD_USER_FILTER`. `VOLUMES_ROOT` — каталог испытания.
 
 Шаги.
 
@@ -210,7 +210,7 @@
 
 Уровень: API-тест на pytest.
 
-Предусловие. Два разных человека, оба только в `AD_USERS_GROUP`. У A есть образ и приложение. B не администратор.
+Предусловие. Два разных человека, оба вошли через AD. У A есть образ и приложение. B не администратор.
 
 Шаги.
 
@@ -225,7 +225,7 @@
 
 Уровень: сценарий compose.
 
-Предусловие. Владелец только в `AD_USERS_GROUP`, его приложение выполняется: `desired_state=running`, `runtime_status=running`. Другой человек состоит в `AD_ADMINS_GROUP` и может состоять в `AD_USERS_GROUP`. Он не владелец приложения.
+Предусловие. Владелец вошёл через AD, его приложение выполняется: `desired_state=running`, `runtime_status=running`. Другому человеку назначена роль администратора. Он не владелец приложения.
 
 Шаги.
 
@@ -356,7 +356,7 @@
 
 ## Критерии приёмки
 
-- S-01. Первый успешный `POST /api/session` члена `AD_USERS_GROUP` даёт `204` и cookie `platform_session` с атрибутами контракта, одну строку пользователя с `ad_object_guid`, назначение единственного профиля `default` и пустой каталог `VOLUMES_ROOT/<ad_object_guid>`. `GET /api/me` отвечает `200`, `quota.limits` совпадают с числами этого профиля, `quota.used.disk_bytes` равен 0. Пароль не хранится. Повторный вход каталог и строку не дублирует. Уровень: API-тест на pytest.
+- S-01. Первый успешный `POST /api/session` пользователя AD даёт `204` и cookie `platform_session` с атрибутами контракта, одну строку пользователя с `ad_object_guid`, назначение единственного профиля `default` и пустой каталог `VOLUMES_ROOT/<ad_object_guid>`. `GET /api/me` отвечает `200`, `quota.limits` совпадают с числами этого профиля, `quota.used.disk_bytes` равен 0. Пароль не хранится. Повторный вход каталог и строку не дублирует. Уровень: API-тест на pytest.
 - S-02. `docker save` архитектуры `linux/amd64`, переданный по tus 1.0.0, заканчивается `status=ready`. Поле `digest` совпадает с digest манифеста в репозитории `REGISTRY_NAMESPACE/<image_id>`. Временный файл удалён, на публикации контейнер не создаётся. Уровень: сценарий compose.
 - S-03. Архив с архитектурой не `linux/amd64` получает `status=rejected` и `error_code=architecture_unsupported`. Файл, который не tar и не tar.gz, получает `status=rejected` и `error_code=invalid_archive`. `GET` отвечает `200`, `digest` пуст, `skopeo copy` не вызывается. Уровень: API-тест на pytest.
 - S-04. После `POST /api/apps` и до start у карточки `desired_state=stopped` и `runtime_status=pending`, задачи `app.start` нет, контейнера `app-<app_id>` нет. Уровень: сценарий compose.

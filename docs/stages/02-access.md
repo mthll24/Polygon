@@ -8,7 +8,7 @@
 
 Этап даёт вход в API платформы.
 
-Пользователь группы `AD_USERS_GROUP` и администратор группы `AD_ADMINS_GROUP` получают сессию. Один человек может состоять в обеих группах; сессия хранит оба флага, снятые в момент входа. Аварийная локальная учётная запись администратора входит без AD, только когда `BREAK_GLASS_ENABLED` равен `true`.
+Каждый, чей пароль принят каталогом AD, получает сессию пользователя: группы AD не читаются и на вход не влияют. Роль администратора пользователю AD назначает администратор кабинета, и она применяется при следующем входе. Сессия хранит оба флага, снятые в момент входа. Аварийная локальная учётная запись администратора входит без AD, только когда `BREAK_GLASS_ENABLED` равен `true`.
 
 Первый успешный вход создаёт строку пользователя и пустой каталог тома. Повторный вход того же человека обновляет ту же строку. `GET /api/me` возвращает имя, отображаемое имя, флаги сессии и объект квоты из нулей.
 
@@ -22,7 +22,7 @@
 - Образы, приложения, очередь `jobs`, Docker, registry, skopeo и nginx этот этап не вызывает.
 - Экран `/login` относится к этапу 7. Здесь только HTTP API.
 - `SESSION_SECRET` не входит в значение cookie и не проверяется при чтении сессии.
-- Вложенные группы и `primaryGroupID` не читаются.
+- Группы AD не читаются: `memberOf` не запрашивается, членство на вход и на роль не влияет.
 - Новый вход не отзывает уже выданные сессии.
 - `GET /api/me` не продлевает `expires_at`.
 - Каталог `VOLUMES_ROOT` этот этап не создаёт: он уже есть и доступен на запись процессу API.
@@ -58,8 +58,8 @@
 | `ad_object_guid` | `uuid` | NULL | objectGUID пользователя AD. У аварийной строки всегда NULL |
 | `username` | `text` | NOT NULL | Имя, с которым выполнен последний успешный вход |
 | `display_name` | `text` | NOT NULL | Отображаемое имя |
-| `is_user` | `boolean` | NOT NULL | Членство в `AD_USERS_GROUP` на последнем успешном входе |
-| `is_admin` | `boolean` | NOT NULL | Членство в `AD_ADMINS_GROUP` на последнем успешном входе. У аварийной строки true |
+| `is_user` | `boolean` | NOT NULL | true у каждого вошедшего через AD и у локальной записи; false у аварийной строки |
+| `is_admin` | `boolean` | NOT NULL | Назначенная администратором роль (`ad_admin_override`) на последнем успешном входе. У аварийной строки true |
 | `volume_path` | `text` | NOT NULL | Абсолютный POSIX-путь каталога тома |
 | `created_at` | `timestamptz` | NOT NULL | Время первой вставки, UTC |
 | `last_login_at` | `timestamptz` | NOT NULL | Время последнего успешного входа, UTC |
@@ -93,7 +93,7 @@
 
 Сессия действующая, когда строка есть, `revoked_at` пуст и `expires_at > now()` в базе. Равенство `expires_at` и `now()` уже недействительно.
 
-`GET /api/me` берёт `username` и `display_name` из `users`, а `is_user` и `is_admin` из `sessions`. Повторное чтение групп AD на `GET /api/me` не выполняется.
+`GET /api/me` берёт `username` и `display_name` из `users`, а `is_user` и `is_admin` из `sessions`. Каталог AD на `GET /api/me` не вызывается.
 
 ### Таблица `audit_events`
 
@@ -119,7 +119,7 @@
 | `auth.login_failed` | NULL | `user` | NULL | `reason`, `username` |
 | `auth.logout` | `users.id` | `session` | `sessions.id` | `username` |
 
-`reason` неуспешного входа — одно из значений: `invalid_body`, `invalid_credentials`, `not_in_group`, `break_glass_disabled`, `ad_unavailable`, `ambiguous_directory`, `throttled`.
+`reason` неуспешного входа — одно из значений: `invalid_body`, `invalid_credentials`, `break_glass_disabled`, `ad_unavailable`, `ambiguous_directory`, `throttled`.
 
 У `invalid_body` поле `username` — пустая строка, если в теле не было строкового `username`. В остальных неуспешных записях `username` — отправленная строка. Других ключей в `details` этих трёх действий нет.
 
@@ -130,7 +130,7 @@
 | Функция | Файл | Поведение |
 | --- | --- | --- |
 | `audit.record(db, *, actor_id, action, object_type, object_id, details) -> UUID` | `backend/app/audit.py` | Вставляет строку `audit_events` в переданную сессию SQLAlchemy и возвращает `id`. Транзакцию не фиксирует. Если среди ключей верхнего уровня `details` есть `password`, `filter` или `bind_password`, строку не вставляет и возбуждает ошибку |
-| `directory.authenticate(username, password) -> DirectoryUser` | `backend/app/auth/directory.py` | Полный сценарий AD ниже. `DirectoryUser`: `dn`, `object_guid`, `display_name`, `is_user`, `is_admin`. Исключения: `DirectoryUnavailable`, `AmbiguousDirectory`, `InvalidCredentials`, `NotInGroup` |
+| `directory.authenticate(username, password) -> DirectoryUser` | `backend/app/auth/directory.py` | Полный сценарий AD ниже. `DirectoryUser`: `dn`, `object_guid`, `display_name`. Исключения: `DirectoryUnavailable`, `AmbiguousDirectory`, `InvalidCredentials` |
 | `break_glass.matches(username) -> bool` | `backend/app/auth/break_glass.py` | Истина только когда `BREAK_GLASS_USERNAME` непустой и `username` равен ему посимвольно |
 | `break_glass.authenticate(password) -> None` | `backend/app/auth/break_glass.py` | Проверяет аварийный пароль. `BreakGlassDisabled` или `InvalidCredentials` |
 | `volumes.ensure_volume(path) -> None` | `backend/app/auth/volumes.py` | Создаёт каталог тома и выставляет режим `0700` |
@@ -210,7 +210,6 @@
 | Тело `POST /api/session` не является JSON-объектом со строковыми непустыми `username` и `password` | 401 | `unauthenticated` | `Неверное имя или пароль.` |
 | Неверный пароль AD, ноль записей фильтра, неверный аварийный пароль, хеш не `argon2id`, аварийный вход выключен, предел перебора достигнут | 401 | `unauthenticated` | `Неверное имя или пароль.` |
 | Нет cookie, cookie не UUID сессии, сессия отозвана или срок вышел | 401 | `unauthenticated` | `Требуется сессия.` |
-| Bind успешен, членства в `AD_USERS_GROUP` и в `AD_ADMINS_GROUP` нет | 403 | `forbidden` | `Нет членства в группе платформы.` |
 | Каталог недоступен, в фильтре не ровно один `{username}`, найдено больше одной записи | 503 | `ad_unavailable` | `Каталог Active Directory недоступен.` |
 | Успешный вход и успешный выход | 204 | — | пустое тело |
 | Действующая сессия на `GET /api/me` | 200 | — | объект выше |
@@ -232,7 +231,6 @@
    - `DirectoryUnavailable` — 503, `reason=ad_unavailable`;
    - `AmbiguousDirectory` — 503, `reason=ambiguous_directory`, тело ответа совпадает с телом недоступного каталога;
    - `InvalidCredentials` — 401, `reason=invalid_credentials`;
-   - `NotInGroup` — 403, сообщение о членстве, `reason=not_in_group`; строку `users` не вставлять и не обновлять, сессию и каталог тома не создавать.
    Успех даёт `DirectoryUser`. Дальше шаг 5.
 5. В одной транзакции: записать пользователя, создать каталог тома, вставить сессию, вызвать `audit.record` с `auth.login_succeeded`, зафиксировать транзакцию.
 6. После фиксации поставить cookie и вернуть 204.
@@ -253,7 +251,7 @@
 
 ### Каталог LDAPS
 
-Библиотека `ldap3`. Оба соединения идут на `AD_URL`. Понижения до `ldap://` и StartTLS нет. Оба соединения создаются с `ldap3.Tls(validate=ssl.CERT_REQUIRED)`: цепочка сертификата сервера проверяется по хранилищу доверия образа `backend`, имя хоста из `AD_URL` сверяется с сертификатом. Значение `ldap3` по умолчанию, `CERT_NONE`, не допускается: при нём пароль пользователя отдаётся любому, кто подменил каталог. Корпоративный центр сертификации попадает в хранилище при сборке образа (файл в `/usr/local/share/ca-certificates` и `update-ca-certificates`) или через стандартную переменную OpenSSL `SSL_CERT_FILE` процесса; новой переменной платформы это не добавляет. Сертификат, не прошедший проверку, — `DirectoryUnavailable`. Таймаут соединения и таймаут операции — 5 секунд. Ошибка сети, TLS, таймаута и служебного bind — `DirectoryUnavailable`.
+Библиотека `ldap3`. Оба соединения идут на `AD_URL`. Понижения до `ldap://` и StartTLS нет. Оба соединения создаются с `ldap3.Tls(validate=ssl.CERT_REQUIRED)`: цепочка сертификата сервера проверяется по хранилищу доверия образа `backend`, имя хоста из `AD_URL` сверяется с сертификатом. Значение `ldap3` по умолчанию, `CERT_NONE`, не допускается: при нём пароль пользователя отдаётся любому, кто подменил каталог. Корпоративный центр сертификации попадает в контейнер `api` через `AD_CA_FILE` в `.env`: путь на хосте к файлу PEM, compose монтирует его в `/certs/ad-ca.pem` и задаёт стандартную переменную OpenSSL `SSL_CERT_FILE`. Без `AD_CA_FILE` остаётся хранилище доверия образа. Переменную читает только compose, приложение её не получает. Сертификат, не прошедший проверку, — `DirectoryUnavailable`. Таймаут соединения и таймаут операции — 5 секунд. Ошибка сети, TLS, таймаута и служебного bind — `DirectoryUnavailable`.
 
 Порядок внутри `directory.authenticate`:
 
@@ -261,14 +259,9 @@
 2. Поиск записи. База `AD_BASE_DN`, область subtree, предел размера 2. Атрибуты: `distinguishedName`, `objectGUID`, `displayName`. Фильтр — `AD_USER_FILTER`, где единственное `{username}` заменено на `ldap3.utils.conv.escape_filter_chars(username)`. Экранирование выполняется до подстановки, подстановка однократная.
 3. Ноль записей — `InvalidCredentials`. Bind с паролем пользователя не выполняется. DN из имени пользователя не собирается.
 4. Две записи или отказ каталога из-за предела выборки — `AmbiguousDirectory`. Bind с паролем пользователя не выполняется.
-5. Одна запись — простой bind на `AD_URL` с DN этой записи и паролем запроса. Неуспешный bind — `InvalidCredentials`.
-6. После успешного bind пользователя служебная учётная запись читает `memberOf` этой же записи (поиск base по её DN). Это чтение групп стоит позже успешного bind.
-7. `object_guid` считается так: сырые 16 байт `entry['objectGUID'].raw_values[0]`, затем `uuid.UUID(bytes_le=...)`. В строке и в пути тома — `str(uuid)` в нижнем регистре.
-8. `display_name` — строка атрибута `displayName`. Если ldap3 отдал список, берётся первый элемент. Если атрибута нет или строка пустая, `display_name` равен `username`.
-9. `is_user` истинен, когда какое-либо значение `memberOf` равно `AD_USERS_GROUP` сравнением `casefold` всей строки DN. `is_admin` считается так же по `AD_ADMINS_GROUP`. Вложенные группы не раскрываются, правило `1.2.840.113556.1.4.1941` не используется, `primaryGroupID` не читается.
-10. Оба флага ложны — `NotInGroup`.
-
-`AD_USERS_GROUP` и `AD_ADMINS_GROUP` задаются полными DN.
+5. Одна запись — простой bind на `AD_URL` с DN этой записи и паролем запроса. Неуспешный bind — `InvalidCredentials`. Группы не читаются: после bind каталог больше не нужен.
+6. `object_guid` считается так: сырые 16 байт `entry['objectGUID'].raw_values[0]`, затем `uuid.UUID(bytes_le=...)`. В строке и в пути тома — `str(uuid)` в нижнем регистре.
+7. `display_name` — строка атрибута `displayName`. Если ldap3 отдал список, берётся первый элемент. Если атрибута нет или строка пустая, `display_name` равен `username`.
 
 ### Аварийный вход
 
@@ -282,7 +275,7 @@
 
 ### Пользователь, каталог тома, сессия
 
-Пользователь AD записывается так: `INSERT` по `ad_object_guid`, при конфликте индекса `users_ad_object_guid_key` обновляются `username`, `display_name`, `is_user`, `is_admin`, `last_login_at`. Не обновляются `id`, `ad_object_guid`, `volume_path`, `created_at`.
+Пользователь AD записывается так: `INSERT` по `ad_object_guid`, при конфликте индекса `users_ad_object_guid_key` обновляются `username`, `display_name`, `is_user`, `is_admin`, `last_login_at`. Не обновляются `id`, `ad_object_guid`, `volume_path`, `created_at`. После записи применяется назначенная роль: непустой `ad_admin_override` даёт `is_user=true` и `is_admin`, равный этому значению.
 
 Аварийная строка: в транзакции выбрать строку `ad_object_guid IS NULL` с `FOR UPDATE`. Если она есть, обновить `username`, `display_name`, `last_login_at`, `is_user=false`, `is_admin=true` и сохранить `id`, `volume_path`, `created_at`. Если её нет, вставить строку с новым UUID v4. Конфликт `users_break_glass_key` обрабатывается одним повтором выбора и обновления.
 
@@ -320,18 +313,18 @@
 2. **Назначение профиля при первом входе.** §7 включает назначение профиля по умолчанию в итог первого входа. §16 отдаёт профили этапу 3, а начальный профиль описан в §8. Этап 2 создаёт строку `users` и пустой каталог и не создаёт таблицы профиля и строку назначения. После этапа 3 у уже созданных пользователей и у следующих входов назначение выполняет этап 3. До этого `GET /api/me` отдаёт действующую квоту заглушкой.
 3. **Нули в `/api/me`.** §16 разрешает заглушку нулей вместо расчёта занятой квоты. Лимиты профиля на этом этапе тоже не считаются и не подменяются числами §8. Оба объекта, `limits` и `used`, заполнены числом 0. Имена полей `limits` остаются именами §8.
 4. **objectGUID.** Идентификаторы платформы — UUID v4. `ad_object_guid` — это GUID Active Directory, сохранённый как UUID через `bytes_le`, чтобы строка совпала с обычной записью objectGUID и путь тома пережил смену `username`.
-5. **Группы.** Сравниваются полные DN без учёта регистра, только прямые значения `memberOf`. Вложенность и основная группа AD в членство не входят. Группы платформы должны присутствовать в `memberOf` сами.
+5. **Без групп.** Каталог только проверяет пароль. Членство в группах AD не запрашивается: групп платформы в контуре не заведено, а роль администратора назначает администратор кабинета.
 6. **Один ответ на разные отказы пароля.** Неразобранное тело, неверный пароль, неизвестное имя, выключенная аварийная учётка и чужой тип PHC возвращают один и тот же 401 `unauthenticated`. Различие остаётся в `audit_events.details.reason`. Новый код для кривого тела не вводится.
 7. **Несколько записей фильтра.** Больше одной записи даёт уже существующий 503 `ad_unavailable`. В журнале при этом `reason=ambiguous_directory`. Ноль записей даёт 401 и не проверяет пароль bind-ом пользователя.
 8. **Фильтр.** В `AD_USER_FILTER` требуется ровно одна подстрока `{username}`. Иначе 503 до сетевого вызова.
 9. **Аварийный флаг и имя.** Включено только точное `true`. Совпадение имени посимвольное. Пустой `BREAK_GLASS_USERNAME` не включает аварийную ветку ни для какого имени.
-10. **Аварийная строка.** `is_user=false`, `is_admin=true`, `ad_object_guid` NULL, том в `VOLUMES_ROOT/<user_id>`. Это локальный администратор, не член `AD_USERS_GROUP`.
+10. **Аварийная строка.** `is_user=false`, `is_admin=true`, `ad_object_guid` NULL, том в `VOLUMES_ROOT/<user_id>`. Это локальный администратор.
 11. **Cookie и срок.** В cookie лежит только UUID сессии. `SESSION_SECRET` на этом этапе в сессию не входит. Срок абсолютный, от `created_at`, без продления.
 12. **Повторный вход.** Вторая строка `users` не создаётся. Обновляются `username`, `display_name`, `last_login_at` и флаги строки пользователя. Прежние сессии сохраняют свои флаги до срока или отзыва. После смены имени старая сессия видит новое имя, потому что имя читается из `users`, а флаги — из `sessions`.
 13. **Пустой `displayName`.** Подставляется `username`.
 14. **Каталог тома.** Режим ровно `0700`, выставляется `chmod`. `VOLUMES_ROOT` уже существует.
 15. **Черновик `d.md`.** Стек и коды этого этапа берутся из контракта и из решения Loom `platform/decision/auth-ad`: прямой bind по LDAPS, затем своя сессия в PostgreSQL, пароль AD не хранится. Черновик со стеком Go этап не задаёт.
-16. **Простой bind.** Пароль AD проверяется простым bind ldap3 по DN найденной записи. Служебный bind только ищет запись и группы.
+16. **Простой bind.** Пароль AD проверяется простым bind ldap3 по DN найденной записи. Служебный bind только ищет запись.
 17. **Проверка сертификата LDAPS.** `ldap3.Tls(validate=ssl.CERT_REQUIRED)`, имя хоста сверяется. Контракт требует LDAPS и не называет проверку; без неё LDAPS не защищает пароль.
 18. **Пустые поля.** Пустые `username` и `password` — `invalid_body`, каталог не вызывается. Новый код ошибки не вводится.
 19. **Ограничение перебора.** 5 неуспешных входов с `invalid_credentials` за 300 секунд закрывают вход под этим именем. Ответ — существующий 401 `unauthenticated`. В `reason` появляется значение `throttled`: это поле `details`, а не код контракта.
@@ -386,17 +379,11 @@ E2-22. Заголовок `X-Requested-With: platform`, JSON-тело из дв�
 
 E2-23. Имя `a)(objectClass=*` при фильтре с одним `{username}`: фильтр, принятый тестовым сервером, не содержит подстроку `(objectClass=*`.
 
-E2-24. Bind пользователя успешен, `memberOf` не содержит ни DN `AD_USERS_GROUP`, ни DN `AD_ADMINS_GROUP`: HTTP 403, `error.code` = `forbidden`, `error.message` = `Нет членства в группе платформы.`, `error.details` = `{}`. Строк `users` и `sessions` нет. Журнал: `auth.login_failed`, `details.reason` = `not_in_group`. Текст `details` не содержит пароль и не содержит значение `AD_USER_FILTER`.
-
-E2-25. Пользователь уже вошёл из группы пользователей. Следующий успешный bind приходит без обеих групп платформы. Прежние `username`, `display_name`, `is_user`, `is_admin`, `last_login_at` и `id` строки `users` те же. Новой строки `sessions` нет. Ответ HTTP 403 с сообщением о членстве. `actor_id` новой строки журнала NULL.
-
-E2-26. Сессия выдана при членстве только в `AD_USERS_GROUP`. Затем обе группы платформы из `memberOf` исчезают, и новый `POST /api/session` возвращает 403. `GET /api/me` со старой cookie возвращает HTTP 200, `is_user` = true, `is_admin` = false.
-
-E2-27. Успешный вход только из `AD_USERS_GROUP` при `TLS_MODE=off`: HTTP 204, тело пустое. `Set-Cookie` содержит имя `platform_session`, значение, равное каноническому нижнему регистру `sessions.id`, `HttpOnly`, `Path=/`, `SameSite=Lax`, `Max-Age`, равный десятичной записи `SESSION_TTL_SECONDS`. В этом заголовке нет `Secure` и нет `Domain`.
+E2-27. Успешный вход через AD при `TLS_MODE=off`: HTTP 204, тело пустое. `Set-Cookie` содержит имя `platform_session`, значение, равное каноническому нижнему регистру `sessions.id`, `HttpOnly`, `Path=/`, `SameSite=Lax`, `Max-Age`, равный десятичной записи `SESSION_TTL_SECONDS`. В этом заголовке нет `Secure` и нет `Domain`.
 
 E2-28. Успешный вход при `TLS_MODE=on`: `Set-Cookie` содержит `Secure`.
 
-E2-29. После успешного входа из `AD_USERS_GROUP` разность `sessions.expires_at` и `sessions.created_at` равна `SESSION_TTL_SECONDS` секунд.
+E2-29. После успешного входа через AD разность `sessions.expires_at` и `sessions.created_at` равна `SESSION_TTL_SECONDS` секунд.
 
 E2-30. После входа пользователя AD строка `users` одна. `ad_object_guid` равен нижнему регистру `str(uuid.UUID(bytes_le=<16 сырых байт objectGUID>))`. `volume_path` равен `{VOLUMES_ROOT}/{ad_object_guid}`. Каталог существует, пуст, режим `0700`.
 
@@ -404,11 +391,9 @@ E2-31. В записи каталога `displayName` = `Алиса`: `users.dis
 
 E2-32. В записи каталога атрибута `displayName` нет: `users.display_name` равен отправленному `username`.
 
-E2-33. `GET /api/me` с cookie входа только из группы пользователей и без заголовка `X-Requested-With` возвращает HTTP 200. `is_user` = true, `is_admin` = false. `quota.limits` состоит из `max_apps`, `max_running_apps`, `cpu_millicores_per_app`, `memory_bytes_per_app`, `cpu_millicores_total`, `memory_bytes_total`, `disk_bytes`, `max_images`, `max_image_bytes`, каждое равно числу 0. `quota.used` состоит из `apps`, `running_apps`, `cpu_millicores`, `memory_bytes`, `disk_bytes`, `images`, `image_bytes`, каждое равно числу 0. Верхние ключи тела: `username`, `display_name`, `is_user`, `is_admin`, `quota`. У `quota` ключи `limits` и `used`.
+E2-33. `GET /api/me` с cookie входа через AD и без заголовка `X-Requested-With` возвращает HTTP 200. `is_user` = true, `is_admin` = false. `quota.limits` состоит из `max_apps`, `max_running_apps`, `cpu_millicores_per_app`, `memory_bytes_per_app`, `cpu_millicores_total`, `memory_bytes_total`, `disk_bytes`, `max_images`, `max_image_bytes`, каждое равно числу 0. `quota.used` состоит из `apps`, `running_apps`, `cpu_millicores`, `memory_bytes`, `disk_bytes`, `images`, `image_bytes`, каждое равно числу 0. Верхние ключи тела: `username`, `display_name`, `is_user`, `is_admin`, `quota`. У `quota` ключи `limits` и `used`.
 
-E2-34. Вход только в `AD_ADMINS_GROUP`: `GET /api/me` возвращает `is_user` = false и `is_admin` = true.
-
-E2-35. Вход в обе группы: `GET /api/me` возвращает `is_user` = true и `is_admin` = true.
+E2-34. Администратор назначил вошедшему пользователю AD роль администратора. Следующий вход: `GET /api/me` возвращает `is_user` = true и `is_admin` = true.
 
 E2-36. `GET /api/me` без cookie возвращает HTTP 401, `error.code` = `unauthenticated`, `error.message` = `Требуется сессия.`, `error.details` = `{}`.
 
@@ -446,21 +431,17 @@ E2-52. Второй успешный аварийный вход оставля�
 
 E2-53. Имя отличается от `BREAK_GLASS_USERNAME` только регистром одной буквы, флаг равен `true`, порт закрыт: HTTP 503 и код `ad_unavailable`.
 
-E2-54. DN в `AD_USERS_GROUP` и значение `memberOf` совпадают по `casefold` и различаются регистром букв: HTTP 204, в `GET /api/me` поле `is_user` = true.
-
-E2-55. В `memberOf` есть только DN вложенной группы, а DN `AD_USERS_GROUP` и DN `AD_ADMINS_GROUP` отсутствуют: HTTP 403 и сообщение о членстве.
-
 E2-56. Второй вход AD с тем же objectGUID, именем `alice2` и `displayName` `Алиса 2`: строка `users` одна, `id` прежний, `created_at` прежний, `volume_path` прежний, `username` = `alice2`, `display_name` = `Алиса 2`, `last_login_at` позже первого входа, строк `sessions` две.
 
-E2-57. Первый вход был только из группы пользователей под именем `alice`. Второй вход того же objectGUID идёт под именем `alice2` при том же членстве. `GET /api/me` со старой cookie возвращает `username` = `alice2`, `is_user` = true, `is_admin` = false.
+E2-57. Первый вход под именем `alice`. Второй вход того же objectGUID идёт под именем `alice2`. `GET /api/me` со старой cookie возвращает `username` = `alice2`, `is_user` = true, `is_admin` = false.
 
-E2-58. Повторный вход того же objectGUID, когда `memberOf` содержит только `AD_ADMINS_GROUP`: строка `users` одна. У неё `is_user` = false и `is_admin` = true. `GET /api/me` новой cookie возвращает `is_user` = false и `is_admin` = true.
+E2-58. Первый вход дал `is_admin` = false. Администратор назначил роль администратора. Повторный вход того же objectGUID: строка `users` одна, у неё `is_user` = true и `is_admin` = true. `GET /api/me` новой cookie возвращает `is_admin` = true, со старой cookie — `is_admin` = false.
 
 E2-59. Успешный вход пишет одну строку `auth.login_succeeded`: `actor_id` = `users.id`, `object_type` = `session`, `object_id` = `sessions.id`. Ключи `details` ровно `username`, `is_user`, `is_admin`. Текст `details` не содержит пароль запроса и не содержит значение `AD_USER_FILTER`.
 
 E2-60. После успешного входа с паролем `pw-success-7f3a` и после неуспешного входа с паролем `pw-fail-7f3a` текстовое представление строк `users`, `sessions` и `audit_events` не содержит эти пароли и не содержит `AD_BIND_PASSWORD`.
 
-E2-61. Успешный вход на тестовом сервере LDAPS оставляет такой порядок: простой bind `AD_BIND_DN` с `AD_BIND_PASSWORD` на `AD_URL`; поиск в базе `AD_BASE_DN` с областью subtree и фильтром, где единственный `{username}` заменён экранированным именем; простой bind DN найденной записи с паролем запроса на `AD_URL`; затем чтение `memberOf` этой записи от имени `AD_BIND_DN`.
+E2-61. Успешный вход на тестовом сервере LDAPS оставляет такой порядок: простой bind `AD_BIND_DN` с `AD_BIND_PASSWORD` на `AD_URL`; поиск в базе `AD_BASE_DN` с областью subtree и фильтром, где единственный `{username}` заменён экранированным именем; простой bind DN найденной записи с паролем запроса на `AD_URL`. Поиска групп нет: `memberOf` не запрашивается.
 
 E2-62. `GET /api/admin/audit` возвращает HTTP 404.
 
@@ -477,6 +458,12 @@ E2-67. Пять строк `invalid_credentials` и десять строк `thr
 E2-68. Аварийное имя: пять неуспешных входов с `invalid_credentials` и шестой с верным паролем при `BREAK_GLASS_ENABLED=true` дают HTTP 401 и `details.reason` = `throttled`.
 
 E2-69. После миграции в `pg_indexes` есть `audit_events_login_failed_idx` с условием `action = 'auth.login_failed'`.
+
+E2-70. В каталоге у записи нет `memberOf`. `authenticate` возвращает `DirectoryUser` с `dn`, `object_guid` и `display_name` записи. На порту `AD_URL` три шага: bind служебной учётной записи, поиск, bind пользователя. Поиска групп нет. В трассе нет пароля запроса, `AD_BIND_PASSWORD` и значения `AD_USER_FILTER`.
+
+E2-71. В `memberOf` записи есть DN прежних групп платформы, в том числе группы администраторов, и DN вложенной группы. `authenticate` возвращает того же пользователя. Единственный поиск не запрашивает `memberOf`.
+
+E2-72. Успешный вход через AD без всяких групп: HTTP 204. `GET /api/me` возвращает `is_user` = true, `is_admin` = false. В журнале одна строка `auth.login_succeeded` с `details` из `username`, `is_user: true`, `is_admin: false`.
 
 ## Образ результата
 

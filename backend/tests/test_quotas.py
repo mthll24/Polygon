@@ -1780,3 +1780,88 @@ def test_audit_filters_before_pagination(world: World) -> None:
     for change in ({"actor": "%"}, {"event": "app.started"}, {"since": "2098-01-01T00:00:00Z"}):
         assert hit(world, "GET", "/api/admin/audit", header=None, params=params | change).json()["total"] == 0
     assert hit(world, "GET", "/api/admin/audit", header=None, params={"until": "invalid"}).status_code == 422
+
+
+def role_row(engine: object, user_id: UUID) -> tuple[bool | None, bool, bool]:
+    with Session(engine) as db:
+        override, is_user, is_admin = db.execute(
+            select(User.ad_admin_override, User.is_user, User.is_admin).where(User.id == user_id)
+        ).one()
+    return (None if override is None else bool(override)), bool(is_user), bool(is_admin)
+
+
+def role_events(world: World, action: str) -> list[AuditEvent]:
+    with Session(world.engine) as db:
+        return list(db.scalars(select(AuditEvent).where(AuditEvent.action == action)))
+
+
+def test_e8_22_promote_ad_user(world: World) -> None:
+    path = f"/api/admin/users/{world.member_id}/role"
+    assert_error(hit(world, "GET", "/api/admin/users", who="member", header=None), 403, "forbidden", "Недостаточно прав")
+    response = hit(world, "PUT", path, body={"role": "admin"})
+    assert response.status_code == 200
+    assert response.json() == {"id": str(world.member_id)}
+    assert role_row(world.engine, world.member_id) == (True, True, True)
+    me = hit(world, "GET", "/api/me", who="member", header=None).json()
+    assert me["is_user"] is True
+    assert me["is_admin"] is True
+    assert hit(world, "GET", "/api/admin/users", who="member", header=None).status_code == 200
+    listed = hit(world, "GET", "/api/admin/users", header=None).json()["items"]
+    item = next(row for row in listed if row["id"] == str(world.member_id))
+    assert item["is_admin"] is True
+    assert item["account_type"] == "ad"
+    events = role_events(world, "account.role_changed")
+    assert len(events) == 1
+    assert events[0].actor_id == world.admin_id
+    assert events[0].object_type == "user"
+    assert events[0].object_id == world.member_id
+    assert events[0].details == {"previous": {"is_admin": False, "is_user": True}, "role": "admin"}
+
+
+def test_e8_23_demote_ad_user(world: World) -> None:
+    path = f"/api/admin/users/{world.member_id}/role"
+    assert hit(world, "PUT", path, body={"role": "admin"}).status_code == 200
+    response = hit(world, "PUT", path, body={"role": "user"})
+    assert response.status_code == 200
+    assert role_row(world.engine, world.member_id) == (False, True, False)
+    me = hit(world, "GET", "/api/me", who="member", header=None).json()
+    assert me["is_user"] is True
+    assert me["is_admin"] is False
+    assert_error(
+        hit(world, "GET", "/api/admin/users", who="member", header=None),
+        403,
+        "forbidden",
+        "Недостаточно прав",
+    )
+    events = role_events(world, "account.role_changed")
+    assert [event.details["role"] for event in events] == ["admin", "user"]
+    assert events[1].details["previous"] == {"is_admin": True, "is_user": True}
+
+
+def test_e8_24_role_guards(world: World) -> None:
+    path = f"/api/admin/users/{world.member_id}/role"
+    promote = {"role": "admin"}
+    assert_error(
+        hit(world, "PUT", path, who="member", body=promote), 403, "forbidden", "Недостаточно прав"
+    )
+    assert_error(hit(world, "PUT", path, who="none", body=promote), 401, "unauthenticated", "Требуется вход")
+    assert_error(hit(world, "PUT", path, header=None, body=promote), 403, "forbidden", "Недостаточно прав")
+    assert_error(
+        hit(world, "PUT", path, header="Platform", body=promote), 403, "forbidden", "Недостаточно прав"
+    )
+    assert_error(
+        hit(world, "PUT", path, body={"role": "owner"}), 422, "validation_error", "Выберите роль пользователя."
+    )
+    assert_error(hit(world, "PUT", path, body={}), 422, "validation_error", "Выберите роль пользователя.")
+    assert_error(
+        hit(world, "PUT", f"/api/admin/users/{uuid4()}/role", body=promote), 404, "not_found", "Пользователь не найден."
+    )
+    assert role_row(world.engine, world.member_id) == (None, True, False)
+    assert role_events(world, "account.role_changed") == []
+
+
+def test_e8_25_emergency_role_fixed(world: World) -> None:
+    response = hit(world, "PUT", f"/api/admin/users/{world.admin_id}/role", body={"role": "user"})
+    assert_error(response, 409, "conflict", "Роль аварийной учётной записи задаётся конфигурацией.")
+    assert role_row(world.engine, world.admin_id) == (None, False, True)
+    assert role_events(world, "account.role_changed") == []

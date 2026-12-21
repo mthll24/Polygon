@@ -26,7 +26,6 @@ from app.auth.directory import (
     DirectoryUnavailable,
     DirectoryUser,
     InvalidCredentials,
-    NotInGroup,
 )
 from app.auth.models import Base, User
 from app.auth.models import Session as SessionRow
@@ -53,7 +52,6 @@ _OMIT = object()
 HEADER = "Требуется заголовок X-Requested-With."
 BAD_PASSWORD = "Неверное имя или пароль."
 SESSION_TEXT = "Требуется сессия."
-MEMBERSHIP = "Нет членства в группе платформы."
 DIRECTORY = "Каталог Active Directory недоступен."
 
 LIMITS = {
@@ -182,8 +180,6 @@ def make_settings(volumes: Path, **overrides: str) -> Settings:
         "AD_BASE_DN": "dc=example,dc=com",
         "AD_BIND_DN": "cn=svc,dc=example,dc=com",
         "AD_BIND_PASSWORD": BIND_PASSWORD,
-        "AD_USERS_GROUP": "cn=users,dc=example,dc=com",
-        "AD_ADMINS_GROUP": "cn=admins,dc=example,dc=com",
         "AD_USER_FILTER": FILTER,
         "BREAK_GLASS_ENABLED": "false",
         "BREAK_GLASS_USERNAME": BREAK_USER,
@@ -361,17 +357,21 @@ def directory_user(
     username: str = "alice",
     *,
     display_name: str = "Алиса",
-    is_user: bool = True,
-    is_admin: bool = False,
     guid: UUID = ALICE_GUID,
 ) -> DirectoryUser:
     return DirectoryUser(
         dn=f"cn={username},dc=example,dc=com",
         object_guid=str(guid),
         display_name=display_name,
-        is_user=is_user,
-        is_admin=is_admin,
     )
+
+
+def set_admin_override(world: World, is_admin: bool) -> None:
+    with world.engine.begin() as connection:
+        connection.execute(
+            sa.text("UPDATE users SET ad_admin_override = :flag"),
+            {"flag": is_admin},
+        )
 
 
 def accept(world: World, *, password: str = "secret", **user_kwargs: object) -> None:
@@ -699,61 +699,17 @@ def test_e2_22(world: World) -> None:
     assert world.directory.calls == []
 
 
-def test_e2_24(world: World) -> None:
-    def handler(_username: str, _password: str) -> DirectoryUser:
-        raise NotInGroup
-
-    world.directory.handler = handler
-    response = post_login(world, "alice", "pw-group")
-    assert_error(response, 403, "forbidden", MEMBERSHIP)
-    assert fetch_users(world.engine) == []
-    assert fetch_sessions(world.engine) == []
-    details = fetch_audits(world.engine)[0]["details"]
-    assert details["reason"] == "not_in_group"
-    text = json.dumps(details, ensure_ascii=False)
-    assert "pw-group" not in text
-    assert FILTER not in text
-
-
-def test_e2_25(world: World) -> None:
-    state = {"ok": True}
-
-    def handler(username: str, _password: str) -> DirectoryUser:
-        if not state["ok"]:
-            raise NotInGroup
-        return directory_user(username)
-
-    world.directory.handler = handler
-    assert_empty(post_login(world))
-    before = fetch_users(world.engine)[0]
-    state["ok"] = False
-    response = post_login(world, "alice", "other")
-    assert_error(response, 403, "forbidden", MEMBERSHIP)
-    after = fetch_users(world.engine)[0]
-    assert after == before
-    assert len(fetch_sessions(world.engine)) == 1
-    assert fetch_audits(world.engine)[-1]["actor_id"] is None
-
-
-def test_e2_26(world: World) -> None:
-    state = {"ok": True}
-
-    def handler(username: str, _password: str) -> DirectoryUser:
-        if not state["ok"]:
-            raise NotInGroup
-        return directory_user(username, is_user=True, is_admin=False)
-
-    world.directory.handler = handler
-    first = post_login(world)
-    assert_empty(first)
-    old = cookie_attributes(cookie_header(first))[0].split("=", 1)[1]
-    state["ok"] = False
-    denied = post_login(world)
-    assert denied.status_code == 403
-    me = get_with_cookie(world, old)
-    assert me.status_code == 200
-    assert me.json()["is_user"] is True
-    assert me.json()["is_admin"] is False
+def test_e2_72(world: World) -> None:
+    accept(world)
+    response = post_login(world)
+    assert_empty(response)
+    value = cookie_attributes(cookie_header(response))[0].split("=", 1)[1]
+    body = get_with_cookie(world, value).json()
+    assert body["is_user"] is True
+    assert body["is_admin"] is False
+    rows = fetch_audits(world.engine)
+    assert [row["action"] for row in rows] == ["auth.login_succeeded"]
+    assert rows[0]["details"] == {"username": "alice", "is_user": True, "is_admin": False}
 
 
 def test_e2_27(world: World) -> None:
@@ -818,7 +774,7 @@ def test_e2_32(world: World) -> None:
 
 
 def test_e2_33(world: World) -> None:
-    accept(world, display_name="Алиса", is_user=True, is_admin=False)
+    accept(world, display_name="Алиса")
     assert_empty(post_login(world, "alice"))
     response = world.client.get("/api/me")
     assert response.status_code == 200
@@ -831,15 +787,9 @@ def test_e2_33(world: World) -> None:
 
 
 def test_e2_34(world: World) -> None:
-    accept(world, is_user=False, is_admin=True)
+    accept(world)
     assert_empty(post_login(world))
-    body = world.client.get("/api/me").json()
-    assert body["is_user"] is False
-    assert body["is_admin"] is True
-
-
-def test_e2_35(world: World) -> None:
-    accept(world, is_user=True, is_admin=True)
+    set_admin_override(world, True)
     assert_empty(post_login(world))
     body = world.client.get("/api/me").json()
     assert body["is_user"] is True
@@ -1013,15 +963,6 @@ def test_e2_53(world: World) -> None:
     assert_error(response, 503, "ad_unavailable", DIRECTORY)
 
 
-def test_e2_55(world: World) -> None:
-    def handler(_username: str, _password: str) -> DirectoryUser:
-        raise NotInGroup
-
-    world.directory.handler = handler
-    response = post_login(world)
-    assert_error(response, 403, "forbidden", MEMBERSHIP)
-
-
 def test_e2_56(world: World) -> None:
     def handler(username: str, secret: str) -> DirectoryUser:
         if secret != "secret":
@@ -1047,7 +988,7 @@ def test_e2_56(world: World) -> None:
 
 def test_e2_57(world: World) -> None:
     def handler(username: str, _password: str) -> DirectoryUser:
-        return directory_user(username, is_user=True, is_admin=False)
+        return directory_user(username)
 
     world.directory.handler = handler
     first = post_login(world, "alice")
@@ -1061,27 +1002,28 @@ def test_e2_57(world: World) -> None:
 
 
 def test_e2_58(world: World) -> None:
-    calls = {"n": 0}
-
-    def handler(username: str, _password: str) -> DirectoryUser:
-        calls["n"] += 1
-        admin_only = calls["n"] > 1
-        return directory_user(username, is_user=not admin_only, is_admin=admin_only)
-
-    world.directory.handler = handler
-    assert_empty(post_login(world, "alice"))
-    assert_empty(post_login(world, "alice"))
+    accept(world)
+    first = post_login(world, "alice")
+    assert_empty(first)
+    old = cookie_attributes(cookie_header(first))[0].split("=", 1)[1]
+    set_admin_override(world, True)
+    second = post_login(world, "alice")
+    assert_empty(second)
     user = fetch_users(world.engine)[0]
     assert len(fetch_users(world.engine)) == 1
-    assert user["is_user"] is False
+    assert user["is_user"] is True
     assert user["is_admin"] is True
-    body = world.client.get("/api/me").json()
-    assert body["is_user"] is False
+    new = cookie_attributes(cookie_header(second))[0].split("=", 1)[1]
+    body = get_with_cookie(world, new).json()
+    assert body["is_user"] is True
     assert body["is_admin"] is True
+    body = get_with_cookie(world, old).json()
+    assert body["is_user"] is True
+    assert body["is_admin"] is False
 
 
 def test_e2_59(world: World) -> None:
-    accept(world, password="pw-success-7f3a", is_user=True, is_admin=False)
+    accept(world, password="pw-success-7f3a")
     assert_empty(post_login(world, "alice", "pw-success-7f3a"))
     user = fetch_users(world.engine)[0]
     session = fetch_sessions(world.engine)[0]
