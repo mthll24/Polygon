@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useBotReaction } from "../brand/CabinetBot";
 import { CabinetHexArtwork } from "../brand/LoginLaunchHex";
 import { Icon } from "./Icon";
@@ -34,6 +34,16 @@ export function DialogCloseButton({ disabled, onClick }: {
   );
 }
 
+const DismissContext = createContext<((keyboard: boolean) => void) | null>(null);
+
+export function DialogCancel({ initial = false, disabled, children = "Отмена" }: {
+  initial?: boolean; disabled?: boolean; children?: ReactNode;
+}) {
+  const dismiss = useContext(DismissContext);
+  return <button type="button" className="btn" data-dialog-initial={initial || undefined}
+    disabled={disabled} onClick={event => dismiss?.(event.detail === 0)}>{children}</button>;
+}
+
 export function Modal({
   title,
   children,
@@ -41,6 +51,7 @@ export function Modal({
   busy = false,
   side = false,
   compact = false,
+  requestDiscard,
 }: {
   title: string;
   children: ReactNode;
@@ -48,6 +59,7 @@ export function Modal({
   busy?: boolean;
   side?: boolean;
   compact?: boolean;
+  requestDiscard?: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -73,6 +85,10 @@ export function Modal({
   }, []);
   function dismiss(keyboard: boolean) {
     if (busy || closeTimer.current !== undefined) return;
+    if (requestDiscard) {
+      requestDiscard();
+      return;
+    }
     const dialog = ref.current;
     if (!dialog || keyboard || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
       close();
@@ -96,7 +112,7 @@ export function Modal({
         <h2 id={id}>{title}</h2>
         <DialogCloseButton disabled={busy} onClick={(event) => dismiss(event.detail === 0)} />
       </header>
-      <div className="dialog-content">{children}</div>
+      <div className="dialog-content"><DismissContext.Provider value={dismiss}>{children}</DismissContext.Provider></div>
     </dialog>
   );
 }
@@ -113,7 +129,7 @@ export function ConfirmDialog({ title, children, label, close, confirm, danger =
     <Modal title={title} close={close} compact>
       {children}
       <div className="row-actions dialog-actions">
-        <button type="button" className="btn" data-dialog-initial onClick={close}>Отмена</button>
+        <DialogCancel initial />
         <button type="button" className={"btn " + (danger ? "destructive" : "dialog-warning")} onClick={confirm}>
           {label}
         </button>
@@ -157,9 +173,7 @@ export function DeleteAction({
             Удалить {object} «<strong>{name}</strong>»? Это действие нельзя отменить.
           </p>
           <div className="row-actions">
-            <button className="btn" type="button" data-dialog-initial onClick={() => setOpen(false)}>
-              Отмена
-            </button>
+            <DialogCancel initial />
             <button
               type="button"
               className="btn destructive"

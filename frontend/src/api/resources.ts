@@ -92,12 +92,20 @@ const grants = (id: string) => "/api/admin/users/" + encodeURIComponent(id) + "/
 export const listSharedFolders = () => sendGet<{ items: SharedFolder[] }>("/api/shared-folders");
 export const listAdminFolders = () => sendGet<{ root: string; configured: boolean; items: AdminFolder[] }>(registry);
 export const checkFolder = (id: string) => sendGet<{ available: boolean }>(registry + "/" + id + "/check");
+export type FolderDependencies = {
+  users: { id: string; username: string; mode: Access }[];
+  apps: { id: string; slug: string; owner: string }[];
+};
+export const getFolderDependencies = (id: string) =>
+  sendGet<FolderDependencies>(registry + "/" + id + "/dependencies", AbortSignal.timeout(10_000));
 export const saveFolder = (id: string | null, name: string, path: string) =>
   sendJson<{ id: string }>(id ? registry + "/" + id : registry, id ? "PUT" : "POST", { name, path });
 export const removeFolder = (id: string) => sendEmpty(registry + "/" + id, "DELETE");
 export const getGrants = (user: string) => sendGet<{ items: UserFolder[] }>(grants(user));
-export const putGrant = (user: string, id: string, previous: Access, mode: Access) =>
-  sendJson<{ stopping: string[] }>(grants(user) + "/" + id, "PUT", { previous, mode });
+export const getGrantImpact = (user: string, id: string, mode: Access, signal: AbortSignal) =>
+  sendGet<{ previous: Access; stopping: string[] }>(grants(user) + "/" + id + "/impact?mode=" + mode, signal);
+export const putGrant = (user: string, id: string, previous: Access, mode: Access, expected?: string[]) =>
+  sendJson<{ stopping: string[] }>(grants(user) + "/" + id, "PUT", { previous, mode, expected_stopping: expected });
 
 export const promptNames = ["preflight", "pack"] as const;
 export type PromptName = (typeof promptNames)[number];

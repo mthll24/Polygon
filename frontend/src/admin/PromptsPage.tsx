@@ -1,12 +1,16 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, type FormEvent } from "react";
 import { errorText } from "../api/errors";
 import { getPrompt, promptNames, savePrompt, type ImagePrompt, type PromptName } from "../api/resources";
 import { Copy, Retry } from "../layout/Controls";
 import { RackButton } from "../layout/Rack";
+import { useDraftProtection } from "./DraftProtection";
 
 const titles = { preflight: "Проверка приложения", pack: "Упаковка приложения" };
 
-function PromptEditor({ name }: { name: PromptName }) {
+function PromptEditor({ name, onDirty }: {
+  name: PromptName;
+  onDirty: (name: PromptName, dirty: boolean) => void;
+}) {
   const [current, setCurrent] = useState<ImagePrompt | null>(null);
   const [draft, setDraft] = useState("");
   const [reload, setReload] = useState(0);
@@ -34,6 +38,7 @@ function PromptEditor({ name }: { name: PromptName }) {
   }, [name, reload]);
 
   const changed = current !== null && draft !== current.content;
+  useLayoutEffect(() => onDirty(name, changed), [name, changed, onDirty]);
   const canSave = changed && !!draft.trim() && !saving && !conflict;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -101,6 +106,14 @@ function PromptEditor({ name }: { name: PromptName }) {
 
 export function PromptsPage() {
   const [selected, setSelected] = useState<PromptName>("preflight");
+  const [dirty, setDirty] = useState<Partial<Record<PromptName, boolean>>>({});
+  const markDirty = useCallback((name: PromptName, value: boolean) => {
+    setDirty(previous => previous[name] === value ? previous : { ...previous, [name]: value });
+  }, []);
+  const changed = promptNames.filter(name => dirty[name]);
+  useDraftProtection(changed.length
+    ? "Правки в " + changed.map(name => "«" + titles[name] + "»").join(" и ") + " будут потеряны."
+    : "");
   return (
     <section className="page">
       <header>
@@ -111,12 +124,15 @@ export function PromptsPage() {
         <div className="sections" role="group" aria-label="Выбор промта">
           {promptNames.map((name) => (
             <button type="button" key={name} aria-pressed={selected === name}
-              onClick={() => setSelected(name)}>{titles[name]}</button>
+              aria-description={dirty[name] ? "Есть несохранённые изменения" : undefined}
+              onClick={() => setSelected(name)}>
+              {titles[name]}{dirty[name] && <span aria-hidden="true" className="draft-dot" />}
+            </button>
           ))}
         </div>
         {promptNames.map((name) => (
           <div key={name} hidden={selected !== name}>
-            <PromptEditor name={name} />
+            <PromptEditor name={name} onDirty={markDirty} />
           </div>
         ))}
       </div>

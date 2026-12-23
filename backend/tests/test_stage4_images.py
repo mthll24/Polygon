@@ -904,7 +904,7 @@ def test_e4_02_size_and_filename_validation(world: World) -> None:
     assert image_count(world) == before + 1
 
 
-def test_e4_03_quota_includes_every_status_and_one_slot(world: World) -> None:
+def test_e4_03_quota_reserves_upload_and_publication_failure_slots(world: World) -> None:
     set_limits(world, max_images=1, max_image_bytes=1000)
     first = call(world, "POST", "/api/images", body={"filename": "one.tar", "size_bytes": 4})
     assert first.status_code == 201
@@ -1041,8 +1041,9 @@ def test_e4_06_chunks_enqueue_one_publish_job(world: World) -> None:
 
 def test_e4_07_invalid_archive_rejects_without_skopeo(world: World) -> None:
     reset_log(world)
+    set_limits(world, max_images=1)
     image_id = upload(world, b"this is not an image")
-    before = {item.name for item in world.uploads.iterdir()}
+    assert call(world, "GET", "/api/me", header=None).json()["quota"]["used"]["images"] == 1
     result = run_job(world)
     assert result is not None
     assert result["status"] == "succeeded"
@@ -1054,9 +1055,34 @@ def test_e4_07_invalid_archive_rejects_without_skopeo(world: World) -> None:
     card = call(world, "GET", f"/api/images/{image_id}", header=None)
     assert card.status_code == 200
     assert card.json()["error_code"] == "invalid_archive"
-    assert image_path(world, image_id).is_file()
+    assert not image_path(world, image_id).exists()
     assert commands(world) == []
-    assert {item.name for item in world.uploads.iterdir()} == before
+    used = call(world, "GET", "/api/me", header=None).json()["quota"]["used"]
+    assert (used["images"], used["image_bytes"]) == (0, 0)
+    assert call(world, "POST", "/api/images", body={"filename": "retry.tar", "size_bytes": 5}).status_code == 201
+    assert call(world, "GET", "/api/images", header=None).json()[1]["error_message"] == row.error_message
+    used = call(world, "GET", "/api/me", header=None).json()["quota"]["used"]
+    assert (used["images"], used["image_bytes"]) == (1, 5)
+
+
+def test_rejected_archive_cleanup_retries_without_losing_reason(world: World) -> None:
+    image_id = upload(world, b"not an archive")
+    path = image_path(world, image_id)
+    with world.monkeypatch.context() as patch:
+        def unavailable(_path: Path, *, missing_ok: bool) -> None:
+            raise PermissionError("busy")
+
+        patch.setattr(Path, "unlink", unavailable)
+        assert run_job(world) is not None
+    assert path.is_file()
+    assert call(world, "GET", "/api/me", header=None).json()["quota"]["used"]["images"] == 0
+    active_id = upload(world, b"waiting for validation")
+    with Session(world.engine) as db:
+        expire_stale_images(db, datetime.now(timezone.utc))
+        db.commit()
+    assert not path.exists()
+    assert image_path(world, active_id).is_file()
+    assert call(world, "GET", f"/api/images/{image_id}").json()["error_code"] == "invalid_archive"
 
 
 def test_e4_08_architecture_mismatch_rejects_without_skopeo(world: World) -> None:
@@ -1076,7 +1102,7 @@ def test_e4_08_architecture_mismatch_rejects_without_skopeo(world: World) -> Non
         assert row.error_code == "architecture_unsupported"
         assert row.error_message == "Архитектура образа не совпадает с платформой"
         assert call(world, "GET", f"/api/images/{image_id}", header=None).status_code == 200
-        assert image_path(world, image_id).is_file()
+        assert not image_path(world, image_id).exists()
     assert commands(world) == []
 
 
@@ -1093,7 +1119,7 @@ def test_e4_09_file_over_current_limit_rejects_without_copy(world: World) -> Non
     assert row.status == "rejected"
     assert row.error_code == "upload_too_large"
     assert row.error_message == "Образ больше допустимого размера"
-    assert image_path(world, image_id).read_bytes() == payload
+    assert not image_path(world, image_id).exists()
     assert commands(world) == []
 
 
@@ -1382,7 +1408,7 @@ def test_e4_14_delete_ready_runs_skopeo_once(world: World) -> None:
     assert events[0]["object_type"] == "image"
 
 
-def test_e4_15_rejected_delete_accepts_missing_tag(world: World) -> None:
+def test_e4_15_dismiss_rejection_without_registry_or_quota_change(world: World) -> None:
     image_id = upload(world, b"not-an-archive")
     finished = run_job(world)
     assert finished is not None
@@ -1391,14 +1417,12 @@ def test_e4_15_rejected_delete_accepts_missing_tag(world: World) -> None:
     assert row is not None
     assert row.status == "rejected"
     assert row.digest is None
-    assert image_path(world, image_id).is_file()
-    world.monkeypatch.setenv("SKOPEO_DOUBLE_DELETE_CODE", "1")
-    world.monkeypatch.setenv("SKOPEO_DOUBLE_DELETE_STDERR", "manifest unknown")
+    assert not image_path(world, image_id).exists()
     deleted = call(world, "DELETE", f"/api/images/{image_id}")
     assert deleted.status_code == 202
-    removed = run_job(world)
-    assert removed is not None
-    assert removed["status"] == "succeeded"
+    assert run_job(world) is None
+    assert commands(world) == []
+    assert call(world, "GET", "/api/me", header=None).json()["quota"]["used"]["images"] == 0
     assert fetch_image(world, image_id) is None
     assert not image_path(world, image_id).exists()
 
@@ -1427,7 +1451,7 @@ def test_e4_16_admin_sees_and_deletes_foreign_image(world: World) -> None:
     )
     rejected = call(world, "DELETE", f"/api/admin/images/{rejected_id}", who="admin")
     assert rejected.status_code == 202
-    assert run_job(world) is not None
+    assert run_job(world) is None
     assert fetch_image(world, rejected_id) is None
 
 
@@ -1688,7 +1712,7 @@ def test_e4_23_symlinks_publish_and_unsafe_names_do_not_extract(world: World) ->
         assert row is not None
         assert row.status == "rejected"
         assert row.error_code == "invalid_archive"
-        assert image_path(world, bad_id).is_file()
+        assert not image_path(world, bad_id).exists()
         assert commands(world) == []
     left = {item.name for item in world.uploads.iterdir()}
     assert "x" not in left

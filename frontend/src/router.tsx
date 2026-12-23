@@ -1,17 +1,20 @@
-import { useEffect } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { Outlet, Route, Routes, useLocation, useNavigate } from "react-router";
 import { ForbiddenPage } from "./admin/ForbiddenPage";
 import { adminRouteElements } from "./admin/routes";
+import { DraftProtection } from "./admin/DraftProtection";
 import { CabinetLayout } from "./layout/CabinetLayout";
-import { AppPage } from "./pages/AppPage";
-import { AppsPage } from "./pages/AppsPage";
-import { ImagesPage } from "./pages/ImagesPage";
+import { lazyPage } from "./lazyPage";
 import { LoginPage } from "./pages/LoginPage";
 import { cabinetPaths } from "./paths";
 import { RequireSession } from "./session/RequireSession";
 import { useCabinetSession } from "./session/useCabinetSession";
 
 export { cabinetAppPath, cabinetPaths } from "./paths";
+
+const AppsPage = lazyPage(() => import("./pages/AppsPage").then(m => m.AppsPage));
+const AppPage = lazyPage(() => import("./pages/AppPage").then(m => m.AppPage));
+const ImagesPage = lazyPage(() => import("./pages/ImagesPage").then(m => m.ImagesPage));
 
 function RootGate() {
   const session = useCabinetSession();
@@ -32,6 +35,7 @@ function RootGate() {
 }
 
 function SessionScreen() {
+  const userListPosition = useRef<{ key: string; id: string; top: number } | null>(null);
   const session = useCabinetSession();
   const location = useLocation();
   const onAdmin = location.pathname === "/admin" || location.pathname.startsWith("/admin/");
@@ -40,9 +44,13 @@ function SessionScreen() {
   }
   return (
     <RequireSession>
-      <CabinetLayout>
-        <Outlet />
-      </CabinetLayout>
+      <DraftProtection>
+        <CabinetLayout>
+          <Suspense key={location.pathname} fallback={<p role="status">Загружаем раздел…</p>}>
+            <Outlet context={userListPosition} />
+          </Suspense>
+        </CabinetLayout>
+      </DraftProtection>
     </RequireSession>
   );
 }

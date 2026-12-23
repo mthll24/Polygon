@@ -1,5 +1,9 @@
 import type { Image } from "../../api/types";
 
+export function archiveRejected(image: Pick<Image, "status" | "error_code">) {
+  return image.status === "rejected" && image.error_code != null;
+}
+
 const uploadDate = new Intl.DateTimeFormat("ru-RU", {
   day: "2-digit",
   month: "2-digit",

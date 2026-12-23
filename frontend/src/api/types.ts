@@ -43,6 +43,7 @@ export type Image = {
   status: ImageStatus;
   used_by?: { id: string; slug: string }[];
   size_bytes: number;
+  error_code?: "invalid_archive" | "architecture_unsupported" | "upload_too_large" | null;
   error_message: string | null;
   exposed_ports?: number[];
   created_at?: string;

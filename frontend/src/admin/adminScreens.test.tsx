@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiRequest } from "../api/client";
 import { cabinetRouter } from "../router";
@@ -155,11 +155,10 @@ function bodyOf(init?: RequestInit): string | null {
 }
 
 function renderAt(path: string) {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <CabinetSessionProvider>{cabinetRouter()}</CabinetSessionProvider>
-    </MemoryRouter>,
-  );
+  const router = createMemoryRouter([{
+    path: "*", element: <CabinetSessionProvider>{cabinetRouter()}</CabinetSessionProvider>,
+  }], { initialEntries: [path] });
+  return render(<RouterProvider router={router} />);
 }
 
 const TEAM_ID = "00000000-0000-4000-8000-000000000003";
@@ -174,7 +173,7 @@ function teamProfile(): unknown {
   return { ...profile, id: TEAM_ID, name: "team", is_default: false };
 }
 
-function adminApp(): unknown {
+function adminApp() {
   return {
     id: APP_ID,
     owner_username: "ivan",
@@ -295,12 +294,105 @@ describe("admin screens", () => {
         { id: "one", name: "Отчёты", path: "/mnt/network/reports", users: 1, apps: 1, available: false },
       ] });
       if (url.endsWith("/one/check")) return jsonResponse(200, { available: true });
+      if (url.endsWith("/one/dependencies")) return jsonResponse(200, {
+        users: [{ id: USER_ID, username: "ivan", mode: "ro" }],
+        apps: [{ id: APP_ID, slug: "demo", owner: "ivan" }],
+      });
       return jsonResponse(404, {});
     });
     renderAt("/admin/shared-folders");
     expect(await screen.findByText("Недоступна")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Проверить" }));
+    fireEvent.click(screen.getByRole("button", { name: "Проверить · Отчёты" }));
     expect(await screen.findByText("Доступна")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Удалить/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Связи · Отчёты" }));
+    const user = await screen.findByRole("link", { name: "ivan" });
+    expect(user.getAttribute("href")).toBe("/admin/users/" + USER_ID + "?tab=folders");
+    expect(screen.getByRole("link", { name: "demo" }).getAttribute("href")).toBe("/admin/apps?app=" + APP_ID);
+  });
+
+  it("converts MiB for display only and submits bytes", async () => {
+    const calls = install((url, method) => {
+      if (url === "/api/me") return jsonResponse(200, me(true));
+      if (url === "/api/admin/quota-profiles") return jsonResponse(200, { items: [profileBody()] });
+      if (url === "/api/admin/users") return jsonResponse(200, { items: [] });
+      if (method === "PATCH") return emptyResponse(204);
+      return emptyResponse(404);
+    });
+    renderAt("/admin/quotas");
+    fireEvent.click(await screen.findByLabelText("Изменить default"));
+    const panel = within(screen.getByRole("dialog"));
+    expect(panel.getByText("10 ГиБ")).toBeTruthy();
+    expect(panel.getByText("1 ГиБ")).toBeTruthy();
+    expect(panel.getAllByText("2 ГиБ")).toHaveLength(2);
+    expect(panel.getByText("2 ядра")).toBeTruthy();
+    const disk = panel.getByLabelText("default: Диск, МиБ");
+    fireEvent.change(disk, { target: { value: "512" } });
+    expect(panel.getByText("0,5 ГиБ")).toBeTruthy();
+    fireEvent.change(disk, { target: { value: "8192" } });
+    expect(panel.getByText("8 ГиБ")).toBeTruthy();
+    fireEvent.click(panel.getByRole("button", { name: "Отмена" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Остаться" }));
+    expect(await screen.findByDisplayValue("8192")).toBeTruthy();
+    fireEvent.click(panel.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(calls.some(c => c.method === "PATCH")).toBe(true));
+    expect(JSON.parse(calls.find(c => c.method === "PATCH")!.body!).disk_bytes).toBe(8589934592);
+  });
+
+  it("guards the quota draft and restores the filtered list and focus on back", async () => {
+    const calls = install(url => {
+      if (url === "/api/me") return jsonResponse(200, me(true));
+      if (url === "/api/admin/quota-profiles") return jsonResponse(200, { items: [profileBody()] });
+      if (url === "/api/admin/users") return jsonResponse(200, { items: [
+        userBody(), { ...userBody(), username: "other", id: TEAM_ID, display_name: "Олег" },
+      ] });
+      if (url === USER_URL) return jsonResponse(200, userBody());
+      return emptyResponse(404);
+    });
+    renderAt("/admin/users");
+    await screen.findByText("Олег");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "ivan" } });
+    await waitFor(() => expect(screen.queryByText("Олег")).toBeNull());
+    fireEvent.click(screen.getByRole("link", { name: /ivan/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Квоты" }));
+    expect((screen.getByText("Сохранить").closest("button") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText("Приложений — индивидуально"));
+    fireEvent.change(screen.getByLabelText("Приложений"), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "К списку" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Остаться" }));
+    expect(await screen.findByDisplayValue("12")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "К списку" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Сбросить и выйти" }));
+    await screen.findByDisplayValue("ivan");
+    const restored = await screen.findByRole("link", { name: /ivan/ });
+    expect(document.activeElement).toBe(restored);
+    expect(screen.queryByText("Олег")).toBeNull();
+    expect(calls.some(c => c.method === "PUT")).toBe(false);
+  });
+
+  it("filters failures, resets the list and follows the correct image dependency", async () => {
+    install(url => {
+      if (url === "/api/me") return jsonResponse(200, me(true));
+      if (url === "/api/admin/apps") return jsonResponse(200, { items: [
+        adminApp(), { ...adminApp(), id: TEAM_ID, slug: "reports", runtime_status: "failed" },
+      ] });
+      if (url === "/api/admin/images") return jsonResponse(200, { items: [{
+        ...adminImage(), filename: "demo.tar", used_by: [{ id: APP_ID, slug: "demo" }],
+      }] });
+      return emptyResponse(404);
+    });
+    renderAt("/admin/apps");
+    await screen.findByText("reports");
+    fireEvent.change(screen.getByLabelText("Состояние приложения"), { target: { value: "failed" } });
+    await waitFor(() => expect(screen.queryByText("demo")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Сбросить" }));
+    await screen.findByText("demo");
+    fireEvent.click(screen.getByRole("button", { name: "Образы" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Связи образа demo.tar/ }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("link", { name: "demo" }));
+    await screen.findByText("Все приложения");
+    expect(screen.getByText("demo")).toBeTruthy();
+    expect(screen.queryByText("reports")).toBeNull();
   });
 
   it("test_e8_06", async () => {
@@ -428,6 +520,7 @@ describe("admin screens", () => {
     expect(calls.filter((call) => call.method === "PUT" && call.url === `${USER_URL}/quota`)).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Обновить" }));
+    fireEvent.click(screen.getByRole("button", { name: "Сбросить и обновить" }));
     await waitFor(() => {
       expect(screen.queryByLabelText("Диск, МиБ")).toBeNull();
     });
@@ -586,7 +679,7 @@ describe("admin screens", () => {
       expect(calls.some((call) => call.method === "PUT")).toBe(true);
     });
 
-    fireEvent.click(adminNav().getByRole("link", { name: "Приложения" }));
+    fireEvent.click(adminNav().getByRole("link", { name: "Ресурсы" }));
     const fleet = await screen.findByRole("region", { name: "Приложения" });
     fireEvent.click(await within(fleet).findByRole("button", { name: /^Остановить / }));
     expect(calls.some((call) => call.url.endsWith("/stop"))).toBe(false);

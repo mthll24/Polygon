@@ -52,13 +52,13 @@ def image_apps(image_ids: list[UUID]) -> dict[UUID, list[dict[str, str]]]:
 
 
 def image_usage(owner_id: UUID) -> tuple[int, int]:
-    """Число строк владельца и сумма ``size_bytes``. Нет таблицы — ``(0, 0)``."""
+    """Занятые места и байты без уведомлений об отклонённых архивах."""
 
     db = current_session()
     statement = select(
         func.count(Image.id),
         func.coalesce(func.sum(Image.size_bytes), 0),
-    ).where(Image.owner_id == owner_id)
+    ).where(Image.owner_id == owner_id, ~Image.archive_rejected)
     try:
         with db.begin_nested():
             count, total = db.execute(statement).one()

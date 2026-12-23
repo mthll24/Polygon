@@ -1,11 +1,12 @@
 import { DialogCloseButton, Sections } from "../layout/Controls";
-import { Initials } from "./UsersPage";
-import { FolderPermissions } from "./FoldersPage";
+import { Initials } from "./Initials";
+import { lazyPage } from "../lazyPage";
+import { useDraftProtection } from "./DraftProtection";
 import { StatusBadge, runtimeTone } from "../pages/statusTone";
 import type { RuntimeStatus } from "../api/types";
 import type { FormEvent } from "react";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { quotaPercent, RackButton, RackHeading, SegmentedMeter } from "../layout/Rack";
 import { useCabinetSession } from "../session/useCabinetSession";
 import {
@@ -30,6 +31,7 @@ import {
 import { bytesToMegabyteInput, formatMegabyteAmount, megabytesToBytes, positiveInt } from "./numbers";
 
 const NUMBER_MESSAGE = "Число должно быть больше нуля";
+const FolderPermissions = lazyPage(() => import("./FoldersPage").then(m => m.FolderPermissions));
 
 function ResourceMeter({
   label,
@@ -276,6 +278,7 @@ function DeleteLocalUser({ user, busy }: { user: UserCard; busy: boolean }) {
 }
 
 export function UserCardPage() {
+  const location = useLocation();
   const params = useParams();
   const { me } = useCabinetSession();
   const userId = params.id ?? "";
@@ -363,7 +366,7 @@ export function UserCardPage() {
 
   async function onSave(event: FormEvent): Promise<void> {
     event.preventDefault();
-    if (busy || userId === "" || user === null) {
+    if (busy || !dirty || userId === "" || user === null) {
       return;
     }
     const parsed = parseOverrides(draft);
@@ -395,7 +398,9 @@ export function UserCardPage() {
     setBusy(false);
   }
 
-  const [tab, setTab] = useState("Обзор");
+  const [tab, setTab] = useState(() =>
+    new URLSearchParams(location.search).get("tab") === "folders" ? "Сетевые папки" : "Обзор"
+  );
   const [saved, setSaved] = useState(false);
   useEffect(() => {
     if (saved) {
@@ -404,6 +409,19 @@ export function UserCardPage() {
     }
   }, [saved]);
   const selectedProfile = profiles?.find((profile) => profile.id === profileId) ?? null;
+  const initial = user && draftFromOverrides(user.overrides);
+  const changes: string[] = [];
+  if (user && initial) {
+    if (profileId !== user.profile_id) changes.push("Профиль · " + user.profile_name + " → " + selectedProfile?.name);
+    for (const field of QUOTA_FIELDS) {
+      if (initial[field] === draft[field]) continue;
+      const previous = initial[field] ?? (user.limits ? fieldValue(field, user.limits[field]) : "из профиля");
+      const next = draft[field] ?? (selectedProfile ? fieldValue(field, selectedProfile[field]) + " из профиля" : "из профиля");
+      changes.push(QUOTA_LABELS[field] + " · " + previous + " → " + (next || "не задано"));
+    }
+  }
+  const dirty = changes.length > 0;
+  const confirmDiscard = useDraftProtection(dirty ? "Правки квоты пользователя " + user?.username + " будут потеряны." : "");
 
   return (
     <section className="page" aria-label="Карточка пользователя">
@@ -414,10 +432,12 @@ export function UserCardPage() {
         }
         actions={
           <>
-            <RackButton code="←" onClick={() => navigate("/admin/users")}>
+            <RackButton code="←" onClick={() => location.state?.fromUsers ? navigate(-1) : navigate("/admin/users")}>
               К списку
             </RackButton>
-            <RackButton code="↻" disabled={busy} onClick={() => void onRefresh()}>
+            <RackButton code="↻" disabled={busy} onClick={() => confirmDiscard({
+              label: "Сбросить и обновить", run: () => void onRefresh(),
+            })}>
               Обновить
             </RackButton>
           </>
@@ -430,7 +450,19 @@ export function UserCardPage() {
       ) : null}
       {user !== null && profiles !== null ? (
         <>
-          <section className="sheet rack-module">
+          <Sections
+            items={["Обзор", "Квоты", "Приложения", "Сетевые папки", "Безопасность", "История"]}
+            current={tab}
+            select={setTab}
+          />
+          {dirty && tab !== "Квоты" && <button className="btn draft-return" onClick={() => setTab("Квоты")}>
+            Квота не сохранена · Вернуться к правкам
+          </button>}
+          {tab !== "Обзор" && user.limits && user.used && quotaPercent(user.used.disk_bytes, user.limits.disk_bytes) >= 90 && (
+            <p className="disk-warning">Диск {quotaPercent(user.used.disk_bytes, user.limits.disk_bytes)}% · свободно{" "}
+              {formatMegabyteAmount(Math.max(0, user.limits.disk_bytes - user.used.disk_bytes))} МиБ</p>
+          )}
+          {tab === "Обзор" && <section className="sheet">
             <div className="card-section">
               <div className="row-actions">
                 <Initials name={user.display_name || user.username} />
@@ -469,13 +501,12 @@ export function UserCardPage() {
                 </div>
               </dl>
             </div>
-          </section>
-          <Sections
-            items={["Обзор", "Квоты", "Приложения", "Сетевые папки", "Безопасность", "История"]}
-            current={tab}
-            select={setTab}
-          />
-          {tab === "Сетевые папки" && <FolderPermissions key={user.id} userId={user.id} />}
+          </section>}
+          {tab === "Сетевые папки" && (
+            <Suspense fallback={<p role="status">Загружаем права…</p>}>
+              <FolderPermissions key={user.id} userId={user.id} username={user.username} />
+            </Suspense>
+          )}
           {tab === "Обзор" && (
             <section className="sheet">
               {" "}
@@ -564,7 +595,7 @@ export function UserCardPage() {
           )}
           {tab === "Квоты" && (
             <form
-              className="sheet form-sheet rack-module"
+              className="sheet form-sheet personal-quota"
               aria-label="Квота пользователя"
               onSubmit={(event) => void onSave(event)}
             >
@@ -574,7 +605,7 @@ export function UserCardPage() {
                 </div>
                 <label className="field">
                   <span>Профиль</span>
-                  <select value={profileId} onChange={(event) => setProfileId(event.target.value)}>
+                  <select disabled={busy} value={profileId} onChange={(event) => setProfileId(event.target.value)}>
                     {profiles.map((profile) => (
                       <option key={profile.id} value={profile.id}>
                         {profile.name}
@@ -606,6 +637,7 @@ export function UserCardPage() {
                             <input
                               type="checkbox"
                               role="switch"
+                              disabled={busy}
                               aria-label={QUOTA_LABELS[field] + " — индивидуально"}
                               checked={draft[field] !== null}
                               onChange={(e) =>
@@ -618,6 +650,9 @@ export function UserCardPage() {
                             {draft[field] !== null && (
                               <input
                                 aria-label={QUOTA_LABELS[field]}
+                                disabled={busy}
+                                aria-invalid={!!fieldErrors[field]}
+                                aria-describedby={fieldErrors[field] ? field + "-error" : undefined}
                                 type="text"
                                 inputMode="numeric"
                                 value={draft[field]}
@@ -626,17 +661,27 @@ export function UserCardPage() {
                               />
                             )}
                           </div>
-                          {fieldErrors[field] && <p role="alert">{fieldErrors[field]}</p>}
+                          {fieldErrors[field] && <p id={field + "-error"} role="alert">{fieldErrors[field]}</p>}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-              <div className="card-section">
+              <div className="card-section quota-save" data-dirty={dirty}>
+                <div className="quota-diff" role="status">
+                  {dirty ? changes.map(change => <div key={change}>{change}</div>)
+                    : saved ? "Квота сохранена" : "Нет изменений"}
+                </div>
                 <div className="panel-actions">
-                  <RackButton code="PUT" variant="primary" type="submit" disabled={busy}>
-                    {busy ? "Сохранение…" : saved ? "✓ Сохранено" : "Сохранить"}
+                  {dirty && <RackButton code="×" disabled={busy} onClick={() => {
+                    setProfileId(user.profile_id);
+                    setDraft(draftFromOverrides(user.overrides));
+                    setFieldErrors({});
+                    setNotice(null);
+                  }}>Отменить</RackButton>}
+                  <RackButton code="PUT" variant="primary" type="submit" disabled={busy || !dirty}>
+                    {busy ? "Сохранение…" : "Сохранить"}
                   </RackButton>
                 </div>
               </div>

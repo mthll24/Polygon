@@ -5,9 +5,10 @@ import { errorText } from "../../api/errors";
 import type { Image } from "../../api/types";
 import { useTwoSecondPoll } from "../poll";
 import { imageListNeedsPolling } from "./imageListPolling";
+import { archiveRejected } from "./imageMetadata";
 
 type Result<T> = ApiResult<T> | AdminFailure;
-type Entry = Pick<Image, "id" | "status">;
+type Entry = Pick<Image, "id" | "status" | "error_code">;
 
 function failure(result: Exclude<Result<unknown>, { ok: true }>): string {
   if ("body" in result) return errorText(result.status, result.body);
@@ -18,7 +19,7 @@ function failure(result: Exclude<Result<unknown>, { ok: true }>): string {
 export function useImageList<T extends Entry>(
   list: () => Promise<Result<T[]>>,
   remove: (id: string) => Promise<Result<null>>,
-  onRemoved?: () => void,
+  onQuotaChange?: () => void,
 ) {
   const [images, setImages] = useState<T[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,11 +28,11 @@ export function useImageList<T extends Entry>(
   const pending = useRef(new Set<string>());
   const deletionFocus = useRef<{ id: string; index: number } | null>(null);
   const [deletedNotice, setDeletedNotice] = useState("");
-  const knownIds = useRef(new Set<string>());
+  const knownRejections = useRef(new Map<string, boolean>());
   const request = useRef(0);
   const mounted = useRef(true);
-  const notify = useRef(onRemoved);
-  notify.current = onRemoved;
+  const notify = useRef(onQuotaChange);
+  notify.current = onQuotaChange;
 
   const loadImages = useCallback(async () => {
     const current = ++request.current;
@@ -42,9 +43,12 @@ export function useImageList<T extends Entry>(
         setError(failure(result));
         return;
       }
-      const present = new Set(result.data.map((row) => row.id));
-      if ([...knownIds.current].some((id) => !present.has(id))) notify.current?.();
-      knownIds.current = present;
+      const previous = knownRejections.current;
+      const present = new Map(result.data.map((row) => [row.id, archiveRejected(row)]));
+      const rejected = [...present].some(([id, failed]) => failed && !previous.get(id));
+      const removed = [...previous].some(([id, failed]) => !failed && !present.has(id));
+      if (rejected || removed) notify.current?.();
+      knownRejections.current = present;
       setImages(result.data);
       setError(null);
       // Если DELETE потерял ответ, подтверждённая сервером очистка снимает ошибку связи.
@@ -113,8 +117,12 @@ export function useImageList<T extends Entry>(
         setErrors((previous) => ({ ...previous, [id]: failure(result) }));
         return;
       }
-      // До следующего GET показываем принятое намерение, в том числе при потере связи.
-      knownIds.current.add(id);
+      // Уведомление удаляется сразу, без перехода в занимающий место статус deleting.
+      if (knownRejections.current.get(id)) {
+        setImages((rows) => rows?.filter((row) => row.id !== id) ?? null);
+        return;
+      }
+      knownRejections.current.set(id, false);
       setImages((rows) => rows?.map((row) =>
         row.id === id ? { ...row, status: "deleting" as const } : row
       ) ?? null);

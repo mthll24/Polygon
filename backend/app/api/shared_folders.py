@@ -99,6 +99,36 @@ def permissions(user_id: UUID, request: Request) -> JSONResponse:
     return _call(lambda: _list(request, True, user_id))
 
 
+@router.get("/api/admin/shared-folders/{folder_id}/dependencies")
+def dependencies(folder_id: UUID, request: Request) -> JSONResponse:
+    def run():
+        with bound_session() as db:
+            _admin(db, _session_id(request))
+            if db.get(SharedFolder, folder_id) is None:
+                raise AppFailed(404, "not_found", "Сетевая папка не найдена.")
+            users = db.execute(
+                select(User.id, User.username, FolderGrant.mode)
+                .join(FolderGrant)
+                .where(FolderGrant.folder_id == folder_id)
+                .order_by(User.username)
+            )
+            apps = db.execute(
+                select(App.id, App.slug, User.username)
+                .join(AppFolder, AppFolder.app_id == App.id)
+                .join(User, User.id == App.user_id)
+                .where(AppFolder.folder_id == folder_id)
+                .order_by(App.slug)
+            )
+            return {
+                "users": [
+                    {"id": str(uid), "username": name, "mode": mode} for uid, name, mode in users
+                ],
+                "apps": [{"id": str(aid), "slug": slug, "owner": name} for aid, slug, name in apps],
+            }
+
+    return _call(run)
+
+
 @router.get("/api/admin/shared-folders/{folder_id}/check")
 def check(folder_id: UUID, request: Request) -> JSONResponse:
     def run():
@@ -179,6 +209,47 @@ def remove(folder_id: UUID, request: Request) -> JSONResponse:
     return _call(run)
 
 
+def _affected_apps(db: Session, user_id: UUID, folder_id: UUID, mode: str, *, lock: bool):
+    query = (
+        select(App)
+        .join(AppFolder)
+        .where(App.user_id == user_id, AppFolder.folder_id == folder_id)
+        .order_by(App.slug)
+    )
+    if mode == "ro":
+        query = query.where(AppFolder.mode == "rw")
+    if lock:
+        query = query.with_for_update(of=App)
+    return [
+        app
+        for app in db.scalars(query)
+        if app.desired_state == "running"
+        or app.runtime_status in ("starting", "running", "stopping")
+    ]
+
+
+@router.get("/api/admin/users/{user_id}/shared-folders/{folder_id}/impact")
+def impact(user_id: UUID, folder_id: UUID, mode: str, request: Request) -> JSONResponse:
+    def run():
+        with bound_session() as db:
+            _admin(db, _session_id(request))
+            _target(db, user_id)
+            if mode not in ("ro", "none"):
+                raise AppFailed(422, "folder_mode", "Выберите ограничение доступа.")
+            if db.get(SharedFolder, folder_id) is None:
+                raise AppFailed(404, "not_found", "Сетевая папка не найдена.")
+            row = db.get(FolderGrant, (user_id, folder_id))
+            previous = row.mode if row else "none"
+            apps = (
+                _affected_apps(db, user_id, folder_id, mode, lock=False)
+                if previous not in ("none", mode)
+                else []
+            )
+            return {"previous": previous, "stopping": [app.slug for app in apps]}
+
+    return _call(run)
+
+
 @router.put("/api/admin/users/{user_id}/shared-folders/{folder_id}")
 def grant(
     user_id: UUID, folder_id: UUID, request: Request, data: object = Body(default=None)
@@ -186,7 +257,7 @@ def grant(
     def run():
         if (
             not isinstance(data, dict)
-            or set(data) != {"mode", "previous"}
+            or set(data) not in ({"mode", "previous"}, {"mode", "previous", "expected_stopping"})
             or data["mode"] not in ("ro", "rw", "none")
         ):
             raise AppFailed(422, "folder_mode", "Выберите режим доступа.")
@@ -202,29 +273,24 @@ def grant(
             mode = data["mode"]
             if mode == previous:
                 return {"stopping": []}
+            affected = (
+                _affected_apps(db, user_id, folder_id, mode, lock=True)
+                if previous != "none" and mode != "rw"
+                else []
+            )
+            stopping = [app.slug for app in affected]
+            if data.get("expected_stopping", stopping) != stopping:
+                raise AppFailed(
+                    409, "conflict", "Список приложений изменился. Проверьте ограничение ещё раз."
+                )
             if mode == "none":
                 db.delete(row)
             elif row:
                 row.mode = mode
             else:
                 db.add(FolderGrant(user_id=user_id, folder_id=folder_id, mode=mode))
-            stopping = []
-            if previous != "none" and mode != "rw":
-                affected = (
-                    select(App)
-                    .join(AppFolder)
-                    .where(App.user_id == user_id, AppFolder.folder_id == folder_id)
-                )
-                if mode == "ro":
-                    affected = affected.where(AppFolder.mode == "rw")
-                for app in db.scalars(affected.with_for_update(of=App)):
-                    if app.desired_state == "running" or app.runtime_status in (
-                        "starting",
-                        "running",
-                        "stopping",
-                    ):
-                        _mark_stop(db, app, actor.id, "admin")
-                        stopping.append(app.slug)
+            for app in affected:
+                _mark_stop(db, app, actor.id, "admin")
             audit.record(
                 db,
                 actor_id=actor.id,

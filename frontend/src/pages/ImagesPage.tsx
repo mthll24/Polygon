@@ -11,7 +11,7 @@ import { ImageActions, ImageState } from "./images/ImageActions";
 import { useImageList } from "./images/useImageList";
 import { uploadImage } from "./images/uploadImage";
 import { PromptButtons } from "./images/PromptButtons";
-import { uploadStamp } from "./images/imageMetadata";
+import { archiveRejected, uploadStamp } from "./images/imageMetadata";
 
 function clampPercent(value: number): number {
   if (!Number.isFinite(value)) {
@@ -115,8 +115,10 @@ export function ImagesPage() {
   const aliveRef = useRef(true);
   const uploadDialogRef = useRef<HTMLDialogElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const { images, error, loadImages, updateImage, busy, errors, onDelete, deletedNotice } =
+  const { images: entries, error, loadImages, updateImage, busy, errors, onDelete, deletedNotice } =
     useImageList(listImages, deleteImage, refreshQuota);
+  const images = entries?.filter((image) => !archiveRejected(image)) ?? null;
+  const rejections = entries?.filter(archiveRejected);
   const transfer = useRef<AbortController | null>(null);
   const [session, setSession] = useState<CreatedImage>();
   const [cancelling, setCancelling] = useState(false);
@@ -205,9 +207,11 @@ export function ImagesPage() {
       controller.signal.throwIfAborted();
       if (!aliveRef.current) return;
       finishBotOperation("success");
-      uploadDialogRef.current?.close();
       void refreshQuota();
       void loadImages();
+      // Дать браузеру показать 100% даже при загрузке одним блоком.
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 350));
+      uploadDialogRef.current?.close();
     } catch (caught: unknown) {
       if (!aliveRef.current) {
         return;
@@ -349,15 +353,13 @@ export function ImagesPage() {
           <div className="upload-console">
             {percent !== null && (
               <div className="upload-meter">
-                {percent !== null ? (
-                  <p className="upload-percent">
-                    <span className="num">{percent}</span>%
-                  </p>
-                ) : null}
-                <SegmentedMeter used={percent ?? 0} limit={100} />
+                <p className="upload-percent">
+                  <span className="num">{percent}</span>%
+                </p>
+                <SegmentedMeter used={percent} limit={100} />
               </div>
             )}
-            {(uploading || session) && (
+            {(uploading || session) && percent !== 100 && (
               <button className="btn destructive" type="button" disabled={cancelling} onClick={cancelUpload}>
                 {cancelling ? "Отмена…" : "Отменить загрузку"}
               </button>
@@ -376,13 +378,23 @@ export function ImagesPage() {
         </form>
       </dialog>
       {deletedNotice && <p role="status" className="meta">{deletedNotice}</p>}
+      {rejections?.map((image) => (
+        <div className="notice archive-rejection" key={image.id}>
+          <div role="status">
+            <strong>{image.filename}</strong>
+            <p>{image.error_message || "Архив не прошёл проверку"}</p>
+            <small>Архив отклонён и не занимает место в лимите образов.</small>
+            {errors[image.id] && <p role="alert" className="error-text">{errors[image.id]}</p>}
+          </div>
+          <button type="button" className="btn" disabled={busy.has(image.id)}
+            aria-label={"Убрать сообщение об отказе " + image.filename} onClick={() => onDelete(image.id)}>
+            Убрать
+          </button>
+        </div>
+      ))}
       <section className="sheet rack-module" aria-label="Список образов">
         {error === null && images?.length === 0 && (
-          <Empty title="Образов нет" mood="wink">
-            <button className="btn" onClick={() => uploadDialogRef.current?.showModal()}>
-              Загрузить первый образ
-            </button>
-          </Empty>
+          <Empty title="Образов нет" mood="wink" />
         )}
         {images !== null && images.length > 0 ? (
           <div className="scroll">

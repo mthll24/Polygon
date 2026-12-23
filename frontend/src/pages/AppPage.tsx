@@ -1,4 +1,4 @@
-import { DatabasePanel } from "./DatabasePanel";
+import { lazyPage } from "../lazyPage";
 import { appDatabases } from "./appDatabases";
 import { AppStatus, lifecycle } from "./statusTone";
 import { ImageChoices, LaunchSettings } from "./AppSettings";
@@ -11,7 +11,7 @@ import { IconButton, ConfirmDialog, bytes, cpu, Copy, Value, DeleteAction, Secti
 import { useCabinetSession, useCabinetSessionActions } from "../session/useCabinetSession";
 import { AppResources, selectedResources } from "./AppResources";
 import type { Resources } from "../api/types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { errorText } from "../api/errors";
 import {
@@ -37,6 +37,7 @@ import { imageIsReady } from "./statusTone";
 type FollowUp = "reload" | "leave";
 
 const DATABASE_RETRY_MS = [1000, 2000, 4000, 8000];
+const DatabasePanel = lazyPage(() => import("./DatabasePanel").then(m => m.DatabasePanel));
 
 export function AppPage() {
   const { me } = useCabinetSession();
@@ -483,8 +484,10 @@ export function AppPage() {
           : <Retry message={databaseStatus.error} retry={() => setDatabaseRetry(value => value + 1)} />
       )}
       {current === "База данных" && databases.length > 0 && (
-        <DatabasePanel key={`${id}-${app.image_id}-${app.settings_version}-${app.runtime_status}`}
-          app={app} entries={databases} />
+        <Suspense fallback={<p role="status">Загружаем раздел базы данных…</p>}>
+          <DatabasePanel key={`${id}-${app.image_id}-${app.settings_version}-${app.runtime_status}`}
+            app={app} entries={databases} />
+        </Suspense>
       )}
 
       {current === "Журнал" && <Terminal logs={journal} error={logsError} clear={() => setLogs("")} />}

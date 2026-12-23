@@ -1,11 +1,12 @@
-import { BrowserRouter } from "react-router";
+import { createBrowserRouter, RouterProvider } from "react-router";
 import { cabinetRouter } from "./router";
 import { CabinetSessionProvider } from "./session/useCabinetSession";
 
+const router = createBrowserRouter([{
+  path: "*",
+  element: <CabinetSessionProvider>{cabinetRouter()}</CabinetSessionProvider>,
+}]);
+
 export function App() {
-  return (
-    <BrowserRouter>
-      <CabinetSessionProvider>{cabinetRouter()}</CabinetSessionProvider>
-    </BrowserRouter>
-  );
+  return <RouterProvider router={router} />;
 }

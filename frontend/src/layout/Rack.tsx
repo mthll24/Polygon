@@ -1,9 +1,10 @@
 import { bytes, cpu, Icon, Modal, Value } from "./Controls";
-import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router";
 import type { Me } from "../api/types";
 import { CabinetBot } from "../brand/CabinetBot";
 import { deleteSession } from "../api/resources";
+import { useConfirmDiscard } from "../admin/DraftProtection";
 import { cabinetPaths } from "../paths";
 import { useCabinetSessionActions } from "../session/useCabinetSession";
 
@@ -249,76 +250,6 @@ export function QuotaRack({ me }: { me: Me }) {
   );
 }
 
-const NAV_FILL_INSET_X = 4;
-
-function useNavFill(navRef: { current: HTMLElement | null }, watch: string): { x: number; w: number } | null {
-  const [box, setBox] = useState<{ x: number; w: number } | null>(null);
-
-  useLayoutEffect(() => {
-    const nav = navRef.current;
-    if (nav === null) {
-      return;
-    }
-    const measure = () => {
-      const active = nav.querySelector<HTMLElement>("a[aria-current='page']");
-      if (active === null) {
-        setBox((prev) => (prev === null ? prev : null));
-        return;
-      }
-      const next = {
-        x: active.offsetLeft + NAV_FILL_INSET_X,
-        w: Math.max(0, active.offsetWidth - NAV_FILL_INSET_X * 2),
-      };
-      setBox((prev) => (prev !== null && prev.x === next.x && prev.w === next.w ? prev : next));
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") {
-      return;
-    }
-    const observer = new ResizeObserver(measure);
-    observer.observe(nav);
-    return () => observer.disconnect();
-  }, [navRef, watch]);
-
-  return box;
-}
-
-export function SlidingTabs({
-  label,
-  className,
-  children,
-}: {
-  label: string;
-  className?: string;
-  children: ReactNode;
-}) {
-  const location = useLocation();
-  const navRef = useRef<HTMLElement>(null);
-  const box = useNavFill(navRef, location.pathname);
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => setReady(true));
-    return () => cancelAnimationFrame(frame);
-  }, []);
-
-  const style = box === null ? undefined : { transform: `translateX(${box.x}px) scaleX(${box.w / 100})` };
-  return (
-    <nav
-      className={className === undefined ? "tabs sliding-tabs" : `tabs sliding-tabs ${className}`}
-      aria-label={label}
-      ref={navRef}
-    >
-      <span
-        className={ready ? "nav-fill is-ready" : "nav-fill"}
-        style={style}
-        data-on={box === null ? "no" : "yes"}
-        aria-hidden="true"
-      />
-      {children}
-    </nav>
-  );
-}
 
 const cabinetIconPaths = {
   images: "M12 3 21 8v8l-9 5-9-5V8l9-5Zm0 10v8m-9-13 9 5 9-5M7.5 5.5l9 5",
@@ -348,10 +279,33 @@ function CabinetIcon({ name }: { name: keyof typeof cabinetIconPaths }) {
 export function CabinetRail({ me, isAdmin }: { me: Me; isAdmin: boolean }) {
   const { pathname } = useLocation();
   const [profile, setProfile] = useState(false);
+  const storageKey = "polygon:rail:collapsed:" + me.username;
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(storageKey) === "true";
+    } catch {
+      return false;
+    }
+  });
   const onAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
   const { clear } = useCabinetSessionActions();
+  const confirmDiscard = useConfirmDiscard();
 
-  async function onLogout(): Promise<void> {
+  function toggleRail() {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      localStorage.setItem(storageKey, String(next));
+    } catch {
+      // Если браузер запрещает хранение, выбор действует до перезагрузки.
+    }
+  }
+
+  function onLogout() {
+    confirmDiscard({ label: "Сбросить и выйти", run: () => void endSession() });
+  }
+
+  async function endSession(): Promise<void> {
     try {
       await deleteSession();
     } finally {
@@ -360,14 +314,16 @@ export function CabinetRail({ me, isAdmin }: { me: Me; isAdmin: boolean }) {
   }
 
   return (
-    <header className="cabinet-rail">
+    <header className="cabinet-rail" data-collapsed={collapsed}>
       <CabinetBot />
-      <nav className="rail-nav" aria-label="Разделы">
+      <nav id="cabinet-sections" className="rail-nav" aria-label="Разделы">
         <NavLink className="rail-item" to={cabinetPaths.images} aria-label="Образы">
           <CabinetIcon name="images" />
+          <span className="rail-label">Образы</span>
         </NavLink>
-        <NavLink className="rail-item" to={cabinetPaths.apps} aria-label="Приложения">
+        <NavLink className="rail-item" to={cabinetPaths.apps} aria-label={onAdmin ? "Мои приложения" : "Приложения"}>
           <CabinetIcon name="apps" />
+          <span className="rail-label">{onAdmin ? "Мои приложения" : "Приложения"}</span>
         </NavLink>
         {isAdmin ? (
           <Link
@@ -377,29 +333,44 @@ export function CabinetRail({ me, isAdmin }: { me: Me; isAdmin: boolean }) {
             aria-current={onAdmin ? "page" : undefined}
           >
             <CabinetIcon name="admin" />
+            <span className="rail-label">Админка</span>
           </Link>
         ) : null}
       </nav>
-      <div className="rail-session">
-        <button className="rail-item rail-account" aria-label="Профиль" onClick={() => setProfile(true)}>
-          <CabinetIcon name="user" />
-          <span className="sr-only">{me.display_name}</span>
+      <div className="rail-footer">
+        <button
+          type="button"
+          className="rail-toggle"
+          aria-controls="cabinet-sections"
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? "Развернуть панель" : "Свернуть панель"}
+          onClick={toggleRail}
+        >
+          <span key={String(collapsed)}>{collapsed ? ">" : "Свернуть"}</span>
         </button>
-        {profile && (
-          <Modal title="Мой профиль" close={() => setProfile(false)}>
-            <dl className="facts">
-              <div><dt>Имя</dt><dd>{me.display_name}</dd></div>
-              <div><dt>Логин</dt><dd><Value label="логин" value={me.username} /></dd></div>
-              <div><dt>Роль</dt><dd>{me.is_admin ? "Администратор" : "Пользователь"}</dd></div>
-              <div><dt>На приложение</dt><dd>{cpu(me.quota.limits.cpu_millicores_per_app)} · {bytes(me.quota.limits.memory_bytes_per_app)}</dd></div>
-              <div><dt>Общая квота</dt><dd>{cpu(me.quota.limits.cpu_millicores_total)} · {bytes(me.quota.limits.memory_bytes_total)}</dd></div>
-            </dl>
-            <button type="button" className="btn mobile-profile-logout" onClick={() => void onLogout()}>Выйти</button>
-          </Modal>
-        )}
-        <button type="button" className="rail-item" aria-label="Выйти" onClick={() => void onLogout()}>
-          <CabinetIcon name="logout" />
-        </button>
+        <div className="rail-session">
+          <button className="rail-item rail-account" aria-label="Профиль" onClick={() => setProfile(true)}>
+            <CabinetIcon name="user" />
+            <span className="rail-label">Профиль</span>
+            <span className="sr-only">{me.display_name}</span>
+          </button>
+          {profile && (
+            <Modal title="Мой профиль" close={() => setProfile(false)}>
+              <dl className="facts">
+                <div><dt>Имя</dt><dd>{me.display_name}</dd></div>
+                <div><dt>Логин</dt><dd><Value label="логин" value={me.username} /></dd></div>
+                <div><dt>Роль</dt><dd>{me.is_admin ? "Администратор" : "Пользователь"}</dd></div>
+                <div><dt>На приложение</dt><dd>{cpu(me.quota.limits.cpu_millicores_per_app)} · {bytes(me.quota.limits.memory_bytes_per_app)}</dd></div>
+                <div><dt>Общая квота</dt><dd>{cpu(me.quota.limits.cpu_millicores_total)} · {bytes(me.quota.limits.memory_bytes_total)}</dd></div>
+              </dl>
+              <button type="button" className="btn mobile-profile-logout" onClick={() => void onLogout()}>Выйти</button>
+            </Modal>
+          )}
+          <button type="button" className="rail-item" aria-label="Выйти" onClick={() => void onLogout()}>
+            <CabinetIcon name="logout" />
+            <span className="rail-label">Выйти</span>
+          </button>
+        </div>
       </div>
     </header>
   );

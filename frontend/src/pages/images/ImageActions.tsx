@@ -55,25 +55,31 @@ export function ImageActions({ image, busy, failed, onDelete, refresh }: {
     const usage = 'Используется в ' + count + (count % 10 === 1 && count % 100 !== 11 ? ' приложении' : ' приложениях');
     return (
       <>
-        <IconButton
+        {owner_username ? (
+          <button className="btn" aria-haspopup="dialog" aria-label={"Связи образа " + name + " · " + count}
+            disabled={busy} onClick={() => setOpen(true)}>Связи · {count}</button>
+        ) : <IconButton
           code="DEL"
           warning
           label={"Показать зависимости образа " + name}
           tooltip={usage}
           aria-haspopup="dialog"
           onClick={() => setOpen(true)}
-        />
+        />}
         {open && (
           <Modal title="Связанные приложения" close={close}>
             <p className="image-filename">Образ «{name}» используется в следующих приложениях.</p>
             <ul>
               {used_by.map((app) => (
                 <li key={app.id}>
-                  {owner_username ? app.slug : <Link className="addr" to={cabinetAppPath(app.id) + "?tab=settings#replace-image"}>{app.slug}</Link>}
+                  <Link className="addr" onClick={close} to={owner_username
+                    ? "/admin/apps?app=" + encodeURIComponent(app.id)
+                    : cabinetAppPath(app.id) + "?tab=settings#replace-image"}>{app.slug}</Link>
                 </li>
               ))}
             </ul>
-            <p>Чтобы удалить образ, замените его в этих приложениях или удалите их. Остановленные приложения тоже сохраняют связь с образом.</p>
+            <p>{owner_username ? "Попросите владельца заменить образ в настройках связанных приложений." :
+              "Чтобы удалить образ, замените его в этих приложениях или удалите их."} Остановленные приложения тоже сохраняют связь с образом.</p>
             <button className="btn" onClick={() => { close(); refresh(); }}>Обновить список</button>
           </Modal>
         )}

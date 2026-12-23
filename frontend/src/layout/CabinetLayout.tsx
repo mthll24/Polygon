@@ -20,7 +20,7 @@ export function CabinetLayout({ children }: { children: ReactNode }) {
   return (
     <CabinetBotProvider>
       <main className="shell app-frame">
-        <CabinetRail me={session.me} isAdmin={session.isAdmin} />
+        <CabinetRail key={session.me.username} me={session.me} isAdmin={session.isAdmin} />
         <div className="cabinet-body">
           {admin ? <AdminNav /> : <QuotaRack me={session.me} />}
           <div className="cabinet-content">{children}</div>

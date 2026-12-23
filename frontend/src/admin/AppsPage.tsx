@@ -1,4 +1,4 @@
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { Sections, DeleteAction, Empty, Copy, Retry } from "../layout/Controls";
 import { AppStatus, lifecycle } from "../pages/statusTone";
 import { ImageActions, ImageState } from "../pages/images/ImageActions";
@@ -25,8 +25,18 @@ export function AppsPage() {
   const [failedStop, setFailedStop] = useState("");
   const [failedAppDelete, setFailedAppDelete] = useState("");
   const [stoppingId, setStoppingId] = useState<string | null>(null);
-  const [tab, setTab] = useState("Приложения");
-  const [search, setSearch] = useState("");
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("view") === "images" ? "Образы" : "Приложения";
+  const search = params.get("q") ?? "";
+  const selectedApp = params.get("app");
+  const status = params.get("status") ?? "";
+  function update(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    next.delete("app");
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+  }
   const [deletingAppId, setDeletingAppId] = useState<string | null>(null);
 
   async function reloadApps(): Promise<void> {
@@ -107,7 +117,14 @@ export function AppsPage() {
   }
 
   const q = search.trim().toLowerCase();
-  const rows = apps?.filter((a) => (a.slug + " " + a.owner_username).toLowerCase().includes(q));
+  const matches = apps?.filter(a => (a.slug + " " + a.owner_username).toLowerCase().includes(q));
+  const rows = matches?.filter(a => {
+    if (selectedApp) return a.id === selectedApp;
+    const state = lifecycle(a).status;
+    if (status === "changing") return ["starting", "stopping", "pending"].includes(state);
+    return !status || state === status;
+  });
+  const failed = matches?.filter(a => lifecycle(a).status === "failed").length ?? 0;
   const files = images?.filter((i) =>
     (i.id + " " + (i.filename ?? "") + " " + i.owner_username).toLowerCase().includes(q),
   );
@@ -122,18 +139,33 @@ export function AppsPage() {
   return (
     <section className="page" aria-label="Приложения и образы">
       <h1 tabIndex={-1} data-image-heading>Приложения и образы</h1>
-      <div className="toolbar">
+      <div className="toolbar fleet-filters">
         <Sections current={tab} select={(next) => {
-          setTab(next);
+          update("view", next === "Образы" ? "images" : "");
           if (next === "Образы") void reloadImages();
         }} items={["Приложения", "Образы"]} />
+        {tab === "Приложения" && !selectedApp && (
+          <select aria-label="Состояние приложения" value={status} onChange={e => update("status", e.target.value)}>
+            <option value="">Все состояния</option>
+            <option value="failed">Ошибки · {failed}</option>
+            <option value="running">Работают</option>
+            <option value="stopped">Остановлены</option>
+            <option value="changing">В процессе</option>
+          </select>
+        )}
+        {selectedApp && <button className="btn" onClick={() => setParams({})}>Все приложения</button>}
         <input
           type="search"
           aria-label="Поиск по владельцу или названию"
           placeholder="Владелец или название"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => update("q", e.target.value)}
         />
+        {(search || (tab === "Приложения" && status)) && (
+          <button className="btn" onClick={() => setParams(tab === "Образы" ? { view: "images" } : {}, { replace: true })}>
+            Сбросить
+          </button>
+        )}
       </div>
       {tab === "Приложения" ? (
         <section className="sheet" aria-label="Приложения">
@@ -217,7 +249,7 @@ export function AppsPage() {
                   {files.map((i) => (
                     <tr key={i.id} data-image-row={i.id}>
                       <td>
-                        {i.filename || i.id.slice(0, 8)} <Copy label="ID образа" value={i.id} />
+                        {i.filename || i.id.slice(0, 8)} <Copy label={"ID образа " + (i.filename || i.id) + " · " + i.owner_username} value={i.id} />
                       </td>
                       <td data-label="Владелец">{owner(i.owner_username, i.owner_id)}</td>
                       <td data-label="Состояние">
@@ -226,7 +258,7 @@ export function AppsPage() {
                       <td data-label="Digest">
                         {i.digest ? (
                           <>
-                            {i.digest.slice(0, 15)}… <Copy label="digest" value={i.digest} />
+                            {i.digest.slice(0, 15)}… <Copy label={"digest " + (i.filename || i.id) + " · " + i.owner_username} value={i.digest} />
                           </>
                         ) : (
                           "—"

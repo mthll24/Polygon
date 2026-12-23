@@ -1,4 +1,4 @@
-import { IconButton, Modal, cpu, bytes } from "../layout/Controls";
+import { DialogCancel, IconButton, Modal, cpu, bytes } from "../layout/Controls";
 import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { counted, RackButton, RackHeading } from "../layout/Rack";
@@ -19,6 +19,7 @@ import {
   type QuotaProfile,
 } from "./adminApi";
 import { bytesToMegabyteInput, megabytesToBytes, positiveInt } from "./numbers";
+import { useDraftProtection } from "./DraftProtection";
 
 const NUMBER_MESSAGE = "Число должно быть больше нуля";
 const NAME_MESSAGE = "Укажите имя профиля";
@@ -85,6 +86,17 @@ export function QuotasPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [editor, setEditor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const editing = items?.find(profile => profile.id === editor);
+  const baseline = editing && draftFromProfile(editing);
+  const dirty = editor === "new"
+    ? !!name || QUOTA_FIELDS.some(field => !!createDraft[field])
+    : !!editing && !!baseline && QUOTA_FIELDS.some(field => drafts[editing.id]?.[field] !== baseline[field]);
+  const confirmDiscard = useDraftProtection(dirty ? "Правки профиля квот будут потеряны." : "");
+  function closeEditor() {
+    setEditor(null);
+    setNotice(null);
+  }
+  const requestDiscard = dirty ? () => confirmDiscard({ label: "Сбросить и закрыть", run: closeEditor }) : undefined;
 
   async function loadList(): Promise<void> {
     const seq = listSeq.current + 1;
@@ -309,10 +321,8 @@ export function QuotasPage() {
                     side
                     title={profile.name}
                     busy={busy}
-                    close={() => {
-                      setEditor(null);
-                      setNotice(null);
-                    }}
+                    close={closeEditor}
+                    requestDiscard={requestDiscard}
                   >
                     {notice && (
                       <p className="notice" role="alert">
@@ -330,6 +340,7 @@ export function QuotasPage() {
                                 <input
                                   type="text"
                                   aria-label={`${profile.name}: ${QUOTA_LABELS[field]}`}
+                                  disabled={busy}
                                   value={draft[field]}
                                   onChange={(event) => setRowField(profile.id, field, event.target.value)}
                                   inputMode="numeric"
@@ -357,7 +368,7 @@ export function QuotasPage() {
                       </p>
                     )}
                     <div className="row-actions dialog-actions">
-                      <RackButton code="×" disabled={busy} onClick={() => { setEditor(null); setNotice(null); }}>Отмена</RackButton>
+                      <DialogCancel disabled={busy} />
                       <RackButton
                         code="SAVE"
                         variant="primary"
@@ -367,10 +378,11 @@ export function QuotasPage() {
                         Сохранить
                       </RackButton>
                       {profile.is_default ? null : (
-                        <small className="meta">Этот профиль будет назначаться новым пользователям при первом входе.</small>
+                        <small className="meta">{dirty ? "Сначала сохраните изменения." :
+                          "Этот профиль будет назначаться новым пользователям при первом входе."}</small>
                       )}
                       {profile.is_default ? null : (
-                        <RackButton code="DEF" disabled={busy} onClick={() => void onMakeDefault(profile.id)}>
+                        <RackButton code="DEF" disabled={busy || dirty} onClick={() => void onMakeDefault(profile.id)}>
                           Сделать профилем по умолчанию
                         </RackButton>
                       )}
@@ -387,10 +399,8 @@ export function QuotasPage() {
           side
           title="Новый профиль"
           busy={busy}
-          close={() => {
-            setEditor(null);
-            setNotice(null);
-          }}
+          close={closeEditor}
+          requestDiscard={requestDiscard}
         >
           {notice && <p role="alert">{notice}</p>}
           <form className="stack" aria-label="Новый профиль" onSubmit={(event) => void onCreate(event)}>
@@ -430,6 +440,9 @@ export function QuotasPage() {
                             spellCheck={false}
                           />
                         </label>
+                        {quotaEquivalent(field, createDraft[field]) && (
+                          <small className="meta">{quotaEquivalent(field, createDraft[field])}</small>
+                        )}
                         {createErrors[field] !== undefined ? (
                           <p className="error-text">{createErrors[field]}</p>
                         ) : null}
@@ -441,6 +454,7 @@ export function QuotasPage() {
             </div>
             <div className="card-section">
               <div className="panel-actions">
+                <DialogCancel disabled={busy} />
                 <RackButton code="+" variant="primary" type="submit" disabled={busy}>
                   {busy ? "Создание…" : "Создать"}
                 </RackButton>
@@ -453,12 +467,12 @@ export function QuotasPage() {
   );
 }
 
-function quotaEquivalent(field: string, value: string): string {
+function quotaEquivalent(field: QuotaField, value: string): string {
   if (!/^\d+$/.test(value)) return "";
   const amount = Number(value);
   if (field.includes("cpu")) return cpu(amount);
-  if (field.endsWith("_bytes") || field.includes("_bytes_")) {
-    return (amount / (1024 ** 3)).toLocaleString("ru-RU", { maximumFractionDigits: 3 }) + " ГиБ";
+  if (isQuotaByteField(field)) {
+    return (amount / 1024).toLocaleString("ru-RU", { maximumFractionDigits: 3 }) + " ГиБ";
   }
   return "";
 }

@@ -1,13 +1,15 @@
 import type { ReactElement, ReactNode } from "react";
 import { Navigate, Route } from "react-router";
+import { lazyPage } from "../lazyPage";
 import { AdminGate } from "./AdminGate";
-import { AppsPage } from "./AppsPage";
-import { AuditPage } from "./AuditPage";
-import { PromptsPage } from "./PromptsPage";
-import { FoldersPage } from "./FoldersPage";
-import { QuotasPage } from "./QuotasPage";
-import { UserCardPage } from "./UserCardPage";
-import { UsersPage } from "./UsersPage";
+
+const AppsPage = lazyPage(() => import("./AppsPage").then(m => m.AppsPage));
+const AuditPage = lazyPage(() => import("./AuditPage").then(m => m.AuditPage));
+const PromptsPage = lazyPage(() => import("./PromptsPage").then(m => m.PromptsPage));
+const FoldersPage = lazyPage(() => import("./FoldersPage").then(m => m.FoldersPage));
+const QuotasPage = lazyPage(() => import("./QuotasPage").then(m => m.QuotasPage));
+const UserCardPage = lazyPage(() => import("./UserCardPage").then(m => m.UserCardPage));
+const UsersPage = lazyPage(() => import("./UsersPage").then(m => m.UsersPage));
 
 function gated(page: ReactNode): ReactElement {
   return <AdminGate>{page}</AdminGate>;

@@ -16,7 +16,7 @@ from app.config import load_settings
 from app.db import bound_session, db_now
 from app.images.archive import ERROR_MESSAGES, ArchiveError, inspect_archive
 from app.images.models import Image
-from app.images.paths import prepare_skopeo_tmp, upload_path
+from app.images.paths import prepare_skopeo_tmp, remove_upload, upload_path
 from app.images.schemas import (
     DELETE_FAILED_MESSAGE,
     PUBLISH_FAILED_MESSAGE,
@@ -216,6 +216,7 @@ def _max_image_bytes(db: Session, image: Image) -> int | None:
 
 def _reject(db: Session, job: Job, image: Image, code: str, message: str) -> None:
     _check_publish(db, image, lock=True)
+    remove_upload(image.id)
     now = db_now(db)
     image.status = "rejected"
     image.error_code = code

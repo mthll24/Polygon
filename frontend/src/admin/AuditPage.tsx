@@ -113,7 +113,7 @@ export function AuditPage() {
     <section className="page" aria-label="Журнал">
       <h1>Журнал действий</h1>
       <form
-        className="toolbar"
+        className="toolbar audit-filters"
         onSubmit={(e) => {
           e.preventDefault();
           apply(e.currentTarget);
@@ -130,7 +130,7 @@ export function AuditPage() {
         <label>
           Дата окончания <input type="date" name="until" />
         </label>
-        <input type="search" placeholder="Логин пользователя" aria-label="Логин пользователя" name="actor" />
+        <label>Кто выполнил <input type="search" placeholder="Логин" name="actor" /></label>
         <select name="event" aria-label="Тип события">
           <option value="">Все события</option>
           {Object.entries(actions).map(([key, value]) => (
@@ -161,7 +161,16 @@ export function AuditPage() {
                   <small>{describe(item)}</small>
                 </span>
               </summary>
-              <pre>{JSON.stringify({ ...item, details: redactDetails(item.details) }, null, 2)}</pre>
+              <div className="event-details">
+                <dl className="facts">
+                  <div><dt>Кто выполнил</dt><dd>{item.actor_username || "Система"}</dd></div>
+                  <div><dt>Объект и изменения</dt><dd>{describe(item) || item.object_id || "—"}</dd></div>
+                </dl>
+                <details>
+                  <summary>Технические данные (JSON)</summary>
+                  <pre>{JSON.stringify({ ...item, details: redactDetails(item.details) }, null, 2)}</pre>
+                </details>
+              </div>
             </details>
           ))}
           <div className="pagination">

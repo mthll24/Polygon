@@ -558,8 +558,10 @@ def test_s03_reject_archive(api: ApiWorld) -> None:
         assert isinstance(payload["error_message"], str) and payload["error_message"] != ""
         publish = jobs_for(api.engine, UUID(image_id), "image.publish")
         assert publish[-1].status == "succeeded"
-        assert (api.uploads / image_id).is_file()
+        assert not (api.uploads / image_id).exists()
         assert any(row.object_id == UUID(image_id) for row in audits(api.engine, "image.rejected"))
+    used = request(api, "GET", "/api/me", cookie=cookie, header=None).json()["quota"]["used"]
+    assert (used["images"], used["image_bytes"]) == (0, 0)
     commands = read_log(api.skopeo_log)
     assert not any(len(argv) > 1 and argv[1] == "copy" for argv in commands)
     names = {path.name for path in api.uploads.iterdir()}

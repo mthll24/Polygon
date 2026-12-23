@@ -7,7 +7,9 @@ from datetime import datetime
 
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, String, Text, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.sql import ColumnElement
 from sqlalchemy.types import JSON
 
 from app.auth.models import Base
@@ -75,3 +77,13 @@ class Image(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    @hybrid_property
+    def archive_rejected(self) -> bool:
+        """Код есть только у отказов проверки архива, но не у сбоев публикации."""
+        return self.status == "rejected" and self.error_code is not None
+
+    @archive_rejected.inplace.expression
+    @classmethod
+    def _archive_rejected(cls) -> ColumnElement[bool]:
+        return (cls.status == "rejected") & cls.error_code.is_not(None)

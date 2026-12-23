@@ -15,7 +15,7 @@ from app.auth.models import User
 from app.auth.sessions import resolve
 from app.db import bound_session, current_session, db_now, is_postgresql
 from app.images.models import Image
-from app.images.paths import upload_path
+from app.images.paths import remove_upload, upload_path
 from app.images.schemas import (
     CONFLICT_MESSAGE,
     FORBIDDEN_MESSAGE,
@@ -60,7 +60,9 @@ def create_image(
         if size_bytes > int(limits["max_image_bytes"]):
             raise ImageFailed(413, "upload_too_large", UPLOAD_TOO_LARGE_MESSAGE)
         owned = db.scalar(
-            select(func.count()).select_from(Image).where(Image.owner_id == user.id)
+            select(func.count()).select_from(Image).where(
+                Image.owner_id == user.id, ~Image.archive_rejected
+            )
         )
         if int(owned or 0) >= int(limits["max_images"]):
             raise ImageFailed(409, "quota_exceeded", QUOTA_MESSAGE)
@@ -191,14 +193,9 @@ def request_delete(session_id: UUID | None, image_id: UUID, *, admin: bool) -> U
         action = "admin.image_deleted" if admin else "image.deleted"
         now = db_now(db)
         # PATCH перепроверяет состояние под этой же блокировкой после чтения тела.
-        # У незавершённой загрузки нет ни публикации, ни тега в реестре.
-        if row.status == "uploading":
-            try:
-                upload_path(row.id).unlink(missing_ok=True)
-            except OSError:
-                # Повтор удаления локального файла выполнит воркер.
-                pass
-            else:
+        # У незавершённой загрузки и уведомления об отказе нет тега в реестре.
+        if row.status == "uploading" or row.archive_rejected:
+            if remove_upload(row.id):
                 db.delete(row)
                 audit.record(
                     db, actor_id=actor.user_id, action=action, object_type="image",
@@ -206,6 +203,9 @@ def request_delete(session_id: UUID | None, image_id: UUID, *, admin: bool) -> U
                 )
                 db.commit()
                 return image_id
+            if row.archive_rejected:
+                # Сохранить причину и не возвращать запись в квоту до повторной очистки.
+                raise ImageFailed(409, "conflict", "Не удалось убрать сообщение. Повторите позже.")
         # Рабочую задачу остановит сам издатель. Ожидающую можно снять немедленно.
         db.execute(
             update(Job).where(

@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import UUID
 
 from app.config import load_settings
+from app.events import event
 
 
 def uploads_root() -> Path:
@@ -18,6 +19,16 @@ def upload_path(image_id: UUID) -> Path:
     """Файл ``UPLOADS_ROOT/<id>`` без расширения."""
 
     return uploads_root() / str(image_id)
+
+
+def remove_upload(image_id: UUID) -> bool:
+    """При ошибке повторную очистку выполнит уборщик."""
+    try:
+        upload_path(image_id).unlink(missing_ok=True)
+    except OSError as exc:
+        event("image.cleanup_failed", error=exc, image_id=str(image_id))
+        return False
+    return True
 
 
 def skopeo_tmp() -> Path:

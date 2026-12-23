@@ -1,5 +1,4 @@
 .image-prompts {
-  container: prompts / inline-size;
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
 }
@@ -118,17 +117,18 @@ html[data-theme="frosted"] .image-prompts .prompt-action:focus-visible {
   .prompt-action[aria-disabled=false]:not(:focus-visible):active .prompt-copy { transform: scale(.97); }
 }
 
-@container prompts (max-width: 1440px) {
+/* Порог учитывает развёрнутую панель, отступ и границы блока. */
+@container cabinet (max-width: 1574px) {
   .prompt-copy { width: 36px; }
   .prompt-copy > span:last-child { display: none; }
   .prompt-intro, .prompt-action { padding: 18px; gap: 12px; }
 }
-@container prompts (max-width: 1090px) {
+@container cabinet (max-width: 1260px) {
   .prompt-intro { grid-column: 1 / -1; }
   .prompt-action { grid-column: span 3; border-top: var(--line); }
   .prompt-intro + .prompt-action::before { content: none; }
 }
-@container prompts (max-width: 700px) {
+@container cabinet (max-width: 834px) {
   .prompt-intro, .prompt-action { grid-column: 1 / -1; padding: 14px 16px; }
   .prompt-action::before { content: none; }
   .prompt-intro > svg, .prompt-action > svg { width: 21px; height: 21px; }

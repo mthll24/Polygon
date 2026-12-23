@@ -14,6 +14,7 @@ from tests.test_runtime import (
     create,
     postgres_server,
     run_kind,
+    set_limits,
     world,
 )
 
@@ -153,6 +154,30 @@ def test_no_escalation_or_custom_sources(world, network):
     assert call(world, "GET", "/api/apps").json() == []
 
 
+def test_preview_matches_stop_queue_for_multiple_apps(world, network):
+    key = registry(world)
+    assert assign(world, key, "rw").status_code == 200
+    image = add_image(world, world.member_id)
+    set_limits(world, world.member_id, max_apps=4, max_running_apps=4)
+    for name in ("reports", "billing", "idle"):
+        response = create(world, image, name, shared_folders=[link(key, mode="rw")])
+        assert response.status_code == 201
+        if name != "idle":
+            url = "/api/apps/" + response.json()["id"]
+            assert call(world, "POST", url + "/start").status_code == 200
+    grant = f"/api/admin/users/{world.member_id}/shared-folders/{key}"
+    preview = call(world, "GET", grant + "/impact?mode=none", who="admin").json()
+    assert preview["stopping"] == ["billing", "reports"]
+    saved = call(
+        world,
+        "PUT",
+        grant,
+        who="admin",
+        body={"mode": "none", "previous": "rw", "expected_stopping": preview["stopping"]},
+    )
+    assert saved.json()["stopping"] == preview["stopping"]
+
+
 def test_bind_modes_stop_and_detach(world, network):
     image = add_image(world, world.member_id)
     key = registry(world)
@@ -177,6 +202,35 @@ def test_bind_modes_stop_and_detach(world, network):
         ("/mnt/network/out", "/shared/output", False),
     ]
     assert all(x["BindOptions"]["NonRecursive"] for x in args["mounts"])
+    links = f"{REGISTRY}/{key}/dependencies"
+    assert call(world, "GET", links).status_code == 403
+    linked = call(world, "GET", links, who="admin").json()
+    assert linked["users"][0]["id"] == str(world.member_id)
+    assert linked["apps"][0]["id"] == result.json()["id"]
+    grants = f"/api/admin/users/{world.member_id}/shared-folders"
+    impact = f"{grants}/{other}/impact?mode=ro"
+    assert call(world, "GET", impact).status_code == 403
+    assert call(world, "GET", impact, who="admin").json() == {
+        "previous": "rw",
+        "stopping": [result.json()["slug"]],
+    }
+    assert (
+        call(world, "GET", f"{grants}/{key}/impact?mode=ro", who="admin").json()["stopping"] == []
+    )
+    assert call(world, "GET", f"{grants}/{key}/impact?mode=none", who="admin").json()[
+        "stopping"
+    ] == [result.json()["slug"]]
+    assert (
+        call(
+            world,
+            "PUT",
+            f"{grants}/{other}",
+            who="admin",
+            body={"mode": "ro", "previous": "rw", "expected_stopping": []},
+        ).status_code
+        == 409
+    )
+    assert run_kind(world, ("app.stop",), "app.stop") is None
     assert assign(world, key, "ro", "rw").json()["stopping"] == []
     assert assign(world, other, "ro", "rw").json()["stopping"] == [result.json()["slug"]]
     with bound_session() as db:

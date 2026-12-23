@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from uuid import UUID
+from itertools import batched
 
 from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from app import audit
 from app.images.models import Image
-from app.images.paths import upload_path
-from app.images.schemas import DELETE_FAILED_MESSAGE, STALE_PROCESS_MESSAGE, STALE_UPLOAD_MESSAGE
+from app.images.paths import remove_upload, uploads_root
+from app.images.schemas import (
+    DELETE_FAILED_MESSAGE,
+    STALE_PROCESS_MESSAGE,
+    STALE_UPLOAD_MESSAGE,
+    parse_uuid,
+)
 from app.jobs import ACTIVE_STATUSES, KIND_IMAGE_DELETE, KIND_IMAGE_PUBLISH, MAX_ATTEMPTS
 from app.quotas.models import Job
 
@@ -26,6 +31,7 @@ def expire_stale_images(db: Session, now: datetime) -> None:
     _recover_jobs(db, moment)
     _expire_uploads(db, moment)
     _expire_processing(db, moment)
+    _clean_rejected_archives(db)
     active_delete = exists().where(
         Job.kind == KIND_IMAGE_DELETE, Job.object_id == Image.id, Job.status.in_(ACTIVE_STATUSES)
     )
@@ -68,7 +74,7 @@ def _expire_uploads(db: Session, now: datetime) -> None:
         ).all()
     )
     for image in rows:
-        if not _remove_upload(image.id):
+        if not remove_upload(image.id):
             continue
         _reject(db, image, STALE_UPLOAD_MESSAGE, now)
 
@@ -95,13 +101,16 @@ def _expire_processing(db: Session, now: datetime) -> None:
         _reject(db, image, STALE_PROCESS_MESSAGE, now)
 
 
-def _remove_upload(image_id: UUID) -> bool:
-    path = upload_path(image_id)
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        return False
-    return True
+def _clean_rejected_archives(db: Session) -> None:
+    """Дочистить старые отказы и файлы, которые не удалось удалить при проверке."""
+    root = uploads_root()
+    if not root.name or not root.is_dir():
+        return
+    # Проверяем только оставшиеся файлы, а не всю историю отказов.
+    ids = (uid for path in root.iterdir() if (uid := parse_uuid(path.name)) is not None)
+    for batch in batched(ids, 500):
+        for image_id in db.scalars(select(Image.id).where(Image.id.in_(batch), Image.archive_rejected)):
+            remove_upload(image_id)
 
 
 def _reject(db: Session, image: Image, message: str, now: datetime) -> None:
