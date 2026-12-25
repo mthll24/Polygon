@@ -1,0 +1,32 @@
+.tls-editor, .tls-summary {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  border-top: var(--line);
+  padding-top: 16px;
+  overflow-wrap: anywhere;
+}
+.app-settings .tls-editor .section-head { margin: 0; flex-wrap: wrap; gap: 8px; }
+.tls-editor h3, .tls-summary p, .tls-summary h2 { margin: 0; }
+.tls-summary { margin-top: 20px; padding-bottom: 16px; }
+.tls-summary .meta { margin-left: 4px; }
+.tls-editor small, .tls-summary small { display: block; color: var(--text-secondary); line-height: 1.5; }
+.tls-editor [role="alert"], .tls-summary [role="alert"] { color: var(--danger, #bf4836); }
+.tls-editor select { width: 100%; min-width: 0; }
+.tls-item {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  border-top: var(--line);
+  padding-top: 12px;
+  font-size: 14px;
+}
+.tls-item small { margin-top: 3px; }
+.tls-item summary { color: var(--accent-signal); cursor: pointer; font-size: 13px; margin-top: 6px; }
+.tls-item code { display: block; margin-block: 6px; user-select: all; }
+.tls-editor code { font: 12px/1.6 "JetBrains Mono", monospace; }
+.tls-target code { user-select: all; }
+@media (max-width: 460px) {
+  .tls-item { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+}

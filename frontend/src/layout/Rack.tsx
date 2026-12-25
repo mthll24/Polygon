@@ -5,6 +5,7 @@ import type { Me } from "../api/types";
 import { CabinetBot } from "../brand/CabinetBot";
 import { deleteSession } from "../api/resources";
 import { useConfirmDiscard } from "../admin/DraftProtection";
+import { Notifications } from "../admin/analytics/Notifications";
 import { cabinetPaths } from "../paths";
 import { useCabinetSessionActions } from "../session/useCabinetSession";
 
@@ -333,6 +334,7 @@ export function CabinetRail({ me, isAdmin }: { me: Me; isAdmin: boolean }) {
             aria-current={onAdmin ? "page" : undefined}
           >
             <CabinetIcon name="admin" />
+            <Notifications username={me.username} />
             <span className="rail-label">Админка</span>
           </Link>
         ) : null}

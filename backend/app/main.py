@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from threading import Event, Thread
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 
+from app.analytics.api import router as analytics_router
+from app.analytics.collector import watchdog
 from app.api.admin_gate import AdminGateMiddleware
 from app.api.admin_quotas import router as admin_router
 from app.api.apps import router as apps_router
@@ -34,7 +37,12 @@ settings: Settings = load_settings()
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     ensure_uploads_root()
     async with gateway.listen():
-        yield
+        stop = Event()
+        Thread(target=watchdog, args=(stop,), daemon=True, name="analytics-watchdog").start()
+        try:
+            yield
+        finally:
+            stop.set()
 
 
 app = FastAPI(
@@ -50,6 +58,7 @@ app.add_middleware(RequestLog)
 app.include_router(sessions_router)
 app.include_router(images_admin_router)
 app.include_router(apps_router)
+app.include_router(analytics_router)
 app.include_router(admin_router)
 app.include_router(prompts_router)
 app.include_router(folders_router)

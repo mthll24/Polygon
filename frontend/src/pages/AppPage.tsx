@@ -439,7 +439,7 @@ export function AppPage() {
       {current === "Настройки" && (
         <div className="app-settings">
           <LaunchSettings app={app} notice={settingsNotice}
-            disabled={busy || !!app.resources_pending || ["starting", "stopping"].includes(app.runtime_status)}
+            disabled={busy || !!app.resources_pending || app.tls?.state === "applying" || ["starting", "stopping"].includes(app.runtime_status)}
             onEdit={() => {
               setSettingsNotice("");
               setEditing(true);
@@ -447,7 +447,7 @@ export function AppPage() {
           {editing && <SettingsEditor app={app} close={()=>setEditing(false)} saved={(updated,recreate)=>{
             setEditing(false);
             setApp(updated);
-            setSettingsNotice(recreate?"Настройки сохранены. Пересоздание поставлено в очередь.":"Настройки сохранены");
+            setSettingsNotice(updated.tls?.state === "applying" ? "" : recreate?"Настройки сохранены. Пересоздание поставлено в очередь.":"Настройки сохранены");
             setLastActionAt(Date.now());
             setNow(Date.now());
             void load();

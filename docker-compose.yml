@@ -37,6 +37,13 @@ x-platform-env: &platform-env
   TARGET_ARCH: ${TARGET_ARCH}
   QUOTA_ENFORCEMENT: ${QUOTA_ENFORCEMENT}
   WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS}
+  PROBE_TIMEOUT_SECONDS: ${PROBE_TIMEOUT_SECONDS:-120}
+  NGINX_APP_MAX_BODY_SIZE: ${NGINX_APP_MAX_BODY_SIZE:-256m}
+  NGINX_PROXY_CONNECT_TIMEOUT_SECONDS: ${NGINX_PROXY_CONNECT_TIMEOUT_SECONDS:-600}
+  NGINX_PROXY_SEND_TIMEOUT_SECONDS: ${NGINX_PROXY_SEND_TIMEOUT_SECONDS:-600}
+  NGINX_PROXY_READ_TIMEOUT_SECONDS: ${NGINX_PROXY_READ_TIMEOUT_SECONDS:-3600}
+  NGINX_CLIENT_BODY_TIMEOUT_SECONDS: ${NGINX_CLIENT_BODY_TIMEOUT_SECONDS:-600}
+  NGINX_SEND_TIMEOUT_SECONDS: ${NGINX_SEND_TIMEOUT_SECONDS:-600}
   RESTART_MAX_FAILURES: ${RESTART_MAX_FAILURES}
   RESTART_WINDOW_SECONDS: ${RESTART_WINDOW_SECONDS}
 
@@ -162,6 +169,7 @@ services:
       - "${UPLOADS_ROOT}:${UPLOADS_ROOT}"
       - "${NGINX_APPS_DIR}:${NGINX_APPS_DIR}"
       - "/var/run/docker.sock:/var/run/docker.sock"
+      - polygon-metrics:/var/lib/polygon-metrics:ro
       - platform-run:/run/platform
       - "./nginx/app.conf.template:/nginx/app.conf.template:ro"
     networks:
@@ -193,6 +201,7 @@ services:
     volumes:
       - "${NGINX_APPS_DIR}:${NGINX_APPS_DIR}"
       - "./nginx/stopped.html:/usr/share/nginx/dump/stopped.html:ro"
+      - polygon-metrics:/var/lib/polygon-metrics
     networks:
       - platform
       - apps
@@ -216,3 +225,4 @@ volumes:
   postgres-data:
   registry-data:
   platform-run:
+  polygon-metrics:

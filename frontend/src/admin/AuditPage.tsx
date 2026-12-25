@@ -8,6 +8,18 @@ export const AUDIT_PAGE_SIZE = 50;
 import { Empty, Retry } from "../layout/Controls";
 
 const actions: Record<string, string> = {
+  "admin.rule_updated": "Изменение правила",
+  "attention.confirmed": "Подтверждение операции",
+  "attention.applied": "Операция применена",
+  "attention.failed": "Ошибка применения",
+  "attention.superseded": "Операция заменена",
+  "attention.assign": "Назначение ответственного",
+  "attention.release": "Снятие назначения",
+  "attention.snooze": "Уведомление отложено",
+  "attention.resume": "Уведомление возобновлено",
+  "app.resources_requested": "Изменение ресурсов приложения",
+  "app.resources_applied": "Результат изменения ресурсов",
+  "app.exited": "Аварийный выход приложения",
   "auth.login_succeeded": "Вход в кабинет",
   "auth.login_failed": "Ошибка входа",
   "auth.logout": "Выход из кабинета",
@@ -43,6 +55,8 @@ const actions: Record<string, string> = {
   "account.password_changed": "Смена пароля",
   "account.role_changed": "Изменение роли",
 };
+
+export {actions as auditActions};
 
 function describe(item: AuditEvent) {
   const d = redactDetails(item.details) as Record<string, unknown> | null;
@@ -155,7 +169,7 @@ export function AuditPage() {
             <details key={offset + i}>
               <summary>
                 <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString("ru-RU")}</time>
-                <strong>{item.actor_username || "Система"}</strong>
+                <strong>{item.actor_username || ((item.details as {deleted?:boolean}|null)?.deleted ? "Удалённый пользователь" : "Система")}</strong>
                 <span>
                   {actions[item.action] ?? item.action}
                   <small>{describe(item)}</small>

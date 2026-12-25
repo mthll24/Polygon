@@ -4,6 +4,8 @@ import re
 from pathlib import Path
 from uuid import UUID
 
+import pytest
+from app.config import AppHttpTimeouts, settings_from_mapping
 from app.nginx.body_limit import cabinet_client_max_body_size
 from app.nginx.errors import RoutingConfigError
 from app.nginx.render import render_app_config
@@ -21,7 +23,6 @@ _TEMPLATE_TEXT = """\
 server {
     __LISTEN_DIRECTIVE__
     server_name __SERVER_NAME__;
-    client_max_body_size 1m;
 __SSL_DIRECTIVES__
 __SERVER_EXTRA__
     location / {
@@ -45,11 +46,14 @@ _RUNNING_TLS_ON = """\
 server {
     listen 443 ssl;
     server_name notes.apps.example.test;
-    client_max_body_size 1m;
     ssl_certificate "/certs/tls.crt";
     ssl_certificate_key "/certs/tls.key";
+    client_max_body_size 256m;
+    set $polygon_id "3f1c2a90-4b6d-4e2a-8c11-0a9b8c7d6e5f";
+    set $polygon_stopped 0;
 
     location / {
+        js_header_filter telemetry.opened;
         set $dump_upstream app-3f1c2a90-4b6d-4e2a-8c11-0a9b8c7d6e5f:8080;
         proxy_pass http://$dump_upstream;
         proxy_http_version 1.1;
@@ -58,7 +62,11 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $dump_connection_upgrade;
+        proxy_connect_timeout 600s;
+        proxy_send_timeout 600s;
         proxy_read_timeout 3600s;
+        client_body_timeout 600s;
+        send_timeout 600s;
     }
 }
 """
@@ -67,8 +75,10 @@ _STOPPED_TLS_OFF = """\
 server {
     listen 80;
     server_name notes.apps.example.test;
-    client_max_body_size 1m;
 
+    client_max_body_size 256m;
+    set $polygon_id "3f1c2a90-4b6d-4e2a-8c11-0a9b8c7d6e5f";
+    set $polygon_stopped 1;
     error_page 503 @dump_stopped;
 
     location @dump_stopped {
@@ -161,7 +171,7 @@ def test_e6_01() -> None:
     assert text == _RUNNING_TLS_ON
     _assert_running_proxy(text, 8080)
     assert "server_name notes.apps.example.test;" in text
-    assert "client_max_body_size 1m;" in text
+    assert "client_max_body_size 256m;" in text
     assert "listen 443 ssl;" in text
     assert "$host" in text
     assert "$proxy_add_x_forwarded_for" in text
@@ -178,6 +188,64 @@ def test_e6_01() -> None:
 
     upper = _render(app_id=UUID("3F1C2A90-4B6D-4E2A-8C11-0A9B8C7D6E5F"))
     assert upper == text
+
+
+@pytest.mark.parametrize("value", [None, "", "  ", "4096", "128K", "200m", "1g"])
+def test_e6_12_app_body_size_from_environment(value) -> None:
+    env = {"DATABASE_URL": "test", "SESSION_SECRET": "test", "TLS_MODE": "off"}
+    if value is not None:
+        env["NGINX_APP_MAX_BODY_SIZE"] = value
+    size = settings_from_mapping(env).app_max_body_size
+    assert size == ((value or "").strip() or "256m")
+    for running in (True, False):
+        text = _render(max_body_size=size, running=running)
+        assert text.count("client_max_body_size") == 1
+        assert f"client_max_body_size {size};" in text
+
+
+@pytest.mark.parametrize(
+    "value", ["0", "0m", "-1", "1.5m", "2MB", "9" * 30, "8589934592g", "1m; return 200"]
+)
+def test_e6_12_invalid_app_body_size_is_rejected(value, capsys) -> None:
+    env = {"DATABASE_URL": "test", "SESSION_SECRET": "test", "TLS_MODE": "off"}
+    env["NGINX_APP_MAX_BODY_SIZE"] = value
+    with pytest.raises(SystemExit):
+        settings_from_mapping(env)
+    assert "NGINX_APP_MAX_BODY_SIZE" in capsys.readouterr().err
+
+
+def test_http_timeouts_from_environment() -> None:
+    env = {"DATABASE_URL": "test", "SESSION_SECRET": "test", "TLS_MODE": "off"}
+    assert settings_from_mapping(env).app_http_timeouts == AppHttpTimeouts()
+    env.update(
+        NGINX_PROXY_CONNECT_TIMEOUT_SECONDS="15",
+        NGINX_PROXY_SEND_TIMEOUT_SECONDS="65",
+        NGINX_PROXY_READ_TIMEOUT_SECONDS="725",
+        NGINX_CLIENT_BODY_TIMEOUT_SECONDS="120",
+        NGINX_SEND_TIMEOUT_SECONDS="180",
+    )
+    timeouts = settings_from_mapping(env).app_http_timeouts
+    for tls_mode in ("on", "off"):
+        text = _render(http_timeouts=timeouts, tls_mode=tls_mode)
+        assert [line.strip() for line in text.splitlines() if "_timeout " in line] == [
+            "proxy_connect_timeout 15s;",
+            "proxy_send_timeout 65s;",
+            "proxy_read_timeout 725s;",
+            "client_body_timeout 120s;",
+            "send_timeout 180s;",
+        ]
+        assert "_timeout " not in _render(http_timeouts=timeouts, tls_mode=tls_mode, running=False)
+    env["NGINX_PROXY_READ_TIMEOUT_SECONDS"] = " "
+    assert settings_from_mapping(env).app_http_timeouts.proxy_read_timeout == 3600
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "600s", "nan", "9" * 30, "1; return 200"])
+def test_invalid_http_timeout_is_rejected(value, capsys) -> None:
+    env = {"DATABASE_URL": "test", "SESSION_SECRET": "test", "TLS_MODE": "off"}
+    env["NGINX_PROXY_SEND_TIMEOUT_SECONDS"] = value
+    with pytest.raises(SystemExit):
+        settings_from_mapping(env)
+    assert "NGINX_PROXY_SEND_TIMEOUT_SECONDS" in capsys.readouterr().err
 
 
 def test_e6_02() -> None:
@@ -253,6 +321,12 @@ def test_e6_04() -> None:
 def test_e6_11() -> None:
     secret = "super-secret-password"
     rejected: list[dict[str, object]] = [
+        {"max_body_size": None},
+        {"max_body_size": "0"},
+        {"max_body_size": "1m; return 200"},
+        {"http_timeouts": None},
+        {"http_timeouts": AppHttpTimeouts(send_timeout=True)},
+        {"http_timeouts": AppHttpTimeouts(proxy_read_timeout="1; return 200")},
         {"app_id": "3f1c2a90-4b6d-4e2a-8c11-0a9b8c7d6e5f"},
         {"app_id": None},
         {"app_id": 1},

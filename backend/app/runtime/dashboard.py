@@ -14,7 +14,7 @@ from app.quotas.service import format_created_at
 from app.runtime.database_metadata import validate_databases
 from app.runtime.failure_text import visible_failure_message
 from app.runtime.folders import checked_mounts, replace_connections
-from app.runtime.models import AppSample
+from app.runtime.models import AppSample, AppTLS
 from app.runtime.service import (
     AppFailed,
     _app_id,
@@ -29,6 +29,8 @@ from app.runtime.service import (
     _validation,
     app_payload,
 )
+from app.runtime.tls_certificates import fingerprints, parse_pem, public, update_config
+from app.runtime.tls_profiles import check_conflicts
 
 # Seconds in the window and in each displayed bucket.
 WINDOWS = {"15m": (900, 10), "1h": (3600, 20), "24h": (86400, 300), "7d": (604800, 1800)}
@@ -115,6 +117,17 @@ def health_path(value: object) -> str | None:
     return value
 
 
+def preview_tls(session_id: UUID | None, app_id: str, payload: object) -> dict:
+    with bound_session() as db:
+        user, _ = _user(db, session_id)
+        app = _own_app(db, user, _app_id(app_id))
+        if not isinstance(payload, dict) or set(payload) != {"pem", "settings_version"}:
+            _validation("body")
+        if type(payload["settings_version"]) is not int or app.settings_version != payload["settings_version"]:
+            raise AppFailed(409, "conflict", "Настройки изменились. Обновите карточку.")
+    return {"certificates": public(parse_pem(payload["pem"]))}
+
+
 def configure(session_id: UUID | None, app_id: str, payload: object) -> dict:
     validators = {
         "container_port": _port,
@@ -125,7 +138,7 @@ def configure(session_id: UUID | None, app_id: str, payload: object) -> dict:
         "auto_restart": bool,
     }
     if not isinstance(payload, dict) or (
-        set(payload) - validators.keys() - {"restart_confirmed", "shared_folders"}
+        set(payload) - validators.keys() - {"restart_confirmed", "shared_folders", "tls"}
     ) != {"settings_version"}:
         _validation("body")
     with bound_session() as db:
@@ -150,7 +163,15 @@ def configure(session_id: UUID | None, app_id: str, payload: object) -> dict:
             _conflict()
         if "auto_restart" in payload and type(payload["auto_restart"]) is not bool:
             _validation("auto_restart")
+        tls = db.get(AppTLS, app.id)
+        if tls and tls.pending:
+            _conflict()
+        current = tls.config if tls else None
+        config = update_config(payload["tls"], current) if "tls" in payload else current
         changed = []
+        previous = {key: getattr(app, key) for key in validators}
+        if current != config:
+            changed.append("tls")
         for key, validate in validators.items():
             if key in payload:
                 value = validate(payload[key])
@@ -161,12 +182,14 @@ def configure(session_id: UUID | None, app_id: str, payload: object) -> dict:
             if app.desired_state != "stopped" or app.runtime_status == "running":
                 raise AppFailed(409, "folder_running", "Остановите приложение перед изменением подключений.")
             changed.append("shared_folders")
+        if config and ("env" in changed or "tls" in changed):
+            check_conflicts(config["profile"], {p["name"]: p["value"] for p in app.env})
         if not changed:
             return app_payload(app, user.username)
         if app.data_path.startswith("//") or ":" in app.data_path:
             _validation("data_path")
         restart = app.desired_state == "running" and bool(
-            set(changed) & {"container_port", "data_path", "env"}
+            set(changed) & {"container_port", "data_path", "env", "tls"}
         )
         if restart or "shared_folders" in changed or "data_path" in changed:
             checked_mounts(db, app)
@@ -177,6 +200,31 @@ def configure(session_id: UUID | None, app_id: str, payload: object) -> dict:
             app.restart_window_started_at = None
             enqueue_once("app.restart", app.id, _task(user.id, "owner"))
         app.settings_version += 1
+        if "tls" in changed or (restart and current):
+            if tls is None:
+                tls = AppTLS(app_id=app.id)
+                db.add(tls)
+            tls.error = None
+            # Keep the whole edit pending until the worker has verified the image.
+            if restart:
+                staged = {key: getattr(app, key) for key in changed if key in validators}
+                for key in staged:
+                    setattr(app, key, previous[key])
+                tls.pending = {"config": config, "values": staged, "version": app.settings_version}
+            else:
+                tls.config = config
+            audit.record(
+                db,
+                actor_id=user.id,
+                action="app.tls_updated",
+                object_type="app",
+                object_id=app.id,
+                details={
+                    "fingerprints": fingerprints(config),
+                    "previous": fingerprints(current),
+                    "result": "pending" if restart else "saved",
+                },
+            )
         app.updated_at = db_now(db)
         audit.record(
             db,

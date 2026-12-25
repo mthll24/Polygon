@@ -15,6 +15,7 @@ from app.db import bound_session, db_now
 from app.images.models import Image
 from app.quotas.effective import effective_limits
 from app.quotas.models import Job
+from app.runtime import tls_files, tls_launch
 from app.runtime.containers import (
     build_create_kwargs,
     container_name,
@@ -38,6 +39,7 @@ from app.runtime.paths import app_directory, remove_app_directory
 from app.runtime.probe import tcp_connector, wait_ready
 from app.runtime.routing import get_routing
 from app.runtime.supervisor import exit_info, record_crash
+from app.runtime.tls_profiles import TLSPreparationError
 from app.runtime.usage import assigned
 
 _START_KINDS = frozenset({"app.start", "app.restart", "app.replace_image"})
@@ -59,6 +61,7 @@ class _Plan:
     via: str
     actor_id: UUID | None
     action: str
+    tls: tls_launch.LaunchTLS | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +111,13 @@ def handle_app_stop(job: Job) -> None:
             db.commit()
             return
         app_id = app.id
+        if row.payload.get("operation_id") and (
+            row.payload.get("run") != str(app.running_since)
+            or row.payload.get("version") != app.settings_version or app.desired_state != "stopped"
+        ):
+            fail(db, row, "stale_stop", temporary=False)
+            db.commit()
+            return
         slug = app.slug
         port = int(app.container_port)
         actor = _actor(row.payload) or app.user_id
@@ -216,6 +226,7 @@ def handle_app_delete(job: Job) -> None:
             return
     get_routing().remove(app_id)
     try:
+        tls_files.cleanup(app_id)
         remove_app_directory(directory)
     except PermanentFailure as exc:
         _fail_job(job.id, exc, temporary=False, card=False)
@@ -244,9 +255,13 @@ def handle_app_delete(job: Job) -> None:
 
 def _launch(job: Job, *, action: str) -> None:
     try:
-        plan = _begin_launch(job.id, action)
+        ready = tls_launch.preflight(job.id)
+        plan = _begin_launch(job.id, action, ready)
     except TemporaryFailure as exc:
-        _fail_job(job.id, exc, temporary=True, card=True)
+        _fail_job(job.id, exc, temporary=True, card=True, preparing=True)
+        return
+    except TLSPreparationError as exc:
+        _fail_job(job.id, exc, temporary=False, card=True, preparing=True)
         return
     except PermanentFailure as exc:
         _fail_job(job.id, exc, temporary=False, card=True)
@@ -265,7 +280,7 @@ def _launch(job: Job, *, action: str) -> None:
     _finish_launch(job.id, plan, outcome)
 
 
-def _begin_launch(job_id: UUID, action: str) -> _Plan | None:
+def _begin_launch(job_id: UUID, action: str, ready: tls_launch.LaunchTLS | None = None) -> _Plan | None:
     with bound_session() as db:
         row = db.get(Job, job_id)
         if row is None or row.object_id is None:
@@ -273,13 +288,14 @@ def _begin_launch(job_id: UUID, action: str) -> _Plan | None:
                 succeed(db, row)
                 db.commit()
             return None
-        app = db.get(App, row.object_id)
+        app = db.get(App, row.object_id, with_for_update=True)
         if app is None:
             raise PermanentFailure("app is missing")
         if app.desired_state == "stopped":
             succeed(db, row)
             db.commit()
             return None
+        tls_launch.activate(db, app, ready)
         image = db.get(Image, app.image_id)
         if image is None or not image.digest:
             raise PermanentFailure("image is missing")
@@ -309,6 +325,7 @@ def _begin_launch(job_id: UUID, action: str) -> _Plan | None:
             via=_via(row.payload),
             actor_id=_actor(row.payload),
             action=action,
+            tls=ready,
         )
         db.commit()
         return plan
@@ -338,7 +355,10 @@ def _start_container(plan: _Plan) -> _Outcome:
         raise PermanentFailure(str(exc)) from exc
     ref = str(kwargs["image"])
     try:
-        client.images.pull(ref)
+        if plan.tls is None:
+            client.images.pull(ref)
+        else:
+            kwargs["environment"].update(plan.tls.variables)
         _remove_named(container_name(plan.app_id))
         # A pull can outlive a grant. Serialize the last check and start with
         # the admin's stop intent so an already processed stop cannot be lost.
@@ -347,18 +367,28 @@ def _start_container(plan: _Plan) -> _Outcome:
             if app is None or app.desired_state != "running":
                 return _Outcome("", False)
             mounts = checked_mounts(db, app)
+            has_folders = bool(mounts)
+            if plan.tls and plan.tls.mount:
+                mounts.append(plan.tls.mount)
             if mounts:
                 kwargs["mounts"] = mounts
             try:
                 container = client.containers.create(**kwargs)
                 container.start()
             except Exception as exc:
-                if mounts:
+                if has_folders:
                     raise TemporaryFailure(
                         "Не удалось запустить контейнер с сетевыми папками. Проверьте подключения."
                     ) from exc
                 raise
+            if plan.tls:
+                tls_launch.mounted(db, app, plan.tls)
             db.commit()
+            if plan.tls:
+                try:
+                    tls_files.cleanup(plan.app_id, plan.tls.revision)
+                except OSError:
+                    pass  # Retried by the worker janitor.
     except AppFailed as exc:
         raise PermanentFailure(exc.message) from exc
     except (TemporaryFailure, PermanentFailure):
@@ -369,6 +399,7 @@ def _start_container(plan: _Plan) -> _Outcome:
         probe = wait_ready(
             container_name(plan.app_id),
             plan.port,
+            timeout_seconds=settings.probe_timeout_seconds,
             connector=_connector(container),
             sleep=probe_control.sleep,
             monotonic=probe_control.monotonic,
@@ -499,15 +530,20 @@ def _load_job_app(job_id: UUID) -> tuple[Job, App] | None:
         return row, app
 
 
-def _fail_job(job_id: UUID, exc: Exception, *, temporary: bool, card: bool) -> None:
+def _fail_job(job_id: UUID, exc: Exception, *, temporary: bool, card: bool, preparing: bool = False) -> None:
     with bound_session() as db:
         row = db.get(Job, job_id)
         if row is None:
             return
         terminal = fail(db, row, str(exc), temporary=temporary)
         if terminal and card and row.kind in _START_KINDS and row.object_id is not None:
-            app = db.get(App, row.object_id)
+            app = db.get(App, row.object_id, with_for_update=True)
             if app is not None:
+                if preparing:
+                    tls_launch.reject(db, app, str(exc))
+                    if app.runtime_status == "running" or app.desired_state == "stopped":
+                        db.commit()
+                        return
                 app.runtime_status = "failed"
                 app.failure_reason = "launch"
                 app.failure_message = launch_message(row.last_error or "")

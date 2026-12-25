@@ -40,7 +40,7 @@ Registry публикует порт только на loopback хоста: `127
 
 Обязательные переменные API и воркера на этом этапе: `DATABASE_URL`, `SESSION_SECRET`, `TLS_MODE`. `TLS_MODE` принимает только `on` и `off`. `QUOTA_ENFORCEMENT`, если задан, принимает только `xfs` и `stat`. Пустое обязательное имя или чужое значение завершает процесс ненулевым кодом до приёма соединений. Остальные имена контракта читаются, но пустое значение на этапе 1 процесс не валит.
 
-`.env.example` содержит каждое имя раздела 6 контракта. Примеры: `SESSION_TTL_SECONDS=28800`, `WORKER_POLL_SECONDS=1`, `RESTART_MAX_FAILURES=5`, `RESTART_WINDOW_SECONDS=300`, `DEFAULT_DATA_PATH=/data`, `TARGET_ARCH=linux/amd64`, `TLS_MODE=off`, `QUOTA_ENFORCEMENT=stat`, `PLATFORM_NETWORK=dump-apps`, `REGISTRY_URL=registry:5000`, `REGISTRY_NAMESPACE=dump`. Секреты в примере пустые.
+`.env.example` содержит каждое имя раздела 6 контракта. Примеры: `SESSION_TTL_SECONDS=28800`, `WORKER_POLL_SECONDS=1`, `PROBE_TIMEOUT_SECONDS=120`, `RESTART_MAX_FAILURES=5`, `RESTART_WINDOW_SECONDS=300`, `DEFAULT_DATA_PATH=/data`, `TARGET_ARCH=linux/amd64`, `TLS_MODE=off`, `QUOTA_ENFORCEMENT=stat`, `PLATFORM_NETWORK=dump-apps`, `REGISTRY_URL=registry:5000`, `REGISTRY_NAMESPACE=dump`. Секреты в примере пустые.
 
 `GET /api/health` не смотрит сессию и не требует `X-Requested-With`. Если `SELECT 1` к PostgreSQL успешен, ответ `200` и `{"status":"ok"}`. Иначе `503` и `{"status":"unavailable"}`.
 

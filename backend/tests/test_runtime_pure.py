@@ -163,7 +163,7 @@ def test_e5_12_e5_34_create_kwargs() -> None:
 
 def test_e5_32_wait_ready(monkeypatch) -> None:
     assert PROBE_INTERVAL_SECONDS == 0.5
-    assert PROBE_TIMEOUT_SECONDS == 30
+    assert PROBE_TIMEOUT_SECONDS == 120
 
     def explode(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("socket opened")
@@ -220,10 +220,23 @@ def test_e5_32_wait_ready(monkeypatch) -> None:
         )
         == PROBE_TIMEOUT
     )
-    assert timeout_clock.sleeps == [PROBE_INTERVAL_SECONDS] * 60
+    assert timeout_clock.sleeps == [PROBE_INTERVAL_SECONDS] * 240
     assert sum(timeout_clock.sleeps) == PROBE_TIMEOUT_SECONDS
-    assert len(calls) == 60
+    assert len(calls) == 240
     assert calls[0] == ("app-550e8400-e29b-41d4-a716-446655440000", 9)
+
+
+def test_wait_ready_accepts_late_start_before_default_timeout() -> None:
+    clock = _Clock()
+    result = wait_ready(
+        container_name(_APP_ID),
+        8080,
+        connector=lambda _host, _port: clock.now >= 90,
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+    assert result == PROBE_OK
+    assert clock.now == 90
 
 
 def test_wait_ready_default_connector_tries_tcp(monkeypatch) -> None:
@@ -239,12 +252,14 @@ def test_wait_ready_default_connector_tries_tcp(monkeypatch) -> None:
         wait_ready(
             container_name(_APP_ID),
             8080,
+            timeout_seconds=1.25,
             sleep=clock.sleep,
             monotonic=clock.monotonic,
         )
         == PROBE_TIMEOUT
     )
-    assert len(attempts) == 60
+    assert len(attempts) == 3
+    assert clock.now == 1.25
     assert attempts[0] == ((container_name(_APP_ID), 8080), PROBE_INTERVAL_SECONDS)
     assert all(timeout == PROBE_INTERVAL_SECONDS for _address, timeout in attempts)
 

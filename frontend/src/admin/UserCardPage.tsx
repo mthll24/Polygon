@@ -32,6 +32,7 @@ import { bytesToMegabyteInput, formatMegabyteAmount, megabytesToBytes, positiveI
 
 const NUMBER_MESSAGE = "Число должно быть больше нуля";
 const FolderPermissions = lazyPage(() => import("./FoldersPage").then(m => m.FolderPermissions));
+const Dashboard = lazyPage(() => import("./analytics/Dashboard").then(m => m.Dashboard));
 
 function ResourceMeter({
   label,
@@ -375,7 +376,7 @@ export function UserCardPage() {
       return;
     }
     setBusy(true);
-    const result = await putUserQuota(userId, profileId, parsed.values);
+    const result = await putUserQuota(userId, profileId, parsed.values, user.quotaVersion);
     if (!aliveRef.current) {
       return;
     }
@@ -399,7 +400,8 @@ export function UserCardPage() {
   }
 
   const [tab, setTab] = useState(() =>
-    new URLSearchParams(location.search).get("tab") === "folders" ? "Сетевые папки" : "Обзор"
+    new URLSearchParams(location.search).get("tab") === "analytics" ? "Аналитика" :
+      new URLSearchParams(location.search).get("tab") === "folders" ? "Сетевые папки" : "Обзор"
   );
   const [saved, setSaved] = useState(false);
   useEffect(() => {
@@ -451,10 +453,13 @@ export function UserCardPage() {
       {user !== null && profiles !== null ? (
         <>
           <Sections
-            items={["Обзор", "Квоты", "Приложения", "Сетевые папки", "Безопасность", "История"]}
+            items={["Обзор", "Аналитика", "Квоты", "Приложения", "Сетевые папки", "Безопасность", "История"]}
             current={tab}
             select={setTab}
           />
+          {tab === "Аналитика" && <Suspense fallback={<p role="status">Загружаем аналитику…</p>}>
+            <Dashboard key={user.id} owner={user.id} />
+          </Suspense>}
           {dirty && tab !== "Квоты" && <button className="btn draft-return" onClick={() => setTab("Квоты")}>
             Квота не сохранена · Вернуться к правкам
           </button>}

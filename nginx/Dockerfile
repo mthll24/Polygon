@@ -15,6 +15,8 @@ RUN if [ -n "$PROXY" ]; then \
 
 FROM nginx:1.27
 
+RUN mkdir -p /var/lib/polygon-metrics && chown nginx:nginx /var/lib/polygon-metrics
+COPY nginx/telemetry.js nginx/telemetry.conf /etc/nginx/
 COPY nginx/nginx.conf /etc/nginx/nginx.conf
 COPY nginx/stopped.html /usr/share/nginx/dump/stopped.html
 COPY nginx/apps/00-placeholder.conf /usr/share/dump/nginx-seed/00-placeholder.conf

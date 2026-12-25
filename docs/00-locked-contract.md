@@ -67,9 +67,27 @@ docs/platform-implementation-plan.md
 
 Имена переменных окружения платформы фиксированы:
 
-`DATABASE_URL`, `SESSION_SECRET`, `SESSION_TTL_SECONDS`, `AD_URL`, `AD_BASE_DN`, `AD_BIND_DN`, `AD_BIND_PASSWORD`, `AD_USER_FILTER`, `BREAK_GLASS_ENABLED`, `BREAK_GLASS_USERNAME`, `BREAK_GLASS_PASSWORD_HASH`, `REGISTRY_URL`, `REGISTRY_NAMESPACE`, `SKOPEO_BIN`, `DOCKER_HOST`, `PLATFORM_NETWORK`, `VOLUMES_ROOT`, `NETWORK_FOLDERS_ROOT`, `UPLOADS_ROOT`, `NGINX_APPS_DIR`, `NGINX_CONTAINER_NAME`, `APPS_DOMAIN`, `CABINET_DOMAIN`, `TLS_CERT_PATH`, `TLS_KEY_PATH`, `TLS_MODE`, `DEFAULT_DATA_PATH`, `TARGET_ARCH`, `QUOTA_ENFORCEMENT`, `WORKER_POLL_SECONDS`, `RESTART_MAX_FAILURES`, `RESTART_WINDOW_SECONDS`.
+`DATABASE_URL`, `SESSION_SECRET`, `SESSION_TTL_SECONDS`, `AD_URL`, `AD_BASE_DN`, `AD_BIND_DN`, `AD_BIND_PASSWORD`, `AD_USER_FILTER`, `BREAK_GLASS_ENABLED`, `BREAK_GLASS_USERNAME`, `BREAK_GLASS_PASSWORD_HASH`, `REGISTRY_URL`, `REGISTRY_NAMESPACE`, `SKOPEO_BIN`, `DOCKER_HOST`, `PLATFORM_NETWORK`, `VOLUMES_ROOT`, `NETWORK_FOLDERS_ROOT`, `UPLOADS_ROOT`, `NGINX_APPS_DIR`, `NGINX_CONTAINER_NAME`, `APPS_DOMAIN`, `CABINET_DOMAIN`, `TLS_CERT_PATH`, `TLS_KEY_PATH`, `TLS_MODE`, `DEFAULT_DATA_PATH`, `TARGET_ARCH`, `QUOTA_ENFORCEMENT`, `WORKER_POLL_SECONDS`, `PROBE_TIMEOUT_SECONDS`, `NGINX_APP_MAX_BODY_SIZE`, `NGINX_PROXY_CONNECT_TIMEOUT_SECONDS`, `NGINX_PROXY_SEND_TIMEOUT_SECONDS`, `NGINX_PROXY_READ_TIMEOUT_SECONDS`, `NGINX_CLIENT_BODY_TIMEOUT_SECONDS`, `NGINX_SEND_TIMEOUT_SECONDS`, `RESTART_MAX_FAILURES`, `RESTART_WINDOW_SECONDS`.
 
 `TLS_MODE` принимает `on` или `off`. `QUOTA_ENFORCEMENT` принимает `xfs` или `stat`. `DEFAULT_DATA_PATH` по умолчанию `/data`. `TARGET_ARCH` по умолчанию `linux/amd64`. `NETWORK_FOLDERS_ROOT` задаёт корень сетевых папок и по умолчанию равен `/mnt/network`.
+
+`PROBE_TIMEOUT_SECONDS` задаёт время ожидания открытия TCP-порта приложения после запуска контейнера. Укажите положительное число секунд. Если переменная отсутствует или пуста, воркер ждёт до 120 секунд. При успешном подключении ожидание завершается сразу. Если время истекло, а контейнер продолжает работать, воркер публикует маршрут и записывает `probe=timeout` в журнал. После изменения значения в `.env` пересоздайте контейнер воркера.
+
+`NGINX_APP_MAX_BODY_SIZE` ограничивает размер всего тела HTTP-запроса к размещённому приложению, включая поля формы. Если переменная отсутствует или пуста, действует `256m` (256 МиБ). Укажите положительное целое число байт или размер с суффиксом `k`, `m`, `g` (КиБ, МиБ, ГиБ). Например, `NGINX_APP_MAX_BODY_SIZE=200m`. При превышении лимита nginx возвращает `413`.
+
+Воркер применяет следующие таймауты только к HTTP-маршрутам размещённых приложений. Укажите целые положительные значения в секундах. Если значение пустое или переменная отсутствует, действует значение по умолчанию.
+
+| Переменная | По умолчанию, с | Что ограничивает |
+| --- | ---: | --- |
+| `NGINX_PROXY_CONNECT_TIMEOUT_SECONDS` | 600 | Установку соединения с приложением |
+| `NGINX_PROXY_SEND_TIMEOUT_SECONDS` | 600 | Паузу при отправке запроса приложению |
+| `NGINX_PROXY_READ_TIMEOUT_SECONDS` | 3600 | Ожидание первых или следующих данных ответа приложения |
+| `NGINX_CLIENT_BODY_TIMEOUT_SECONDS` | 600 | Паузу при чтении тела запроса от клиента |
+| `NGINX_SEND_TIMEOUT_SECONDS` | 600 | Паузу при отправке ответа клиенту |
+
+Эти настройки не ограничивают общую длительность запроса. При установке TCP-соединения ОС может вернуть ошибку раньше. По [документации nginx](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_connect_timeout), ожидание подключения обычно ограничено 75 секундами.
+
+После изменения `.env` пересоздайте воркер командой `docker compose up -d --no-deps worker`. При сверке воркер обновит маршруты уже работающих приложений и поставит в очередь перезагрузку конфигурации nginx. Перезапускать приложения не нужно.
 
 ## 7. Идентичность
 
@@ -151,6 +169,12 @@ API считает логический размер файлов в байта�
 
 Логи: `GET /api/apps/{id}/logs?tail=`, по умолчанию 200 строк, максимум 2000, текст stdout и stderr контейнера.
 
+### Сертификаты для исходящего HTTPS
+
+Владелец может настроить дополнительные CA в карточке отдельного приложения. Правила и форматы описаны в [руководстве по TLS](app-tls.md). Сертификаты относятся к приложению, в том числе при замене образа. Хранилища хоста, соседних контейнеров, входящего HTTPS и LDAPS остаются прежними.
+
+Предпросмотр через `POST /api/apps/{id}/tls/preview` проверяет права, версию и PEM без сохранения. Владелец передаёт изменения через поле `tls` в `PATCH /api/apps/{id}/settings`. Без поля сохраняется прежняя настройка, `null` отключает профиль. Для работающего приложения нужно подтверждение пересоздания. При конфликте до переключения прежние параметры и маршрут сохраняются. Ответ карточки содержит метаданные сертификатов и состояние применения, без PEM.
+
 ## 11. Задачи воркера
 
 Виды: `image.publish`, `app.start`, `app.stop`, `app.restart`, `app.replace_image`, `app.delete`, `image.delete`, `quota.apply`, `nginx.reload`.
@@ -160,6 +184,8 @@ API считает логический размер файлов в байта�
 `nginx.reload` выполняется по одной. Перед сигналом воркер запускает `nginx -t`. Ненулевой код оставляет прежнюю конфигурацию и помечает задачу как `failed`.
 
 Контейнер создаётся в сети `PLATFORM_NETWORK` без публикации портов на хост. Флаги: не привилегированный, `no-new-privileges`, seccomp по умолчанию Docker, лимит процессов 256, выбранные CPU и память в пределах действующей квоты, одна монтировка каталога приложения в `data_path`, переменные карточки. Корневая файловая система контейнера остаётся такой, как задал образ. Собственные порты СУБД остаются внутри контейнера. Для PostgreSQL предусмотрен общий прокси, для MySQL — туннель из раздела 13.
+
+Для приложения с TLS-профилем воркер дополнительно подключает один выделенный файл только для чтения под `/run/polygon`. Служебные переменные профиля действуют только в этом запуске и не заменяют переменные, заданные владельцем или образом. В ручном режиме переменные задаёт сам владелец. Доступ к сетевым папкам проверяется независимо. При отключённом профиле прежние правила запуска не меняются.
 
 ## 12. nginx
 
@@ -171,7 +197,7 @@ API считает логический размер файлов в байта�
 
 При запуске поле `route_pending` в списке приложений и карточке владельца показывает, что контейнер уже работает, а публикация его маршрута ещё не подтверждена. Первые 40 секунд после запуска API сверяет конфигурацию приложения с последней успешной перезагрузкой nginx. Пока маршрут публикуется, кабинет показывает «Запускается» и откладывает обнаружение базы.
 
-Зона кабинета отдаёт собранный фронтенд, проксирует `/api/` на API и разрешает тело запроса не меньше максимального размера образа. Прокси `/api/` пропускает `Upgrade`, чтобы WebSocket туннеля базы дошёл до API. Зона приложения проксирует на `http://app-<id>:<container_port>`, выставляет `Host`, `X-Forwarded-For`, `X-Forwarded-Proto`, и пропускает `Upgrade` для WebSocket. Пока приложение не в `runtime_status=running`, server-блок отдаёт страницу остановки.
+Зона кабинета отдаёт собранный фронтенд и проксирует `/api/` на API с лимитом тела запроса 1 МиБ. Для загрузки образов через `/api/tus/` действует отдельный предел не ниже максимального размера образа. Прокси `/api/` пропускает `Upgrade`, чтобы WebSocket туннеля базы дошёл до API. Зона приложения проксирует на `http://app-<id>:<container_port>`, выставляет `Host`, `X-Forwarded-For`, `X-Forwarded-Proto`, и пропускает `Upgrade` для WebSocket. Пока приложение не в `runtime_status=running`, server-блок отдаёт страницу остановки.
 
 Registry и сокет Docker через nginx не публикуются.
 

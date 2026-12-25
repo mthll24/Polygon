@@ -64,6 +64,7 @@ export type AdminUser = {
 export type AccountRole = "user" | "admin";
 
 export type UserCard = AdminUser & {
+  quotaVersion?: string;
   account_type: "local" | "ad" | "emergency";
   limits: QuotaNumbers;
   used: { cpu_millicores: number; memory_bytes: number; apps: number; images: number; disk_bytes: number };
@@ -211,7 +212,7 @@ function isPerformed(value: Performed | AdminFailure): value is Performed {
 async function requestData<T>(
   path: string,
   init: RequestInit | undefined,
-  parse: (body: unknown) => T | null,
+  parse: (body: unknown, response: Response) => T | null,
 ): Promise<AdminResult<T>> {
   const outcome = await perform(path, init);
   if (!isPerformed(outcome)) {
@@ -220,7 +221,7 @@ async function requestData<T>(
   if (!outcome.response.ok) {
     return readFailure(outcome.response.status, outcome.body);
   }
-  const data = parse(outcome.body);
+  const data = parse(outcome.body, outcome.response);
   if (data === null) {
     return {
       ok: false,
@@ -503,18 +504,19 @@ export function listUsers(): Promise<AdminResult<AdminUser[]>> {
 }
 
 export function getUser(id: string): Promise<AdminResult<UserCard>> {
-  return requestData(`/api/admin/users/${encodeURIComponent(id)}`, undefined, body => {
+  return requestData(`/api/admin/users/${encodeURIComponent(id)}`, undefined, (body,response) => {
     const user = readUser(body);
     if (!user || !isRecord(body)) return null;
-    return { ...user, account_type: body.account_type, limits: body.limits, used: body.used,
+    return { ...user, quotaVersion:response.headers.get("X-Quota-Version") ?? undefined, account_type: body.account_type, limits: body.limits, used: body.used,
       applications: body.applications ?? [], history: body.history ?? [] } as UserCard;
   });
 }
 
-export function putUserQuota(id: string, profileId: string, overrides: QuotaOverrides): Promise<AdminResult<null>> {
+export function putUserQuota(id: string, profileId: string, overrides: QuotaOverrides, version?:string): Promise<AdminResult<null>> {
   return requestEmpty(
     `/api/admin/users/${encodeURIComponent(id)}/quota`,
-    jsonInit("PUT", { profile_id: profileId, overrides: overridesPayload(overrides) }),
+    { ...jsonInit("PUT", { profile_id: profileId, overrides: overridesPayload(overrides) }),
+      headers: { "Content-Type":"application/json", ...(version ? {"X-Quota-Version":version} : {}) } },
   );
 }
 

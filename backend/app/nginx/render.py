@@ -1,9 +1,11 @@
 """Проверка аргументов и замена маркеров server-блока приложения."""
 
 import re
+from dataclasses import fields
 from pathlib import Path
 from uuid import UUID
 
+from app.config import DEFAULT_APP_MAX_BODY_SIZE, AppHttpTimeouts, valid_app_body_size
 from app.nginx.errors import RoutingConfigError
 
 _TEMPLATE_PATH = Path(__file__).resolve().parents[3] / "nginx" / "app.conf.template"
@@ -41,6 +43,7 @@ _SSL_ON = (
 # Адрес в переменной: прямой proxy_pass на app-<uuid> заставил бы nginx -t
 # падать, когда контейнера нет в сети.
 _RUNNING_LOCATION = (
+    "        js_header_filter telemetry.opened;\n"
     "        set $dump_upstream __UPSTREAM_HOST__:__UPSTREAM_PORT__;\n"
     "        proxy_pass http://$dump_upstream;\n"
     "        proxy_http_version 1.1;\n"
@@ -49,7 +52,6 @@ _RUNNING_LOCATION = (
     "        proxy_set_header X-Forwarded-Proto $scheme;\n"
     "        proxy_set_header Upgrade $http_upgrade;\n"
     "        proxy_set_header Connection $dump_connection_upgrade;\n"
-    "        proxy_read_timeout 3600s;"
 )
 
 _STOPPED_SERVER_EXTRA = (
@@ -77,6 +79,8 @@ def render_app_config(
     tls_mode: str,
     tls_cert_path: str = "",
     tls_key_path: str = "",
+    max_body_size: str = DEFAULT_APP_MAX_BODY_SIZE,
+    http_timeouts: AppHttpTimeouts = AppHttpTimeouts(),
 ) -> str:
     """Собрать server-блок из nginx/app.conf.template заменой маркеров __ИМЯ__."""
     canonical = _canonical_uuid(app_id)
@@ -104,6 +108,8 @@ def render_app_config(
         raise RoutingConfigError("APPS_DOMAIN недопустим")
     if tls_mode not in (_TLS_ON, _TLS_OFF):
         raise RoutingConfigError("TLS_MODE должен быть on или off")
+    if not valid_app_body_size(max_body_size):
+        raise RoutingConfigError("Недопустимый размер тела запроса приложения")
 
     cert_path = ""
     key_path = ""
@@ -131,6 +137,7 @@ def render_app_config(
         location = _RUNNING_LOCATION.replace("__UPSTREAM_HOST__", upstream_host).replace(
             "__UPSTREAM_PORT__", upstream_port
         )
+        location += _timeout_directives(http_timeouts)
     else:
         server_extra = _STOPPED_SERVER_EXTRA
         location = _STOPPED_LOCATION
@@ -145,11 +152,28 @@ def render_app_config(
             server_name += " " + alias
     rendered = _replace_marker(rendered, "__SERVER_NAME__", server_name)
     rendered = _replace_marker(rendered, "__SSL_DIRECTIVES__", ssl)
-    rendered = _replace_marker(rendered, "__SERVER_EXTRA__", server_extra)
+    directives = (
+        f"    client_max_body_size {max_body_size};\n"
+        f'    set $polygon_id "{canonical}";\n'
+        f"    set $polygon_stopped {int(not running)};\n"
+    )
+    rendered = _replace_marker(rendered, "__SERVER_EXTRA__", directives + server_extra)
     rendered = _replace_marker(rendered, "__LOCATION_BODY__", location)
     if _LEFTOVER_MARKER_RE.search(rendered):
         raise RoutingConfigError("в маршруте остался маркер шаблона")
     return rendered
+
+
+def _timeout_directives(timeouts: AppHttpTimeouts) -> str:
+    if not isinstance(timeouts, AppHttpTimeouts):
+        raise RoutingConfigError("Неверные настройки HTTP-таймаутов")
+    lines = []
+    for directive in fields(AppHttpTimeouts):
+        seconds = getattr(timeouts, directive.name)
+        if type(seconds) is not int or seconds <= 0:
+            raise RoutingConfigError(f"Недопустимый таймаут {directive.name}")
+        lines.append(f"        {directive.name} {seconds}s;")
+    return "\n".join(lines)
 
 
 def _canonical_uuid(app_id: object) -> str:

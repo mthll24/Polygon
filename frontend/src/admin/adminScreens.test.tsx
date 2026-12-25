@@ -25,6 +25,8 @@ const USER_URL = `/api/admin/users/${USER_ID}`;
 const SHRINK_TEXT = "Занято 0 Мбайт. Запрошено 0 Мбайт.";
 
 const FORBIDDEN_PATHS = [
+  "/admin/analytics",
+  "/admin/attention",
   "/admin",
   "/admin/users",
   `/admin/users/${USER_ID}`,
@@ -267,6 +269,75 @@ describe("admin screens", () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+  });
+
+  it("distinguishes stale data and links to personal analytics", async () => {
+    install(url => {
+      if (url === "/api/me") return jsonResponse(200,me(true));
+      if (url.startsWith("/api/admin/analytics/users")) return jsonResponse(200,{
+        total:1,at:1700000000,stale:true,summary:{apps:2,running:1,users:1},
+        items:[{id:USER_ID,name:"alice",display:"Алиса",profile:"default"}],
+      });
+      if (url.startsWith("/api/admin/analytics/series")) return jsonResponse(200,{points:[],totals:{}});
+      return jsonResponse(200,{items:[],total:0});
+    });
+    renderAt("/admin/analytics");
+    expect(await screen.findByText(/Нет свежих замеров/)).toBeTruthy();
+    expect(screen.getByRole("link",{name:/Алиса/}).getAttribute("href")).toContain(USER_ID+"?tab=analytics");
+    fireEvent.click(screen.getByRole("button",{name:"7 дней"}));
+    await waitFor(()=>expect(vi.mocked(apiRequest).mock.calls.some(([url])=>url.includes("period=7d"))).toBe(true));
+    expect(await screen.findByText("За этот период нет измерений показателя")).toBeTruthy();
+  });
+
+  it("shows quota levels and keeps the chosen point when previewing the chart", async () => {
+    const start = 1700000000;
+    install(url => {
+      if (url === "/api/me") return jsonResponse(200,me(true));
+      if (url.startsWith("/api/admin/analytics/users")) return jsonResponse(200,{
+        total:1,at:start,stale:false,summary:{apps:2,running:1,users:1},
+        items:[{id:USER_ID,name:"alice",cpu:1,cpu_limit:2,memory:88,memory_limit:100,disk:96,disk_limit:100}],
+      });
+      if (url.startsWith("/api/admin/analytics/series")) return jsonResponse(200,{
+        points:[{at:start,errors:59},{at:start+1800,errors:1}],step:1800,start,end:start+604800,
+        totals:{},events:{active_days:1},alerts:[{code:"http",label:"Ошибки HTTP",priority:"high",start,end:start+120}],
+      });
+      return jsonResponse(200,{items:[],total:0});
+    });
+    renderAt("/admin/analytics?metric=errors&period=7d");
+    const chart=await screen.findByRole("img",{name:"5xx за период"});
+    expect(screen.getByText("1 активный день · UTC")).toBeTruthy();
+    expect(screen.getByText(/59 ошибок/)).toBeTruthy();
+    expect(screen.getByText("96%").parentElement?.classList.contains("an-critical")).toBe(true);
+    expect(screen.getByText("88%").parentElement?.classList.contains("an-high")).toBe(true);
+    expect(screen.getByText("Период предупреждения")).toBeTruthy();
+    fireEvent.pointerMove(chart,{clientX:1});
+    expect(screen.getByRole("tooltip")).toBeTruthy();
+    expect((screen.getByRole("slider") as HTMLInputElement).value).toBe("0");
+    fireEvent.pointerLeave(chart);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("requires a preview before changing a quota and shows version conflicts", async () => {
+    const calls=install((url,method)=>{
+      if(url==="/api/me")return jsonResponse(200,me(true));
+      if(url.endsWith("/preview"))return jsonResponse(200,{id:"operation",previous:10*2**30,value:15*2**30,used:9*2**30});
+      if(url.endsWith("/confirm"))return jsonResponse(409,envelope("conflict","Квота уже изменилась"));
+      if(method==="GET"&&url.includes("attention?"))return jsonResponse(200,{total:1,priorities:{critical:1,high:0,info:0},items:[{
+        id:"alert",owner_id:USER_ID,username:"alice",priority:"critical",code:"disk",rule_code:"disk_high",label:"Диск",facts:{value:96,threshold:95,unit:"%"},
+      }]});
+      return jsonResponse(200,{total:0});
+    });
+    renderAt("/admin/attention");
+    expect((await screen.findByRole("link",{name:"Правило"})).getAttribute("href")).toContain("?rule=disk_high");
+    expect(screen.getByRole("group",{name:"По приоритету"}).textContent).toContain("Критические 1");
+    fireEvent.click(await screen.findByRole("button",{name:"Изменить квоту"}));
+    fireEvent.change(screen.getByRole("spinbutton"),{target:{value:"15"}});
+    fireEvent.click(screen.getByRole("button",{name:"Проверить последствия"}));
+    const confirm=await screen.findByRole("button",{name:"Подтвердить изменение"});
+    expect(calls.some(c=>c.url.endsWith("/confirm"))).toBe(false);
+    fireEvent.click(confirm);
+    expect(await screen.findByText("Квота уже изменилась")).toBeTruthy();
+    expect(screen.queryByRole("button",{name:"Подтвердить изменение"})).toBeNull();
   });
 
   it("test_e8_02", async () => {

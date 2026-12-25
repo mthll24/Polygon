@@ -13,6 +13,7 @@ dependencies = [
     "ldap3",
     "argon2-cffi",
     "docker",
+    "cryptography>=45",
     "websockets",
     "scramp>=1.5.0",
 ]
@@ -22,7 +23,6 @@ dev = [
     "pytest",
     "httpx",
     "ruff",
-    "cryptography",
 ]
 
 [build-system]

@@ -103,6 +103,19 @@ class App(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class AppTLS(Base):
+    """At most one active and one proposed configuration per application."""
+
+    __tablename__ = "app_tls"
+
+    app_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("apps.id", ondelete="CASCADE"), primary_key=True)
+    config: Mapped[dict | None] = mapped_column(JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"))
+    pending: Mapped[dict | None] = mapped_column(JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql"))
+    candidate_image_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("images.id", ondelete="RESTRICT"))
+    mounted: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
 class SharedFolder(Base):
     __tablename__ = "shared_folders"
 

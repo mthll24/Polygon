@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -90,6 +91,47 @@ def test_publication_waits_for_the_running_route_only(lab: Lab) -> None:
     _succeed_reload(lab)
     port.apply(uuid4(), "other", 8080, True)
     assert route_files.pending_routes([app_id]) == set()
+
+
+def test_e6_12_body_size_change_updates_existing_routes(lab: Lab, monkeypatch) -> None:
+    app_id = insert_app(lab.engine, slug="notes", runtime_status="running")
+    port = _CountingPort()
+    _reconcile(lab, port)
+    _succeed_reload(lab)
+    route = lab.root / f"{app_id.hex}.conf"
+    assert "client_max_body_size 256m;" in route.read_text(encoding="utf-8")
+    cabinet = lab.root / DIRECTIVE_NAME
+    original = cabinet.read_bytes()
+
+    monkeypatch.setattr("app.config._cached", replace(lab.settings, app_max_body_size="200m"))
+    _reconcile(lab, port)
+    _assert_one_active(lab)
+    _succeed_reload(lab)
+    assert "client_max_body_size 200m;" in route.read_text(encoding="utf-8")
+    assert cabinet.read_bytes() == original
+
+
+def test_timeout_change_updates_running_routes(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    app_id = insert_app(lab.engine, slug="notes", runtime_status="running")
+    insert_app(lab.engine, slug="stopped", runtime_status="exited")
+    port = _CountingPort()
+    _reconcile(lab, port)
+    _succeed_reload(lab)
+    target = lab.root / f"{app_id.hex}.conf"
+    assert "proxy_send_timeout 600s;" in target.read_text(encoding="utf-8")
+
+    timeouts = replace(lab.settings.app_http_timeouts, proxy_send_timeout=75)
+    monkeypatch.setattr("app.config._cached", replace(lab.settings, app_http_timeouts=timeouts))
+    port.calls.clear()
+    _reconcile(lab, port)
+    assert port.calls == [("apply", app_id, "notes", 8080, True)]
+    assert "proxy_send_timeout 75s;" in target.read_text(encoding="utf-8")
+    _assert_one_active(lab)
+    _succeed_reload(lab)
+    port.calls.clear()
+    _reconcile(lab, port)
+    assert port.calls == []
+    assert all(status == "succeeded" for _, status, _ in reload_jobs(lab.engine))
 
 
 def test_e6_07(lab: Lab) -> None:

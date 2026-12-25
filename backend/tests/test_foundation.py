@@ -32,6 +32,7 @@ print("-" if quota is None else quota)
 print(settings.worker_poll_seconds)
 print(settings.default_data_path)
 print(settings.target_arch)
+print(settings.probe_timeout_seconds)
 """
 HEALTH_SCRIPT = """
 import json
@@ -366,6 +367,14 @@ def test_e1_03() -> None:
     assert float(defaults[2]) == 1.0
     assert defaults[3] == "/data"
     assert defaults[4] == "linux/amd64"
+
+
+def test_probe_timeout_settings() -> None:
+    for value in (None, "", "  "):
+        assert float(_accepted_lines(_env(PROBE_TIMEOUT_SECONDS=value))[5]) == 120
+    assert float(_accepted_lines(_env(PROBE_TIMEOUT_SECONDS="45.5"))[5]) == 45.5
+    for value in ("0", "-1", "nan", "inf", "oops"):
+        _assert_config_rejects(_env(PROBE_TIMEOUT_SECONDS=value), "PROBE_TIMEOUT_SECONDS")
 
 
 def test_e1_04(database_url: str) -> None:

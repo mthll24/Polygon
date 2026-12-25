@@ -8,6 +8,7 @@ from docker.errors import APIError, NotFound
 from requests.exceptions import RequestException
 from sqlalchemy import or_, select
 
+from app import audit
 from app.auth.models import User
 from app.db import bound_session
 from app.quotas.effective import effective_limits
@@ -100,5 +101,11 @@ def _reconcile_one(client, app_id):
                     elif not app.resource_error:
                         app.resource_error = "Docker не подтвердил новые лимиты"
                 app.cpu_millicores, app.memory_bytes = actual
+        if app.pending_cpu is not None:
+            audit.record(db, actor_id=None, action="app.resources_applied",
+                         object_type="app", object_id=app.id, details={
+                             "result": "failed" if app.resource_error else "applied",
+                             "cpu_millicores": app.cpu_millicores, "memory_bytes": app.memory_bytes,
+                         })
         app.pending_cpu = app.pending_memory = None
         db.commit()

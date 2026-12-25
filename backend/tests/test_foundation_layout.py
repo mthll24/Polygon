@@ -54,6 +54,13 @@ CONTRACT_NAMES = (
     "TARGET_ARCH",
     "QUOTA_ENFORCEMENT",
     "WORKER_POLL_SECONDS",
+    "PROBE_TIMEOUT_SECONDS",
+    "NGINX_APP_MAX_BODY_SIZE",
+    "NGINX_PROXY_CONNECT_TIMEOUT_SECONDS",
+    "NGINX_PROXY_SEND_TIMEOUT_SECONDS",
+    "NGINX_PROXY_READ_TIMEOUT_SECONDS",
+    "NGINX_CLIENT_BODY_TIMEOUT_SECONDS",
+    "NGINX_SEND_TIMEOUT_SECONDS",
     "RESTART_MAX_FAILURES",
     "RESTART_WINDOW_SECONDS",
 )
@@ -61,6 +68,13 @@ CONTRACT_NAMES = (
 EXAMPLE_VALUES = {
     "SESSION_TTL_SECONDS": "28800",
     "WORKER_POLL_SECONDS": "1",
+    "PROBE_TIMEOUT_SECONDS": "120",
+    "NGINX_APP_MAX_BODY_SIZE": "256m",
+    "NGINX_PROXY_CONNECT_TIMEOUT_SECONDS": "600",
+    "NGINX_PROXY_SEND_TIMEOUT_SECONDS": "600",
+    "NGINX_PROXY_READ_TIMEOUT_SECONDS": "3600",
+    "NGINX_CLIENT_BODY_TIMEOUT_SECONDS": "600",
+    "NGINX_SEND_TIMEOUT_SECONDS": "600",
     "RESTART_MAX_FAILURES": "5",
     "RESTART_WINDOW_SECONDS": "300",
     "DEFAULT_DATA_PATH": "/data",
@@ -278,6 +292,10 @@ def test_e1_07() -> None:
         assert has_docker_socket(service) is (name == "worker")
 
     worker = services["worker"]
+    assert worker["environment"]["PROBE_TIMEOUT_SECONDS"] == "${PROBE_TIMEOUT_SECONDS:-120}"
+    for key, default in EXAMPLE_VALUES.items():
+        if key.startswith("NGINX_"):
+            assert worker["environment"][key] == "${" + key + ":-" + default + "}"
     assert "deploy" not in worker
     assert "scale" not in worker
     assert "replicas" not in text

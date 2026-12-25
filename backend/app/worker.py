@@ -10,6 +10,7 @@ import docker
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.pool import NullPool
 
+from app.analytics.collector import collect_loop, disk_loop, retention_loop
 from app.config import load_settings
 from app.db import bound_session, db_now
 from app.events import configure_logging, event
@@ -39,6 +40,8 @@ from app.runtime.quota_job import ensure_project_quotas, handle_quota_apply
 from app.runtime.resize import reconcile_resources
 from app.runtime.routing import get_routing, set_routing
 from app.runtime.supervisor import DockerInspector, supervise
+from app.runtime.tls_files import sweep as sweep_tls
+from app.runtime.tls_launch import recover_pending
 from app.worker_health import progress, publish
 
 _JANITOR_SECONDS = 60
@@ -106,6 +109,8 @@ def _run_janitor() -> None:
     try:
         with bound_session() as db:
             run_janitor(db, db_now(db))
+            recover_pending(db)
+            sweep_tls(db)
             db.commit()
     except Exception as exc:
         event("worker.janitor_failed", error=exc)
@@ -333,6 +338,9 @@ def main() -> None:
     set_routing(RoutingPort())
     stop = threading.Event()
     threads = (
+        threading.Thread(target=collect_loop, name="analytics", args=(stop,), daemon=True),
+        threading.Thread(target=disk_loop, name="analytics-volume", args=(stop,), daemon=True),
+        threading.Thread(target=retention_loop, name="analytics-retention", args=(stop,), daemon=True),
         threading.Thread(target=monitor_loop, name="monitor", args=(stop,), daemon=True),
         threading.Thread(target=general_loop, name="general", args=(stop,), daemon=True),
         threading.Thread(target=heavy_loop, name="heavy", args=(stop,), daemon=True),

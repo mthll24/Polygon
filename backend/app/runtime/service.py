@@ -32,9 +32,10 @@ from app.runtime.failure_text import visible_failure_message
 from app.runtime.failures import AppFailed as AppFailed
 from app.runtime.folders import checked_mounts, connections, replace_connections
 from app.runtime.logs import get_log_port
-from app.runtime.models import App, AppSample
+from app.runtime.models import App, AppSample, AppTLS
 from app.runtime.paths import app_directory, ensure_app_directory
 from app.runtime.routing import publishing_apps
+from app.runtime.tls_certificates import owner_view
 from app.runtime.usage import RESOURCE_FIELDS, allocation_usage, assigned, holds_resources
 
 NOT_FOUND_MESSAGE = "Не найдено"
@@ -163,7 +164,7 @@ def create_app(session_id: UUID | None, payload: object) -> dict[str, object]:
         raise
 
 
-def _with_health(db: Session, apps: list[App], user: User) -> list[dict[str, object]]:
+def _with_health(db: Session, apps: list[App], user: User, *, detail: bool = False) -> list[dict[str, object]]:
     running = [app.id for app in apps if app.runtime_status == "running"]
     checks = {}
     pending = set()
@@ -183,7 +184,7 @@ def _with_health(db: Session, apps: list[App], user: User) -> list[dict[str, obj
         )
         checks = {row.app_id: row.health for row in rows}
     return [
-        dict(app_payload(app, user.username), health=checks.get(app.id), route_pending=app.id in pending)
+        dict(app_payload(app, user.username, include_tls=detail), health=checks.get(app.id), route_pending=app.id in pending)
         for app in apps
     ]
 
@@ -199,7 +200,7 @@ def get_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
     with bound_session() as db:
         user, _row = _user(db, session_id)
         app = _own_app(db, user, _app_id(app_id))
-        return _with_health(db, [app], user)[0]
+        return _with_health(db, [app], user, detail=True)[0]
 
 
 def database_source(session_id: UUID | None, app_id: str) -> tuple[str, str | None, list[dict] | None] | None:
@@ -281,7 +282,8 @@ def restart_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
         user, _row = _user(db, session_id)
         _lock_user(db, user.id)
         app = _own_app(db, user, _app_id(app_id))
-        if app.pending_cpu is not None:
+        tls = db.get(AppTLS, app.id)
+        if app.pending_cpu is not None or (tls and tls.pending):
             _conflict()
         if app.desired_state != "running":
             _conflict()
@@ -330,7 +332,14 @@ def replace_app_image(
             image = _assignable_image(db, user, image_id)
             if image.status != "ready":
                 _not_ready()
-            app.image_id = image.id
+            tls = db.get(AppTLS, app.id)
+            if tls and tls.config and app.desired_state == "running":
+                app.settings_version += 1
+                tls.candidate_image_id = image.id
+                tls.pending = {"config": tls.config, "values": {}, "version": app.settings_version}
+                tls.error = None
+            else:
+                app.image_id = image.id
             app.updated_at = db_now(db)
             enqueue_once("app.replace_image", app.id, _task(user.id, "owner"))
         body = app_payload(app, user.username)
@@ -368,21 +377,24 @@ def list_admin_apps(session_id: UUID | None) -> dict[str, object]:
         return {"items": items}
 
 
+def request_admin_stop(db: Session, app: App, actor_id: UUID, operation_id: UUID | None = None):
+    _request_stopped(db, app)
+    task = _task(actor_id, "admin")
+    if operation_id:
+        task.update(operation_id=str(operation_id), run=str(app.running_since), version=app.settings_version)
+    job = enqueue_once("app.stop", app.id, task)
+    audit.record(db, actor_id=actor_id, action="admin.app_stopped", object_type="app",
+                 object_id=app.id, details={"operation_id": str(operation_id)} if operation_id else {})
+    return job
+
+
 def admin_stop_app(session_id: UUID | None, app_id: str) -> dict[str, object]:
     with bound_session() as db:
         actor, _row = _admin(db, session_id)
         app = _any_app(db, _app_id(app_id))
         owner = db.get(User, app.user_id)
         username = "" if owner is None else owner.username
-        _mark_stop(db, app, actor.id, "admin")
-        audit.record(
-            db,
-            actor_id=actor.id,
-            action="admin.app_stopped",
-            object_type="app",
-            object_id=app.id,
-            details={},
-        )
+        request_admin_stop(db, app, actor.id)
         body = app_payload(app, username, owner=True)
         db.commit()
         return body
@@ -396,7 +408,7 @@ def admin_delete_app(session_id: UUID | None, app_id: str) -> None:
         db.commit()
 
 
-def app_payload(app: App, username: str, *, owner: bool = False) -> dict[str, object]:
+def app_payload(app: App, username: str, *, owner: bool = False, include_tls: bool = True) -> dict[str, object]:
     """Карточка HTTP. Счётчики перезапуска в неё не входят."""
 
     env = []
@@ -429,6 +441,10 @@ def app_payload(app: App, username: str, *, owner: bool = False) -> dict[str, ob
         body["owner_username"] = username
     elif app.databases is not None:
         body["databases"] = app.databases
+    if include_tls and not owner:
+        tls = current_session().get(AppTLS, app.id)
+        if tls and (tls.config or tls.pending or tls.error):
+            body["tls"] = owner_view(app, tls)
     return body
 
 
@@ -441,6 +457,11 @@ def app_url(slug: str) -> str:
 def _request_stopped(db: Session, app: App) -> None:
     db.refresh(app, with_for_update=True)
     app.desired_state = "stopped"
+    tls = db.get(AppTLS, app.id)
+    if tls and tls.pending:
+        tls.pending = tls.candidate_image_id = None
+        tls.error = "Изменение TLS отменено при остановке приложения."
+        app.settings_version += 1
     app.updated_at = db_now(db)
     # A delayed retry must not run against a deleted app or delay a later manual start.
     db.execute(
@@ -534,6 +555,8 @@ def resize_app(session_id: UUID | None, app_id: str, payload: object) -> dict[st
         else:
             _check_pool(user, limits, cpu, memory)
             app.cpu_millicores, app.memory_bytes = cpu, memory
+        audit.record(db,actor_id=user.id,action="app.resources_requested",object_type="app",
+                     object_id=app.id,details={"cpu_millicores":cpu,"memory_bytes":memory})
         db.commit()
         return app_payload(app, user.username)
 

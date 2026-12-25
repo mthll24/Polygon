@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import NoReturn
 
 # Имена раздела 6 контракта. Других переменных платформа не вводит.
@@ -40,13 +41,34 @@ CONTRACT_NAMES: tuple[str, ...] = (
     "TARGET_ARCH",
     "QUOTA_ENFORCEMENT",
     "WORKER_POLL_SECONDS",
+    "PROBE_TIMEOUT_SECONDS",
+    "NGINX_APP_MAX_BODY_SIZE",
+    "NGINX_PROXY_CONNECT_TIMEOUT_SECONDS",
+    "NGINX_PROXY_SEND_TIMEOUT_SECONDS",
+    "NGINX_PROXY_READ_TIMEOUT_SECONDS",
+    "NGINX_CLIENT_BODY_TIMEOUT_SECONDS",
+    "NGINX_SEND_TIMEOUT_SECONDS",
     "RESTART_MAX_FAILURES",
     "RESTART_WINDOW_SECONDS",
 )
 
+DEFAULT_PROBE_TIMEOUT_SECONDS = 120
+DEFAULT_APP_MAX_BODY_SIZE = "256m"
+_BODY_SIZE_UNITS = {"": 1, "k": 1024, "m": 1024**2, "g": 1024**3}
 _TLS_MODES = frozenset({"on", "off"})
 _QUOTA_MODES = frozenset({"xfs", "stat"})
 _cached: Settings | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AppHttpTimeouts:
+    """Имена полей совпадают с директивами nginx. Значения в секундах."""
+
+    proxy_connect_timeout: int = 600
+    proxy_send_timeout: int = 600
+    proxy_read_timeout: int = 3600
+    client_body_timeout: int = 600
+    send_timeout: int = 600
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +80,9 @@ class Settings:
     tls_mode: str
     quota_enforcement: str | None
     worker_poll_seconds: float
+    probe_timeout_seconds: float
+    app_max_body_size: str
+    app_http_timeouts: AppHttpTimeouts
     session_ttl_seconds: str
     ad_url: str
     ad_base_dn: str
@@ -102,13 +127,20 @@ def settings_from_mapping(environ: Mapping[str, str]) -> Settings:
     session_secret = _required(environ, "SESSION_SECRET")
     tls_mode = _required_choice(environ, "TLS_MODE", _TLS_MODES)
     quota_enforcement = _optional_choice(environ, "QUOTA_ENFORCEMENT", _QUOTA_MODES)
-    worker_poll_seconds = _worker_poll_seconds(environ)
+    body_size = _text(environ, "NGINX_APP_MAX_BODY_SIZE", default=DEFAULT_APP_MAX_BODY_SIZE)
+    if not valid_app_body_size(body_size):
+        _reject("NGINX_APP_MAX_BODY_SIZE")
     return Settings(
         database_url=normalize_database_url(database_url),
         session_secret=session_secret,
         tls_mode=tls_mode,
         quota_enforcement=quota_enforcement,
-        worker_poll_seconds=worker_poll_seconds,
+        worker_poll_seconds=_positive_seconds(environ, "WORKER_POLL_SECONDS", 1.0),
+        probe_timeout_seconds=_positive_seconds(
+            environ, "PROBE_TIMEOUT_SECONDS", DEFAULT_PROBE_TIMEOUT_SECONDS
+        ),
+        app_max_body_size=body_size,
+        app_http_timeouts=_app_http_timeouts(environ),
         session_ttl_seconds=_text(environ, "SESSION_TTL_SECONDS"),
         ad_url=_text(environ, "AD_URL"),
         ad_base_dn=_text(environ, "AD_BASE_DN"),
@@ -179,16 +211,41 @@ def _optional_choice(
     return value
 
 
-def _worker_poll_seconds(environ: Mapping[str, str]) -> float:
-    value = _present(environ, "WORKER_POLL_SECONDS")
+def valid_app_body_size(value: str) -> bool:
+    """Положительный размер в формате nginx. Ноль отключил бы проверку размера."""
+    if not isinstance(value, str):
+        return False
+    match = re.fullmatch(r"([1-9][0-9]{0,18})([kKmMgG]?)", value)
+    return match is not None and int(match[1]) * _BODY_SIZE_UNITS[match[2].lower()] <= sys.maxsize
+
+
+def _app_http_timeouts(environ: Mapping[str, str]) -> AppHttpTimeouts:
+    overrides: dict[str, int] = {}
+    for directive in fields(AppHttpTimeouts):
+        name = f"NGINX_{directive.name.upper()}_SECONDS"
+        value = _present(environ, name)
+        if value is None:
+            continue
+        if not value.isascii() or not value.isdecimal() or len(value) > 16:
+            _reject(name)
+        seconds = int(value)
+        # nginx хранит эти интервалы в миллисекундах.
+        if not 0 < seconds <= sys.maxsize // 1000:
+            _reject(name)
+        overrides[directive.name] = seconds
+    return AppHttpTimeouts(**overrides)
+
+
+def _positive_seconds(environ: Mapping[str, str], name: str, default: float) -> float:
+    value = _present(environ, name)
     if value is None:
-        return 1.0
+        return default
     try:
         seconds = float(value)
     except ValueError:
-        _reject("WORKER_POLL_SECONDS")
+        _reject(name)
     if not math.isfinite(seconds) or seconds <= 0:
-        _reject("WORKER_POLL_SECONDS")
+        _reject(name)
     return seconds
 
 

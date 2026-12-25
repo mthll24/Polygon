@@ -45,6 +45,8 @@ def render_current(app_id: UUID, slug: str, container_port: int, running: bool) 
         tls_mode=settings.tls_mode,
         tls_cert_path=settings.tls_cert_path,
         tls_key_path=settings.tls_key_path,
+        max_body_size=settings.app_max_body_size,
+        http_timeouts=settings.app_http_timeouts,
     )
 
 

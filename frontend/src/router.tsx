@@ -68,6 +68,8 @@ function PageTitle() {
     "/admin/prompts": "Промты",
     "/admin/shared-folders": "Сетевые папки",
     "/admin/audit": "Журнал",
+    "/admin/analytics": "Аналитика платформы",
+    "/admin/attention": "Центр внимания",
   };
   const session = useCabinetSession();
   useEffect(() => {

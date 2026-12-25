@@ -1,5 +1,5 @@
 import { apiJson, apiRequest, readResponseBody } from "./client";
-import type { FolderMode, Monitoring, SettingsPatch, SharedFolder } from "./types";
+import type { CaInfo, FolderMode, Monitoring, SettingsPatch, SharedFolder } from "./types";
 import type { App, AppDatabase, CreateAppInput, DatabaseTunnel, Image, Me, PostgresAccess, Resources } from "./types";
 
 export type ApiSuccess<T> = {
@@ -169,6 +169,11 @@ export function createApp(body: CreateAppInput): Promise<ApiResult<App>> {
 
 export function resizeApp(id: string, resources: Resources): Promise<ApiResult<App>> {
   return sendJson<App>(appItemPath(id, "/resources"), "PATCH", resources);
+}
+
+export function previewTls(id: string, version: number, pem: string) {
+  return sendJson<{ certificates: CaInfo[] }>(appItemPath(id, "/tls/preview"), "POST",
+    { settings_version: version, pem });
 }
 
 export function updateSettings(id: string, patch: SettingsPatch) {

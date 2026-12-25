@@ -2,6 +2,7 @@ import type { App, Image } from "../api/types";
 import { Icon, Value } from "../layout/Controls";
 import { RackButton } from "../layout/Rack";
 import { FolderSummary } from "./FolderEditor";
+import { TlsSummary } from "./TlsCertificatesEditor";
 import { ImageDetails } from "./images/ImageDetails";
 import "./appSettings.css";
 
@@ -44,6 +45,7 @@ export function LaunchSettings({ app, disabled, notice, onEdit }: LaunchProps) {
       </dl>
       {notice && <p role="status" className="notice">{notice}</p>}
       {!!app.shared_folders?.length && <FolderSummary folders={app.shared_folders} />}
+      <TlsSummary tls={app.tls} />
       <section className="launch-env" aria-label="Окружение">
         <h2>Окружение <span className="meta">{app.env.length}</span></h2>
         {app.env.length > 0 ? (

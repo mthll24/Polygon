@@ -6,8 +6,9 @@ import socket
 import time
 from collections.abc import Callable
 
+from app.config import DEFAULT_PROBE_TIMEOUT_SECONDS as PROBE_TIMEOUT_SECONDS
+
 PROBE_INTERVAL_SECONDS = 0.5
-PROBE_TIMEOUT_SECONDS = 30
 PROBE_OK = "ok"
 PROBE_TIMEOUT = "timeout"
 
@@ -18,11 +19,12 @@ def wait_ready(
     container_name: str,
     port: int,
     *,
+    timeout_seconds: float = PROBE_TIMEOUT_SECONDS,
     connector: Connector | None = None,
     sleep: Callable[[float], None] | None = None,
     monotonic: Callable[[], float] | None = None,
 ) -> str:
-    """Ждать TCP ``container_name:port`` до ``PROBE_TIMEOUT_SECONDS``.
+    """Ждать открытия TCP-порта ``container_name:port`` до ``timeout_seconds`` секунд.
 
     Успех — ``ok``. Окно вышло — ``timeout``. ``connector`` подменяет соединение,
     чтобы тест не открывал сокет. По умолчанию соединитель вызывает TCP.
@@ -35,7 +37,7 @@ def wait_ready(
     connect = tcp_connector if connector is None else connector
     pause = time.sleep if sleep is None else sleep
     clock = time.monotonic if monotonic is None else monotonic
-    deadline = clock() + PROBE_TIMEOUT_SECONDS
+    deadline = clock() + timeout_seconds
     while clock() < deadline:
         started = clock()
         if connect(host, checked_port):

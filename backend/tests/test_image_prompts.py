@@ -103,6 +103,9 @@ def test_copy_default_and_edit_one_prompt(prompts, name, other):
     assert response.json() == {"content": source.split("\n---\n", 1)[1].strip(), "version": 0}
     for parameter in ("shared_folders", "/shared/input", "/shared/output", "`ro`", "`rw`"):
         assert parameter in response.json()["content"]
+    if name == "pack":
+        assert "/run/polygon/ca.pem" in response.json()["content"]
+        assert "Проверь, учитывает ли клиент окружение" in response.json()["content"]
     assert "no-store" in response.headers["cache-control"]
     unchanged = client.get(f"/api/prompts/{other}").json()
     client.cookies.set(COOKIE_NAME, logins["admin"])

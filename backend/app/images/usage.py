@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.db import current_session
 from app.images.models import Image
-from app.runtime.models import App
+from app.runtime.models import App, AppTLS
 
 
 def _missing_relation(exc: BaseException) -> bool:
@@ -30,6 +30,8 @@ def image_in_use(image_id: UUID) -> bool:
     try:
         with db.begin_nested():
             found = db.scalar(statement)
+            if found is None:
+                found = db.scalar(select(AppTLS.app_id).where(AppTLS.candidate_image_id == image_id).limit(1))
     except SQLAlchemyError as exc:
         if _missing_relation(exc):
             return False
@@ -47,6 +49,13 @@ def image_apps(image_ids: list[UUID]) -> dict[UUID, list[dict[str, str]]]:
             .order_by(App.slug, App.id)
         )
         for image_id, app_id, slug in rows:
+            result.setdefault(image_id, []).append({"id": str(app_id), "slug": slug})
+        pending = current_session().execute(
+            select(AppTLS.candidate_image_id, App.id, App.slug)
+            .join(App, App.id == AppTLS.app_id)
+            .where(AppTLS.candidate_image_id.in_(image_ids))
+        )
+        for image_id, app_id, slug in pending:
             result.setdefault(image_id, []).append({"id": str(app_id), "slug": slug})
     return result
 

@@ -34,6 +34,7 @@ from app.quotas.service import (
     create_profile,
     list_profiles,
     list_users,
+    quota_version,
     set_default_profile,
     set_user_quota,
     update_profile,
@@ -50,6 +51,7 @@ class Call:
     cookie: str | None
     body: bytes
     query: tuple[tuple[str, str], ...]
+    expected_version: str | None = None
 
 
 @router.get("/api/admin/quota-profiles")
@@ -270,7 +272,8 @@ def read_user(call: Call, user_id: str) -> JSONResponse:
         except QuotaFailed as exc:
             db.rollback()
             return _failed(exc)
-    return JSONResponse(status_code=200, content=payload)
+    version = quota_version(payload["profile_id"], payload["limits"], payload["overrides"])
+    return JSONResponse(status_code=200, content=payload, headers={"X-Quota-Version": version})
 
 
 def write_user_quota(call: Call, user_id: str) -> JSONResponse:
@@ -291,6 +294,7 @@ def write_user_quota(call: Call, user_id: str) -> JSONResponse:
                 parsed.profile_id,
                 parsed.overrides,
                 actor,
+                call.expected_version,
             )
             db.commit()
         except QuotaFailed as exc:
@@ -327,6 +331,7 @@ async def _call(request: Request, *, read_body: bool) -> Call:
         cookie=request.cookies.get(COOKIE_NAME),
         body=body,
         query=tuple(request.query_params.multi_items()),
+        expected_version=request.headers.get("X-Quota-Version"),
     )
 
 

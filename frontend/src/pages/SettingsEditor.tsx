@@ -6,6 +6,7 @@ import { FolderEditor, folderProblem } from "./FolderEditor";
 import { Icon, IconButton, Modal } from "../layout/Controls";
 import { ConfigImport, EnvValue } from "./ConfigImport";
 import { type EnvDraft, MAX_ENV_PAIRS, envPayload, envProblem, pathProblem, sameDatabases, validPort } from "./polygonConfig";
+import { TlsCertificatesEditor, initialTlsDraft, tlsPatch, tlsProblem } from "./TlsCertificatesEditor";
 
 type Props = { app: App; close: () => void; saved: (app: App, restart: boolean) => void };
 
@@ -21,6 +22,8 @@ export function SettingsEditor({ app, close, saved }: Props) {
   const [restart, setRestart] = useState(original.auto_restart ?? true);
   const [rows, setRows] = useState<EnvDraft[]>(original.env);
   const [databases, setDatabases] = useState(original.databases);
+  const [tls, setTls] = useState(() => initialTlsDraft(original.tls));
+  const [checkingTls, setCheckingTls] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const submitRef = useRef<HTMLButtonElement>(null);
   const [busy,setBusy] = useState(false);
@@ -34,12 +37,15 @@ export function SettingsEditor({ app, close, saved }: Props) {
   if (databases && !sameDatabases(databases, original.databases)) patch.databases = databases;
   if ((health||null)!==(original.health_path??null)) patch.health_path = health||null;
   if (restart!==(original.auto_restart??true)) patch.auto_restart = restart;
-  const recreate = app.desired_state==="running" && !!(patch.container_port || patch.data_path || patch.env);
+  const nextTls = tlsPatch(original.tls, tls);
+  if (nextTls !== undefined) patch.tls = nextTls;
+  const tlsError = tlsProblem(tls, rows);
+  const recreate = app.desired_state==="running" && !!(patch.container_port || patch.data_path || patch.env || nextTls !== undefined);
   const envError = envProblem(rows);
   const pathError = pathProblem(path);
   const invalidHealth = health!=="" && (!/^\/[a-zA-Z0-9._~/-]{0,255}$/.test(health) || health.includes("//") || health.split("/").includes(".."));
   const stale = app.settings_version !== original.settings_version;
-  const disabled = busy || stale || Object.keys(patch).length===1 || !validPort(port) || !!envError || !!pathError || invalidHealth ||
+  const disabled = busy || checkingTls || !!tlsError || app.tls?.state === "applying" || stale || Object.keys(patch).length===1 || !validPort(port) || !!envError || !!pathError || invalidHealth ||
     app.resources_pending || !!folderProblem(folders, path) || (!!patch.shared_folders && !canEditFolders);
   async function save() {
     if (disabled) return;
@@ -60,6 +66,7 @@ export function SettingsEditor({ app, close, saved }: Props) {
     requestAnimationFrame(() => submitRef.current?.focus({ preventScroll: true }));
   }
   const changes = [
+    nextTls === null ? "Отключение дополнительных сертификатов" : nextTls ? "TLS-сертификаты" : "",
     patch.container_port !== undefined ? "Порт контейнера" : "",
     patch.data_path !== undefined ? "Путь данных" : "",
     patch.env !== undefined ? "Переменные окружения" : "",
@@ -115,6 +122,8 @@ export function SettingsEditor({ app, close, saved }: Props) {
         </label>
         <label className="config-switch"><input type="checkbox" checked={restart} onChange={e=>setRestart(e.target.checked)}/>
           Перезапускать при аварийном завершении</label>
+        <TlsCertificatesEditor app={original} value={tls} onChange={setTls}
+          checking={checkingTls} onChecking={setCheckingTls} problem={tlsError} />
         <div className="section-head"><h3>Переменные окружения</h3>
           <button className="btn" type="button" disabled={rows.length >= MAX_ENV_PAIRS} onClick={()=>setRows([...rows,{name:"",value:"",visible:false}])}><Icon name="+"/>Добавить</button>
         </div>

@@ -1,6 +1,8 @@
 import { NavLink, useLocation, useNavigate } from "react-router";
 
 const LINKS = [
+  { to: "/admin/analytics", label: "Аналитика" },
+  { to: "/admin/attention", label: "Центр внимания" },
   { to: "/admin/users", label: "Пользователи" },
   { to: "/admin/quotas", label: "Квоты" },
   { to: "/admin/apps", label: "Ресурсы" },

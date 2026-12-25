@@ -23,6 +23,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from app import worker as worker_module
+from app.analytics.api import router as analytics_router
 from app.api.admin_gate import AdminGateMiddleware
 from app.api.admin_quotas import router as admin_router
 from app.api.apps import router as apps_router
@@ -236,6 +237,7 @@ def _app() -> FastAPI:
     app.include_router(sessions_router)
     app.include_router(folders_router)
     app.include_router(apps_router)
+    app.include_router(analytics_router)
     app.include_router(admin_router)
     return app
 
@@ -323,7 +325,7 @@ def world(postgres_server: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
                 )
             )
         }
-    assert version == "0017_app_databases"
+    assert version == "0019_app_tls"
     assert "object_id" in columns
     assert "app_id" not in columns
     with TestClient(_app()) as client:
@@ -1644,6 +1646,7 @@ def test_e5_32_probe_ok_timeout_and_exit(world: World) -> None:
     started = audits(world, "app.started", UUID(app_id))
     assert started[-1].details["probe"] == "ok"
 
+    apply_settings(world, PROBE_TIMEOUT_SECONDS="45")
     timeout_id = create(world, image_id).json()["id"]
     assert call(world, "POST", f"/api/apps/{timeout_id}/start").status_code == 200
     clock = _Clock()
@@ -1652,6 +1655,7 @@ def test_e5_32_probe_ok_timeout_and_exit(world: World) -> None:
     probe_control.monotonic = clock.monotonic
     assert run_kind(world, HEAVY_KINDS, "app.start")["status"] == "succeeded"  # type: ignore[index]
     timed = audits(world, "app.started", UUID(timeout_id))
+    assert clock.now == 45
     assert timed[-1].details["probe"] == "timeout"
     assert app_row(world, timeout_id).runtime_status == "running"  # type: ignore[union-attr]
 
@@ -2281,8 +2285,10 @@ def test_delete_local_account(world: World) -> None:
         assert not user.is_admin and not user.is_user
         assert db.get(UserQuotaOverride, target) is None
     assert not jobs_for(world, target, "quota.apply")
-    event, = audits(world, "account.local_deleted", target)
-    assert event.actor_id == world.admin_id and event.details == {"username": creds["username"]}
+    with Session(world.engine) as db:
+        event = db.scalar(select(AuditEvent).where(AuditEvent.action == "account.local_deleted"))
+        assert event.actor_id == world.admin_id and event.object_id is None
+        assert event.details == {"deleted": True}
     replacement = call(world, "POST", path, who="admin", body=body)
     assert replacement.status_code == 201 and replacement.json()["id"] != str(target)
 
@@ -2294,11 +2300,11 @@ def test_ad_role_across_sessions_and_logins(world: World) -> None:
     assert call(world, "PUT", url, body={"role": "admin"}).status_code == 403
     assert call(world, "PUT", f"{path}/{world.admin_id}/role", who="admin", body={"role": "user"}).status_code == 409
     assert call(world, "PUT", url, who="admin", body={"role": "bad"}).status_code == 422
-    for role, expected, directory_admin in (("admin", 200, False), ("user", 403, True)):
+    for role, expected in (("admin", 200), ("user", 403)):
         world.client.cookies.clear()
         assert call(world, "PUT", url, who="admin", body={"role": role}).status_code == 200
         assert call(world, "GET", path).status_code == expected
-        entry = DirectoryUser("CN=Alice", str(MEMBER_GUID), "Алиса", True, directory_admin)
+        entry = DirectoryUser("CN=Alice", str(MEMBER_GUID), "Алиса")
         with patch("app.auth.directory.authenticate", return_value=entry):
             assert call(world, "POST", "/api/session", who="none",
                         body={"username": "alice", "password": "directory-fixture"}).status_code == 204

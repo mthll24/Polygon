@@ -343,6 +343,7 @@ describe("cabinet screens", () => {
 
     let signedIn = true;
     const adminCalls = stubFetch((url, method) => {
+      if (url.startsWith("/api/admin/attention/inbox?")) return jsonResponse(200, {total: 2, critical: null});
       if (url === "/api/me") {
         if (!signedIn) {
           return jsonResponse(401, envelope("unauthenticated", "нет"));
@@ -367,14 +368,15 @@ describe("cabinet screens", () => {
     expect(screen.getByText("Алиса")).toBeTruthy();
     expect(screen.queryByText("alice")).toBeNull();
     expect(screen.queryByText("Не то")).toBeNull();
-    expect(adminCalls.some((call) => call.url.startsWith("/api/admin"))).toBe(false);
+    expect(adminCalls.filter(c=>c.url.startsWith("/api/admin")).map(c=>c.url))
+      .toEqual([expect.stringMatching(/^\/api\/admin\/attention\/inbox\?/)]);
 
     fireEvent.click(screen.getByRole("button", { name: "Выйти" }));
     await waitFor(() => {
       expect(screen.getByTestId("location").textContent).toBe("/login");
     });
     expect(adminCalls.some((call) => call.method === "DELETE" && call.url === "/api/session")).toBe(true);
-    expect(adminCalls.some((call) => call.url.startsWith("/api/admin"))).toBe(false);
+    expect(adminCalls.filter(c=>c.url.startsWith("/api/admin"))).toHaveLength(1);
     cleanup();
     vi.unstubAllGlobals();
 

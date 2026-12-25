@@ -65,7 +65,23 @@ export type SharedFolder = { id: string; name: string; mode: FolderMode; availab
 export type FolderLink = { folder_id: string; target: string; mode: FolderMode };
 export type AppFolder = FolderLink & { name: string | null; permitted: boolean };
 
+export type TlsProfile = "node" | "requests" | "httpx" | "java" | "dotnet" | "go" | "manual";
+export type CaInfo = {
+  fingerprint: string;
+  subject: string;
+  issuer: string;
+  valid_from: string;
+  valid_until: string;
+};
+export type AppTls = {
+  profile: TlsProfile | null;
+  certificates: CaInfo[];
+  state: "disabled" | "saved" | "applying" | "mounted";
+  error: string | null;
+};
+
 export type App = {
+  tls?: AppTls;
   route_pending?: boolean;
   databases?: DatabaseSummary[];
   shared_folders?: AppFolder[];
@@ -90,6 +106,7 @@ export type App = {
 };
 
 export type SettingsPatch = Partial<Pick<App, "container_port" | "data_path" | "env" | "databases" | "health_path" | "auto_restart">> & {
+  tls?: {profile: TlsProfile; keep: string[]; pem: string} | null;
   shared_folders?: FolderLink[];
   settings_version: number;
   restart_confirmed?: boolean;

@@ -28,7 +28,7 @@ class RoutingPort:
 - Не меняет server кабинета, кроме `location /api/tus/` и предела тела запроса.
 - Не выпускает сертификат, не правит DNS и не слушает одновременно 80 и 443 у одного приложения. Редиректа с 80 на 443 нет.
 - Не ставит перед приложением аутентификацию AD, `auth_request` и `auth_basic`.
-- Не добавляет переменные окружения, виды задач, коды ошибок HTTP и действия журнала. Отдельной записи аудита для `nginx.reload` контракт не требует.
+- Не добавляет виды задач, коды ошибок HTTP и действия журнала. Отдельной записи аудита для `nginx.reload` контракт не требует.
 - Не проксирует TCP и UDP. Не публикует `REGISTRY_URL` и не монтирует сокет Docker в контейнер nginx.
 - API не вызывает порт, Docker и `nginx -s reload`. Задачу создаёт воркер.
 
@@ -91,7 +91,7 @@ Slug к моменту вызова уже удовлетворяет выраж
 
 ### Предел тела
 
-В каждом server-блоке приложения `client_max_body_size 1m`.
+Воркер задаёт `client_max_body_size` в каждом блоке `server` приложения по переменной `NGINX_APP_MAX_BODY_SIZE`. По умолчанию действует `256m` (256 МиБ на всё тело запроса). После изменения `.env` пересоздайте воркер. При сверке он обновит и существующие маршруты.
 
 Предел кабинета считается так:
 
@@ -113,7 +113,7 @@ limit = max(limit, каждое непустое max_image_bytes персона�
 
 ## Реализация
 
-Новых имён переменных окружения нет. Читаются `NGINX_APPS_DIR`, `NGINX_CONTAINER_NAME`, `APPS_DOMAIN`, `CABINET_DOMAIN`, `TLS_CERT_PATH`, `TLS_KEY_PATH`, `TLS_MODE`, `PLATFORM_NETWORK`. `TLS_MODE` — только `on` или `off`.
+Воркер читает `NGINX_APP_MAX_BODY_SIZE`, `NGINX_APPS_DIR`, `NGINX_CONTAINER_NAME`, `APPS_DOMAIN`, `CABINET_DOMAIN`, `TLS_CERT_PATH`, `TLS_KEY_PATH`, `TLS_MODE`, `PLATFORM_NETWORK`. `TLS_MODE` — только `on` или `off`.
 
 Импорты модулей, включая Docker SDK, стоят в начале файла. Внутри функций импортов нет. Модуль `app.nginx.control` импортирует Docker SDK и подключается только процессом `python -m app.worker`. API его не импортирует.
 
@@ -200,7 +200,6 @@ location /api/tus/ {
 server {
     __LISTEN_DIRECTIVE__
     server_name __SERVER_NAME__;
-    client_max_body_size 1m;
 __SSL_DIRECTIVES__
 __SERVER_EXTRA__
     location / {
@@ -231,7 +230,7 @@ __LOCATION_BODY__
 
 ### Ветка running=True
 
-`__SERVER_EXTRA__` пуст. `__LOCATION_BODY__`:
+`__SERVER_EXTRA__` содержит `client_max_body_size` и переменные телеметрии. В `__LOCATION_BODY__` попадает следующий блок.
 
 ```nginx
         set $dump_upstream __UPSTREAM_HOST__:__UPSTREAM_PORT__;
@@ -242,7 +241,11 @@ __LOCATION_BODY__
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $dump_connection_upgrade;
+        proxy_connect_timeout 600s;
+        proxy_send_timeout 600s;
         proxy_read_timeout 3600s;
+        client_body_timeout 600s;
+        send_timeout 600s;
 ```
 
 `__UPSTREAM_HOST__` — `app-` + канонический UUID. `__UPSTREAM_PORT__` — десятичное представление порта, без кавычек и без пути. После порта нет слэша: исходный URI уходит в контейнер как есть (при `proxy_pass` с переменной и без пути nginx передаёт URI запроса без изменений). Адрес лежит в переменной, а не прямо в `proxy_pass`, чтобы nginx резолвил имя контейнера во время запроса, а не при загрузке конфигурации.
@@ -264,7 +267,7 @@ resolver 127.0.0.11 valid=10s ipv6=off;
 
 Это встроенный DNS Docker. Без него `proxy_pass` с переменной не работает. Резолв во время запроса означает, что `nginx -t` и запуск nginx не падают, когда контейнера нет в сети (остановлен, удалён, ещё не создан): раньше один такой контейнер заставлял `nginx -t` отвергнуть общую конфигурацию, блокировал reload всех приложений и мог не дать nginx стартовать. Запрос к адресу, чьего контейнера нет, получает от nginx `502`; конфигурация других приложений от этого не страдает.
 
-`proxy_read_timeout 3600s` держит длинное соединение WebSocket. Отдельный `proxy_buffering` этап не задаёт.
+В примере приведены значения по умолчанию. Воркер берёт таймауты из переменных `NGINX_<ИМЯ_ДИРЕКТИВЫ>_SECONDS` раздела 6 контракта. Ожидание данных от приложения (`proxy_read_timeout`) распространяется и на WebSocket. Отдельный `proxy_buffering` этап не задаёт.
 
 ### Ветка running=False
 
@@ -274,7 +277,7 @@ resolver 127.0.0.11 valid=10s ipv6=off;
         return 503;
 ```
 
-`__SERVER_EXTRA__`:
+Для остановленного приложения воркер добавляет в `__SERVER_EXTRA__` после лимита и переменных телеметрии следующий блок.
 
 ```nginx
     error_page 503 @dump_stopped;
@@ -386,7 +389,7 @@ def cabinet_client_max_body_size(
 
 ### Предел кабинета и зона приложений
 
-`client_max_body_size` для образа записан в `location /api/tus/` кабинета через `cabinet-body.directive`. В контексте `http` и в server кабинета большой предел не ставится; остальной `/api/` ограничен `1m`. У приложения директива `1m` стоит в его server и перекрывает наследство.
+`client_max_body_size` для образа записан в `location /api/tus/` кабинета через `cabinet-body.directive`. В контексте `http` и в server кабинета большой предел не ставится; остальной `/api/` ограничен `1m`. Для каждого приложения воркер задаёт отдельный предел `NGINX_APP_MAX_BODY_SIZE`.
 
 Примеры функции:
 
@@ -402,7 +405,7 @@ NULL в таблице — пустое переопределение, оно �
 
 ## Уточнения внутри контракта
 
-Контракт задаёт поведение и не задаёт файловую раскладку, маркеры, блокировку и число `1m`. Принятые уточнения:
+Контракт оставляет выбор файловой раскладки, маркеров и блокировки за реализацией. Принятые уточнения:
 
 1. Имя файла — `NGINX_APPS_DIR/<32 hex>.conf`. Имя файла контракт не фиксирует. Хост upstream при этом остаётся каноническим `app-<app_id>` с дефисами.
 2. Параметр `running` истинен только при `runtime_status=running`. `pending`, `starting`, `stopping`, `exited` и `failed` дают `running=False`. `desired_state` на выбор ветки не влияет. Порт статус в базе не читает.
@@ -411,25 +414,25 @@ NULL в таблице — пустое переопределение, оно �
 5. Ненулевой код процесса nginx — постоянный `failed` без reload. Неудавшийся запуск exec — временный сбой, не больше трёх исполнений задачи.
 6. Параллельность снимает `pg_advisory_lock(864200601)`. Потеря записи во время `nginx -t` снимается отпечатком каталога и не более чем пятью циклами проверки в одной задаче.
 7. Подстановка — замена маркеров `__...__`. Пользовательский текст в конфиг не исполняется. Запрещённые slug и совпадение `server_name` с `CABINET_DOMAIN` файл не получают.
-8. Тело приложения — `1m`. Предел загрузки образа — максимум из пола `2147483648`, всех профилей и непустых персональных `max_image_bytes`; он действует только в `location /api/tus/` кабинета, остальной `/api/` — `1m`.
+8. Размер тела запроса к приложению задаёт `NGINX_APP_MAX_BODY_SIZE` (по умолчанию `256m`). Для `location /api/tus/` кабинета предел вычисляется как максимум из `2147483648`, значений `max_image_bytes` всех профилей и непустых персональных переопределений. Остальной `/api/` ограничен `1m`.
 9. Видимый текст страницы остановки — ровно `приложение остановлено`. Ответ несёт `Cache-Control: no-store`.
-10. Для WebSocket заданы карта `$dump_connection_upgrade`, HTTP/1.1 и `proxy_read_timeout 3600s`.
+10. Для WebSocket заданы карта `$dump_connection_upgrade`, HTTP/1.1 и `proxy_read_timeout` (по умолчанию 3600 секунд).
 11. При `TLS_MODE=on` приложение слушает только 443 и берёт `TLS_CERT_PATH` и `TLS_KEY_PATH`. При `TLS_MODE=off` слушает только 80. Редиректа нет.
 12. Контейнер nginx подключён к `PLATFORM_NETWORK`. DNS-записи этап не создаёт: имя `*.<APPS_DOMAIN>` уже ведёт на этот nginx, поэтому остановленное приложение остаётся в DNS.
 13. Журнал аудита этап не расширяет.
-14. Новых переменных окружения нет. Команды nginx передаются массивом аргументов, без оболочки и без `envsubst` всего файла.
+14. Команды nginx передаются массивом аргументов, без оболочки и без `envsubst` всего файла.
 15. Свои `access_log` и `error_log` у server приложения не задаются.
 16. Адаптер квот зависит от имён таблиц этапа 3. Формула предела от этих имён не зависит.
 17. Файлы маршрутов строит сверка из таблицы `apps`. Вызовы `apply` и `remove` из обработчиков — быстрый путь, а не единственный источник истины: так не нужны откат файлов при откате базы и повторы после сбоя обработчика.
 18. Upstream задан переменной с `resolver 127.0.0.11`. Прямой `proxy_pass http://app-...` заставлял бы `nginx -t` падать на каждом исчезнувшем контейнере и делал бы правило «`running=True` только когда имя резолвится» обязательным.
-19. Большой предел тела стоит только в `location /api/tus/`. Остальной `/api/` держит `1m`.
+19. В кабинете повышенный предел действует только в `location /api/tus/`. Остальной `/api/` держит `1m`.
 20. `worker_shutdown_timeout 3600s` ограничивает число живых старых worker-процессов после частых reload.
 
 ## Критерии приёмки
 
 ### E6-01
 
-`apply(..., running=True)` создаёт `NGINX_APPS_DIR/<32 строчных hex>.conf`. В файле есть `server_name <slug>.<APPS_DOMAIN>;`, `client_max_body_size 1m;`, `set $dump_upstream app-<канонический UUID>:<port>;` и `proxy_pass http://$dump_upstream;` без пути и без слэша после порта, `proxy_http_version 1.1;`, `Host $host`, `X-Forwarded-For $proxy_add_x_forwarded_for`, `X-Forwarded-Proto $scheme`, `Upgrade $http_upgrade`, `Connection $dump_connection_upgrade`. Хост совпадает с именем контейнера `app-<app_id>`. `default_server` нет. Маркеры `__...__` отсутствуют, переменные `$` на месте.
+`apply(..., running=True)` создаёт `NGINX_APPS_DIR/<32 строчных hex>.conf`. При настройках по умолчанию в файле есть `server_name <slug>.<APPS_DOMAIN>;`, `client_max_body_size 256m;`, `set $dump_upstream app-<канонический UUID>:<port>;` и `proxy_pass http://$dump_upstream;` без пути и без слэша после порта, `proxy_http_version 1.1;`, `Host $host`, `X-Forwarded-For $proxy_add_x_forwarded_for`, `X-Forwarded-Proto $scheme`, `Upgrade $http_upgrade`, `Connection $dump_connection_upgrade`. Хост совпадает с именем контейнера `app-<app_id>`. `default_server` нет. Маркеры `__...__` отсутствуют, переменные `$` на месте.
 
 ### E6-02
 
@@ -473,7 +476,7 @@ NULL в таблице — пустое переопределение, оно �
 
 ### E6-12
 
-В server приложения `client_max_body_size 1m;`. Большой предел загрузки образа записан в `cabinet-body.directive` и подключён из `location /api/tus/` кабинета. В `location /api/` кабинета `client_max_body_size 1m;`. В контексте `http` и в server кабинета большого предела нет, поэтому приложение его не наследует.
+В блоке `server` приложения по умолчанию стоит `client_max_body_size 256m;`. При `NGINX_APP_MAX_BODY_SIZE=200m` воркер меняет директиву на `client_max_body_size 200m;`. Большой предел загрузки образа записан в `cabinet-body.directive` и подключён из `location /api/tus/` кабинета. В `location /api/` кабинета `client_max_body_size 1m;`. В контексте `http` и в server кабинета большого предела нет, поэтому приложение его не наследует.
 
 ### E6-13
 
@@ -537,9 +540,9 @@ NULL в таблице — пустое переопределение, оно �
 server {
     listen 443 ssl;
     server_name notes.apps.example.test;
-    client_max_body_size 1m;
     ssl_certificate "/certs/tls.crt";
     ssl_certificate_key "/certs/tls.key";
+    client_max_body_size 256m;
 
     location / {
         set $dump_upstream app-3f1c2a90-4b6d-4e2a-8c11-0a9b8c7d6e5f:8080;
@@ -550,7 +553,11 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $dump_connection_upgrade;
+        proxy_connect_timeout 600s;
+        proxy_send_timeout 600s;
         proxy_read_timeout 3600s;
+        client_body_timeout 600s;
+        send_timeout 600s;
     }
 }
 ```
@@ -561,7 +568,7 @@ server {
 server {
     listen 80;
     server_name notes.apps.example.test;
-    client_max_body_size 1m;
+    client_max_body_size 256m;
 
     error_page 503 @dump_stopped;
 

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
@@ -274,12 +276,18 @@ def remove_user_quota(db: Session, user_id: UUID) -> None:
     _enqueue_body_limit(db, previous_body)
 
 
+def quota_version(profile_id, limits, overrides) -> str:
+    snapshot = json.dumps([str(profile_id), limits, overrides], sort_keys=True)
+    return hashlib.sha256(snapshot.encode()).hexdigest()
+
+
 def set_user_quota(
     db: Session,
     user_id: UUID,
     profile_id: UUID,
     overrides: dict[str, int | None],
     actor_id: UUID,
+    expected_version: str | None = None,
 ) -> dict[str, object]:
     """Записать профиль и все девять переопределений. Сжатие диска откатывает запрос."""
 
@@ -296,12 +304,17 @@ def set_user_quota(
         )
         previous_overrides = overrides_payload(override)
         before = effective_limits(user)
+        if expected_version and expected_version != quota_version(user.quota_profile_id, before, previous_overrides):
+            raise QuotaFailed(409, "conflict", "Квота изменилась. Обновите карточку.")
         old_disk = before["disk_bytes"]
         after = {key: getattr(profile, key) if overrides[key] is None else overrides[key] for key in LIMIT_KEYS}
         _check_allocations(db, user, before, after)
         raw_disk = overrides["disk_bytes"]
         new_disk = int(profile.disk_bytes) if raw_disk is None else int(raw_disk)
-        used = directory_size(volume_path(user))
+        try:
+            used = directory_size(volume_path(user), strict=True) if new_disk < old_disk else directory_size(volume_path(user))
+        except OSError as exc:
+            raise QuotaFailed(409, "conflict", "Не удалось полностью измерить диск.") from exc
         if new_disk < used:
             raise QuotaFailed(
                 409,
@@ -384,6 +397,7 @@ def user_card(db: Session, user_id: UUID) -> dict[str, object]:
         "allocated": a.desired_state == "running" or a.runtime_status in ("starting", "running", "stopping")} for a in apps]
     events = db.execute(select(AuditEvent, User.username).outerjoin(User, User.id == AuditEvent.actor_id)
         .where(AuditEvent.object_type == "user", AuditEvent.object_id == user.id,
+               AuditEvent.created_at > func.now() - text("interval '12 months'"),
                AuditEvent.action.in_(("quota.assigned", "quota.inherited")))
         .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()))
     card["history"] = [{"date": format_created_at(event.created_at), "actor": actor or "Система",
@@ -397,7 +411,8 @@ def audit_page(
     db: Session, *, limit: int, offset: int, actor: str | None = None,
     event: str | None = None, since: datetime | None = None, until: datetime | None = None,
 ) -> dict[str, object]:
-    query = select(AuditEvent, User.username).outerjoin(User, User.id == AuditEvent.actor_id)
+    query = select(AuditEvent, User.username).outerjoin(User, User.id == AuditEvent.actor_id).where(
+        AuditEvent.created_at > func.now() - text("interval '12 months'"))
     if actor:
         query = query.where(User.username.icontains(actor.strip(), autoescape=True))
     if event:

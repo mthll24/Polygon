@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.auth.cookies import COOKIE_NAME
 from app.runtime.app_database import read_app_database
-from app.runtime.dashboard import configure, monitoring
+from app.runtime.dashboard import configure, monitoring, preview_tls
 from app.runtime.database_files import download_snapshot, postgres_password
 from app.runtime.db_tunnel import issue_database_tunnel, serve_database_socket
 from app.runtime.logs import LogsUnavailable
@@ -60,6 +60,12 @@ def get_apps(request: Request) -> JSONResponse:
 @router.get("/api/apps/{app_id}/monitoring")
 def get_monitoring(app_id: str, request: Request, period: str = "15m") -> JSONResponse:
     return _call(lambda: monitoring(_session_id(request), app_id, period))
+
+
+@router.post("/api/apps/{app_id}/tls/preview")
+async def post_tls_preview(app_id: str, request: Request) -> JSONResponse:
+    body = await _json(request)
+    return await run_in_threadpool(_call, lambda: preview_tls(_session_id(request), app_id, body))
 
 
 @router.patch("/api/apps/{app_id}/settings")
