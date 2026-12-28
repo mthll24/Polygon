@@ -2,12 +2,18 @@ import { useEffect, useState } from "react";
 import { RackButton } from "../layout/Rack";
 import { failureText, listAudit, type AuditEvent } from "./adminApi";
 import { redactDetails } from "./redactDetails";
+import { mailResult } from "./mailLabels";
 
 export const AUDIT_PAGE_SIZE = 50;
 
 import { Empty, Retry } from "../layout/Controls";
 
 const actions: Record<string, string> = {
+  "notifications.enable": "Отправка почты включена",
+  "notifications.disable": "Отправка почты отключена",
+  "notifications.check": "Проверка подключения SMTP",
+  "notifications.test": "Запрос тестового письма",
+  "notifications.smtp_result": "Результат проверки SMTP",
   "admin.rule_updated": "Изменение правила",
   "attention.confirmed": "Подтверждение операции",
   "attention.applied": "Операция применена",
@@ -58,8 +64,27 @@ const actions: Record<string, string> = {
 
 export {actions as auditActions};
 
+const groups = [
+  ["Почта", ["notifications"]],
+  ["Центр внимания", ["attention", "admin.rule_updated"]],
+  ["Пользователи и вход", ["auth", "account"]],
+  ["Приложения", ["app", "admin.app_stopped", "admin.app_deleted"]],
+  ["Образы и промты", ["image", "admin.image_deleted", "admin.prompt_updated"]],
+  ["Сетевые папки", ["admin.folder_created", "admin.folder_updated", "admin.folder_deleted", "admin.folder_access"]],
+  ["Профили квот", ["quota"]],
+] as const;
+const groupedActions = groups.map(([label, keys]) => ({
+  label,
+  entries: Object.entries(actions).filter(([key]) => keys.some(k => key === k || key.startsWith(k + "."))),
+}));
+
 function describe(item: AuditEvent) {
   const d = redactDetails(item.details) as Record<string, unknown> | null;
+  if (item.action === "notifications.smtp_result") {
+    const kind = String(d?.kind);
+    return (kind === "test" ? "Тестовое письмо" : "Проверка связи") + " · " + mailResult(kind, String(d?.result));
+  }
+  if (item.action.startsWith("notifications.")) return "Корпоративная почта · SMTP";
   if (item.action.startsWith("admin.folder_") && typeof d?.name === "string") {
     const modes: Record<string, string> = { ro: "чтение", rw: "чтение и запись", none: "нет доступа" };
     return d.name + (d.mode ? " · " + modes[String(d.previous)] + " → " + modes[String(d.mode)] : "");
@@ -145,20 +170,24 @@ export function AuditPage() {
           Дата окончания <input type="date" name="until" />
         </label>
         <label>Кто выполнил <input type="search" placeholder="Логин" name="actor" /></label>
-        <select name="event" aria-label="Тип события">
-          <option value="">Все события</option>
-          {Object.entries(actions).map(([key, value]) => (
-            <option key={key} value={key}>
-              {value}
-            </option>
-          ))}
-        </select>
-        <button className="btn primary">Применить</button>
-        <button className="btn" type="reset">
-          Сбросить
-        </button>
+        <label>Тип события
+          <select name="event">
+            <option value="">Все события</option>
+            {groupedActions.map(({ label, entries }) => (
+              <optgroup label={label} key={label}>
+                {entries.map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+              </optgroup>
+            ))}
+          </select>
+        </label>
+        <div className="audit-actions">
+          <button className="btn primary">Применить</button>
+          <button className="btn" type="reset">Сбросить</button>
+        </div>
       </form>
-      {Object.keys(filters).length > 0 && <p className="meta">Активные фильтры · {Object.keys(filters).length}</p>}
+      {Object.keys(filters).length > 0 && <p className="meta" role="status">
+        Активные фильтры · {Object.keys(filters).length}{filters.event && " · " + actions[filters.event]}
+      </p>}
       {!page && !error && <p role="status">Загружаем журнал…</p>}
       {invalid && <p role="alert">{invalid}</p>}
       {error && <Retry message={error} retry={() => setFilters({ ...filters })} />}

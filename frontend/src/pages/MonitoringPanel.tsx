@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { getMonitoring } from "../api/resources";
 import type { App, Monitoring, Sample } from "../api/types";
 import { bytes, cpu, Icon, IconButton } from "../layout/Controls";
+import { Sections, SlidingTabs } from "../layout/SlidingTabs";
 import "./monitoring.css";
 
 const periods = { "15m": "15 мин", "1h": "Час", "24h": "Сутки", "7d": "Неделя" };
@@ -248,15 +249,14 @@ export function MonitoringPanel({ app }: { app: App }) {
           {error ? "Не удалось обновить данные" : data ? diagnosis(app,data) : "Загрузка…"}
         </span>
       </div>
-      <div className="periods" role="group" aria-label="Период">
-        {Object.entries(periods).map(([id,name]) => <button key={id} aria-pressed={period===id} onClick={()=>setPeriod(id)}>{name}</button>)}
-      </div>
+      <Sections variant="periods" label="Период" items={Object.keys(periods)}
+        titles={periods} current={period} select={setPeriod} />
     </div>
     {issue && latest && <div className="probe-help">
       Проверьте порт {app.container_port}{app.health_path && " и путь " + app.health_path} в настройках и сообщения в журнале приложения.
     </div>}
-    <div className="metric-strip">
-      {(Object.keys(metrics) as Metric[]).map(key => <button key={key} aria-pressed={key===metric}
+    <SlidingTabs className="metric-strip" current={metric} label="Показатель мониторинга">
+      {(Object.keys(metrics) as Metric[]).map(key => <button type="button" key={key} aria-pressed={key===metric}
         onClick={()=>setMetric(key)}>
         <Icon name={metrics[key].icon}/>
         <span>{metrics[key].label}
@@ -269,7 +269,7 @@ export function MonitoringPanel({ app }: { app: App }) {
           )}
         </span>
       </button>)}
-    </div>
+    </SlidingTabs>
     {data ? <Chart key={period + metric} data={data} metric={metric} limit={limits[metric]}/> :
       <div className="monitor-blank">{error ? "Повторим запрос через 10 секунд" : "Загружаем историю…"}</div>}
     <div className="monitor-summary">

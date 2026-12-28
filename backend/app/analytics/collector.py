@@ -10,6 +10,7 @@ from app.auth.models import User
 from app.db import bound_session, db_now
 from app.events import event
 from app.images.models import Image
+from app.notifications.incidents import quota_counts, quotas
 from app.quotas.directory_size import directory_size
 from app.quotas.models import QuotaProfile, UserQuotaOverride
 from app.quotas.paths import volume_path
@@ -156,6 +157,7 @@ def sample(db, root=ROOT):
         )
     }
     points = {}
+    quota_snapshots = {}
     people = []
     for u, profile, over, local in users:
         limits = {
@@ -183,6 +185,7 @@ def sample(db, root=ROOT):
         disk = disks.get("disk/" + str(u.id), {})
         complete = disk.get("size") is not None and now - disk.get("at", 0) <= 120
         image_count, image_bytes = images.get(u.id, (0, 0))
+        quota_snapshots[u.id] = (quota_counts(by_user[u.id], limits, image_count), limits)
         last_action, active_days, logins = actions.get(u.id, (None, 0, 0))
         d.update(
             scope="user",
@@ -222,6 +225,7 @@ def sample(db, root=ROOT):
     )
     records = [point(k, o, 10, t, d) for k, (o, d) in points.items() if o is None or o in active]
     insert_points(db, records)
+    quotas(db, {uid: values for uid, values in quota_snapshots.items() if uid in active})
     save(db, "sample", {**prior, "at": t, "count": len(records)})
     db.commit()
     db.execute(text("SELECT pg_advisory_xact_lock_shared(864201819)"))

@@ -3,6 +3,7 @@ export const cabinetPaths = {
   login: "/login",
   images: "/images",
   apps: "/apps",
+  notifications: "/notifications",
   app: "/apps/:id",
 } as const;
 

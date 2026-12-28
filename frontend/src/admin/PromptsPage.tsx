@@ -1,11 +1,33 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type FormEvent } from "react";
+import { diffArrays } from "diff";
 import { errorText } from "../api/errors";
 import { getPrompt, promptNames, savePrompt, type ImagePrompt, type PromptName } from "../api/resources";
 import { Copy, Retry } from "../layout/Controls";
 import { RackButton } from "../layout/Rack";
 import { useDraftProtection } from "./DraftProtection";
+import { Sections } from "../layout/SlidingTabs";
 
 const titles = { preflight: "Проверка приложения", pack: "Упаковка приложения" };
+
+function PromptChanges({ original, draft }: { original: string; draft: string }) {
+  const lines = (text: string) => text.split(/\r?\n/);
+  const changes = diffArrays(lines(original), lines(draft), { timeout: 100 });
+  if (!changes) return <p role="status">Слишком много изменений для построчного сравнения. Проверьте весь текст перед публикацией.</p>;
+  let before = 1, after = 1;
+  return <div className="prompt-changes" role="region" aria-label="Изменённые строки" tabIndex={0}>
+    {changes.map((part, index) => {
+      const start = part.added ? after : before;
+      if (!part.added) before += part.count;
+      if (!part.removed) after += part.count;
+      if (!part.added && !part.removed) return null;
+      return <div key={index} className="prompt-line" data-op={part.added ? "add" : "remove"}>
+        <b><span className="sr-only">{part.added ? "Добавлено со строки " : "Удалено со строки "}</span>
+          {part.added ? "+" : "−"} {start}</b>
+        <span>{part.value.map(line => line || "⏎").join("\n")}</span>
+      </div>;
+    })}
+  </div>;
+}
 
 function PromptEditor({ name, onDirty }: {
   name: PromptName;
@@ -18,6 +40,7 @@ function PromptEditor({ name, onDirty }: {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
+  const [compare, setCompare] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -44,6 +67,7 @@ function PromptEditor({ name, onDirty }: {
     event.preventDefault();
     if (!current || !canSave) return;
     setSaving(true);
+    setCompare(false);
     setError("");
     try {
       const result = await savePrompt(name, { content: draft, version: current.version });
@@ -73,11 +97,13 @@ function PromptEditor({ name, onDirty }: {
         <textarea rows={18} value={draft} disabled={saving} required maxLength={100000}
           onChange={(event) => {
             setDraft(event.currentTarget.value);
+            setCompare(false);
             setSaved(false);
             if (!conflict) setError("");
           }} />
       </label>
       {error && <p className="error-text" role="alert">{error}</p>}
+      {compare && changed && <PromptChanges original={current.content} draft={draft} />}
       <div className="section-head prompt-actions">
         <small role="status" className="muted">
           {saved ? "Сохранено. Новый текст доступен в «Образах»." :
@@ -85,6 +111,8 @@ function PromptEditor({ name, onDirty }: {
             changed ? "Есть несохранённые изменения" : `${draft.length.toLocaleString("ru-RU")} символов`}
         </small>
         <div className="row-actions">
+          {changed && <button type="button" className="btn" aria-expanded={compare}
+            onClick={() => setCompare(!compare)}>{compare ? "Скрыть изменения" : "Показать изменения"}</button>}
           {conflict && <Copy value={draft} label="черновик промта" />}
           {conflict ? (
             <button type="button" className="btn" onClick={() => {
@@ -93,10 +121,10 @@ function PromptEditor({ name, onDirty }: {
             }}>Отменить правки и загрузить новую версию</button>
           ) : (
             <button type="button" className="btn" disabled={!changed || saving}
-              onClick={() => { setDraft(current.content); setError(""); }}>Отменить изменения</button>
+              onClick={() => { setDraft(current.content); setCompare(false); setError(""); }}>Отменить изменения</button>
           )}
           <RackButton type="submit" code="SAVE" variant="primary" disabled={!canSave}>
-            {saving ? "Сохранение…" : "Сохранить"}
+            {saving ? "Публикация…" : "Опубликовать для всех"}
           </RackButton>
         </div>
       </div>
@@ -118,18 +146,11 @@ export function PromptsPage() {
     <section className="page">
       <header>
         <h1>Промты</h1>
-        <p className="muted">После сохранения текст сразу доступен всем в разделе «Образы».</p>
+        <p className="muted">После публикации текст сразу доступен всем в разделе «Образы».</p>
       </header>
       <div className="sheet stack prompt-editor">
-        <div className="sections" role="group" aria-label="Выбор промта">
-          {promptNames.map((name) => (
-            <button type="button" key={name} aria-pressed={selected === name}
-              aria-description={dirty[name] ? "Есть несохранённые изменения" : undefined}
-              onClick={() => setSelected(name)}>
-              {titles[name]}{dirty[name] && <span aria-hidden="true" className="draft-dot" />}
-            </button>
-          ))}
-        </div>
+        <Sections items={promptNames} current={selected} select={setSelected}
+          label="Выбор промта" titles={titles} dirty={dirty} />
         {promptNames.map((name) => (
           <div key={name} hidden={selected !== name}>
             <PromptEditor name={name} onDirty={markDirty} />

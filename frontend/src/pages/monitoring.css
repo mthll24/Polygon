@@ -20,28 +20,35 @@
 .probe-status.good {color:var(--status-ok)}
 .probe-status.bad, .config-edit [role=alert] {color:var(--status-danger)!important}
 .probe-help {color:var(--status-warn);line-height:1.55;font-size:14px}
-.periods {
+.periods.tab-track {
+  --tab-radius: 7px;
+  --tab-padding: 3px;
+  --tab-ink: var(--accent-signal-hover);
+  --tab-fill: var(--accent-signal-bg);
   display:flex;
-  padding:3px;
+  padding:var(--tab-padding);
   gap:2px;
   border:1px solid var(--border-hairline);
   background:var(--bg-input);
   border-radius:10px;
 }
-.periods button,.metric-strip button {
+.periods :is(button,.tab-face),.metric-strip button {
   border:0;
   background:transparent;
   color:var(--text-secondary);
-  cursor:pointer;
   font:inherit;
   transition:background-color 140ms,border-color 140ms;
 }
-.periods button {flex:1 0 auto;padding:6px 15px;font-size:13px;border-radius:7px;font-weight:550}
+.periods :is(button,.tab-face) {flex:1 0 auto;padding:6px 15px;font-size:13px;border-radius:var(--tab-radius);font-weight:550}
 @media (hover:hover) and (pointer:fine) {
   .periods button:hover,.metric-strip button:hover {background:var(--hover-row)}
 }
-.periods button[aria-pressed=true] {background:var(--accent-signal-bg);color:var(--accent-signal-hover)}
+.periods:not([data-slide]) button[aria-pressed=true] {background:var(--tab-fill);color:var(--tab-ink)}
 .metric-strip,.monitor-summary {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.metric-strip.tab-track {
+  --tab-radius: 10px;
+  --tab-fill: var(--accent-signal-bg);
+}
 .metric-strip button,.monitor-summary>div {
   display:flex;
   align-items:center;
@@ -53,14 +60,15 @@
 .metric-strip button {
   padding:10px 18px;
   border:1px solid var(--border-hairline);
-  border-radius:10px;
+  border-radius:var(--tab-radius);
   background:#14233435;
 }
 .metric-strip button[aria-pressed=true] {
   border-color:var(--metric);
-  background:var(--accent-signal-bg);
+  background:transparent;
   color:var(--accent-signal-hover);
 }
+.metric-strip:not([data-slide]) button[aria-pressed=true] {background:var(--tab-fill)}
 .metric-strip svg,.monitor-summary svg {width:24px;height:24px;flex:none;color:currentColor;stroke-width:1.55}
 .metric-strip strong,.monitor-summary strong {display:block;font-size:15px;font-weight:600;color:var(--text-primary);margin-top:3px;overflow-wrap:anywhere}
 .metric-strip strong.network-rates {display:flex;flex-wrap:wrap;gap:2px 10px}
@@ -142,7 +150,7 @@
 @media(max-width:768px) {
   .limit-key {min-height:44px}
   .periods {width:100%}
-  .periods button {padding:6px 3px;min-height:44px}
+  .periods :is(button,.tab-face) {padding:6px 3px;min-height:44px}
   .monitor {
   --metric: var(--accent-signal);
   --outgoing: #c5b6ff;gap:12px}

@@ -113,6 +113,8 @@ def activate(db: Session, app: App, ready: LaunchTLS | None) -> None:
         raise TLSPreparationError("Образ или настройки изменились во время подготовки TLS.")
     if tls.pending:
         _apply_values(app, tls.pending)
+        if tls.config != tls.pending["config"]:
+            tls.mounted = None
         tls.config = tls.pending["config"]
         app.image_id = image.id
         tls.pending = tls.candidate_image_id = None
@@ -159,11 +161,13 @@ def recover_pending(db: Session) -> None:
 
 def mounted(db: Session, app: App, ready: LaunchTLS) -> None:
     tls = db.get(AppTLS, app.id)
+    changed = tls.mounted is None or tls.config is None
     tls.mounted = ready.revision
     audit.record(
         db,
         actor_id=app.user_id,
         action="app.tls_applied",
+        via="configured" if changed else "remount",
         object_type="app",
         object_id=app.id,
         details={

@@ -1,5 +1,7 @@
-import { DialogCloseButton, Sections } from "../layout/Controls";
+import { DialogCloseButton } from "../layout/Controls";
+import { Sections } from "../layout/SlidingTabs";
 import { Initials } from "./Initials";
+import { quotaEquivalent } from "./quotaEquivalent";
 import { lazyPage } from "../lazyPage";
 import { useDraftProtection } from "./DraftProtection";
 import { StatusBadge, runtimeTone } from "../pages/statusTone";
@@ -418,15 +420,17 @@ export function UserCardPage() {
     for (const field of QUOTA_FIELDS) {
       if (initial[field] === draft[field]) continue;
       const previous = initial[field] ?? (user.limits ? fieldValue(field, user.limits[field]) : "из профиля");
-      const next = draft[field] ?? (selectedProfile ? fieldValue(field, selectedProfile[field]) + " из профиля" : "из профиля");
-      changes.push(QUOTA_LABELS[field] + " · " + previous + " → " + (next || "не задано"));
+      const next = draft[field] ?? (selectedProfile ? fieldValue(field, selectedProfile[field]) : "");
+      const show = (v: string) => quotaEquivalent(field, v) || v || "не задано";
+      changes.push(QUOTA_LABELS[field].split(",")[0] + " · " + show(previous) + " → " + show(next)
+        + (draft[field] === null ? " из профиля" : " индивидуально"));
     }
   }
   const dirty = changes.length > 0;
   const confirmDiscard = useDraftProtection(dirty ? "Правки квоты пользователя " + user?.username + " будут потеряны." : "");
 
   return (
-    <section className="page" aria-label="Карточка пользователя">
+    <section className="page user-card-page" aria-label="Карточка пользователя">
       <RackHeading
         title={user?.display_name || user?.username || "Пользователь"}
         description={
@@ -453,14 +457,14 @@ export function UserCardPage() {
       {user !== null && profiles !== null ? (
         <>
           <Sections
-            items={["Обзор", "Аналитика", "Квоты", "Приложения", "Сетевые папки", "Безопасность", "История"]}
+            items={["Обзор", "Аналитика", "Лимиты пользователя", "Приложения", "Сетевые папки", "Безопасность", "История"]}
             current={tab}
             select={setTab}
           />
           {tab === "Аналитика" && <Suspense fallback={<p role="status">Загружаем аналитику…</p>}>
             <Dashboard key={user.id} owner={user.id} />
           </Suspense>}
-          {dirty && tab !== "Квоты" && <button className="btn draft-return" onClick={() => setTab("Квоты")}>
+          {dirty && tab !== "Лимиты пользователя" && <button className="btn draft-return" onClick={() => setTab("Лимиты пользователя")}>
             Квота не сохранена · Вернуться к правкам
           </button>}
           {tab !== "Обзор" && user.limits && user.used && quotaPercent(user.used.disk_bytes, user.limits.disk_bytes) >= 90 && (
@@ -598,7 +602,7 @@ export function UserCardPage() {
               )}
             </section>
           )}
-          {tab === "Квоты" && (
+          {tab === "Лимиты пользователя" && (
             <form
               className="sheet form-sheet personal-quota"
               aria-label="Квота пользователя"
@@ -639,31 +643,36 @@ export function UserCardPage() {
                         <td data-label="Действует">{user.limits && fieldValue(field, user.limits[field])}</td>
                         <td data-label="Индивидуально">
                           <div className="row-actions">
-                            <input
-                              type="checkbox"
-                              role="switch"
-                              disabled={busy}
-                              aria-label={QUOTA_LABELS[field] + " — индивидуально"}
-                              checked={draft[field] !== null}
-                              onChange={(e) =>
-                                setField(
-                                  field,
-                                  e.target.checked ? fieldValue(field, selectedProfile?.[field] ?? 1) : null,
-                                )
-                              }
-                            />
-                            {draft[field] !== null && (
+                            <label className="quota-hit">
                               <input
-                                aria-label={QUOTA_LABELS[field]}
+                                type="checkbox"
+                                role="switch"
                                 disabled={busy}
-                                aria-invalid={!!fieldErrors[field]}
-                                aria-describedby={fieldErrors[field] ? field + "-error" : undefined}
-                                type="text"
-                                inputMode="numeric"
-                                value={draft[field]}
-                                onChange={(e) => setField(field, e.target.value)}
-                                required
+                                aria-label={QUOTA_LABELS[field] + " — индивидуально"}
+                                checked={draft[field] !== null}
+                                onChange={(e) =>
+                                  setField(
+                                    field,
+                                    e.target.checked ? fieldValue(field, selectedProfile?.[field] ?? 1) : null,
+                                  )
+                                }
                               />
+                            </label>
+                            {draft[field] !== null && (
+                              <div className="quota-input">
+                                <input
+                                  aria-label={QUOTA_LABELS[field]}
+                                  disabled={busy}
+                                  aria-invalid={!!fieldErrors[field]}
+                                  aria-describedby={fieldErrors[field] ? field + "-error" : undefined}
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={draft[field]}
+                                  onChange={(e) => setField(field, e.target.value)}
+                                  required
+                                />
+                                {quotaEquivalent(field, draft[field]) && <small>{quotaEquivalent(field, draft[field])}</small>}
+                              </div>
                             )}
                           </div>
                           {fieldErrors[field] && <p id={field + "-error"} role="alert">{fieldErrors[field]}</p>}
@@ -675,6 +684,7 @@ export function UserCardPage() {
               </div>
               <div className="card-section quota-save" data-dirty={dirty}>
                 <div className="quota-diff" role="status">
+                  {dirty && <strong>{user.display_name} · {user.username}</strong>}
                   {dirty ? changes.map(change => <div key={change}>{change}</div>)
                     : saved ? "Квота сохранена" : "Нет изменений"}
                 </div>

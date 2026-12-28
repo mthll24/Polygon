@@ -1,5 +1,6 @@
 import { Link, useSearchParams } from "react-router";
-import { Sections, DeleteAction, Empty, Copy, Retry } from "../layout/Controls";
+import { DeleteAction, Empty, Copy, Retry } from "../layout/Controls";
+import { Sections } from "../layout/SlidingTabs";
 import { AppStatus, lifecycle } from "../pages/statusTone";
 import { ImageActions, ImageState } from "../pages/images/ImageActions";
 import { useImageList } from "../pages/images/useImageList";
@@ -171,7 +172,7 @@ export function AppsPage() {
         <section className="sheet" aria-label="Приложения">
           {rows &&
             (!rows.length ? (
-              <Empty title="Приложения не найдены" />
+              <Empty title={q || status || selectedApp ? "По фильтрам ничего не найдено" : "Приложений пока нет"} />
             ) : (
               <table className="data-table fleet-table">
                 <thead>
@@ -233,7 +234,7 @@ export function AppsPage() {
           {imagesNotice && <Retry message={imagesNotice} retry={reloadImages} />}
           {files &&
             (!files.length ? (
-              <Empty title="Образы не найдены" />
+              <Empty title={q ? "По фильтрам ничего не найдено" : "Образов пока нет"} />
             ) : (
               <table className="data-table">
                 <thead>

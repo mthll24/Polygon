@@ -23,6 +23,7 @@ from app.jobs import MAX_ATTEMPTS, claim_next_job, release_stuck_jobs
 from app.nginx.handler import handle_nginx_reload
 from app.nginx.reconcile import ROUTING_RECONCILE_SECONDS, reconcile_routes
 from app.nginx.routing import RoutingPort
+from app.notifications.delivery import mail_loop
 from app.quotas.models import Job
 from app.runtime.db_tunnel import serve_db_tunnels
 from app.runtime.docker_api import get_docker_client, set_docker_client
@@ -338,6 +339,7 @@ def main() -> None:
     set_routing(RoutingPort())
     stop = threading.Event()
     threads = (
+        threading.Thread(target=mail_loop, name="notification-mail", args=(stop,), daemon=True),
         threading.Thread(target=collect_loop, name="analytics", args=(stop,), daemon=True),
         threading.Thread(target=disk_loop, name="analytics-volume", args=(stop,), daemon=True),
         threading.Thread(target=retention_loop, name="analytics-retention", args=(stop,), daemon=True),

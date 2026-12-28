@@ -1,0 +1,20 @@
+# Optional mail transport. The API and uploaded images never receive these secrets.
+services:
+  worker:
+    environment:
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD_FILE: ${SMTP_PASSWORD_FILE:+/run/secrets/smtp_password}
+      SMTP_CA_FILE: ${SMTP_CA_FILE:+/run/secrets/smtp_ca}
+    secrets:
+      - smtp_password
+      - smtp_ca
+
+secrets:
+  smtp_password:
+    file: ${SMTP_PASSWORD_FILE:-/dev/null}
+  smtp_ca:
+    file: ${SMTP_CA_FILE:-/dev/null}

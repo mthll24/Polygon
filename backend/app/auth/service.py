@@ -25,6 +25,7 @@ from app.auth.throttle import is_throttled
 from app.auth.users import upsert_ad_user, upsert_break_glass_user
 from app.config import load_settings
 from app.db import bound_session, current_session
+from app.notifications.contacts import sync_directory
 from app.quotas.models import QuotaProfile
 
 BAD_PASSWORD = "Неверное имя или пароль."
@@ -78,6 +79,7 @@ class _Identity:
     is_user: bool
     is_admin: bool
     ad_object_guid: UUID | None
+    mail: str | None = None
 
 
 def login(username: str, password: str) -> Session:
@@ -200,6 +202,7 @@ def _identify(db: OrmSession, username: str, password: str) -> _Identity:
         is_user=True,
         is_admin=False,
         ad_object_guid=_guid(found.object_guid),
+        mail=getattr(found, "mail", None),
     )
 
 
@@ -217,6 +220,7 @@ def _store(identity: _Identity) -> User:
             is_user=identity.is_user,
             is_admin=identity.is_admin,
         )
+        sync_directory(db, user.id, identity.mail)
     if created and ready:
         assign_on_login(db, user)
     return user

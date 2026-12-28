@@ -13,6 +13,7 @@ from app import audit
 from app.api.admin_gate import AdminRejected, authorize, error_content
 from app.auth.cookies import COOKIE_NAME
 from app.db import bound_session, db_now
+from app.notifications.incidents import disable as disable_notifications
 from app.quotas.service import QuotaFailed
 
 from . import actions, queries
@@ -140,9 +141,10 @@ def activity(
 
 @router.get("/attention")
 def attention(
-    request: Request, closed: bool = False, owner: UUID | None = None, offset: int = Query(0, ge=0)
+    request: Request, closed: bool = False, owner: UUID | None = None, offset: int = Query(0, ge=0),
+    priority: Literal["critical", "high", "info"] | None = None,
 ):
-    return handle(request, lambda db, a, n: actions.events(db, a, closed, owner, offset))
+    return handle(request, lambda db, a, n: actions.events(db, a, closed, owner, offset, priority))
 
 
 @router.get("/attention/rules")
@@ -154,7 +156,8 @@ def catalog(request: Request):
 def inbox(request: Request, since: int = Query(0, ge=0, le=4102444800)):
     def read(db, actor, now):
         counts = db.execute(
-            text("""SELECT count(*) FILTER (WHERE closed_at IS NULL) AS total,
+            text("""SELECT current_schema() = 'polygon_demo' AS demo,
+            count(*) FILTER (WHERE closed_at IS NULL) AS total,
             count(*) FILTER (WHERE opened_at>to_timestamp(:since)) AS opened,
             count(*) FILTER (WHERE opened_at>to_timestamp(:since) AND closed_at IS NOT NULL) AS resolved
             FROM analytics_incidents WHERE closed_at IS NULL OR opened_at>to_timestamp(:since)"""),
@@ -164,6 +167,8 @@ def inbox(request: Request, since: int = Query(0, ge=0, le=4102444800)):
             text("""SELECT i.id,i.code,i.version FROM analytics_incidents i
             LEFT JOIN analytics_reads r ON r.incident=i.id AND r.actor=:actor
             WHERE i.closed_at IS NULL AND i.priority='critical' AND r.version IS DISTINCT FROM i.version
+            AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.user_id=:actor
+                 AND n.subject=i.subject AND n.code=i.code AND n.active AND n.severity='critical')
             AND (i.snoozed_until IS NULL OR i.snoozed_until<=now())
             ORDER BY i.updated_at DESC LIMIT 1"""),
             {"actor": actor},
@@ -286,6 +291,7 @@ def change_rule(request: Request, code: str, body: Rule):
             if not code.startswith("disk") or not any(
                 rules(db)[k]["enabled"] for k in ("disk", "disk_high")
             ):
+                disable_notifications(db, "disk" if code.startswith("disk") else code)
                 db.execute(
                     text("""UPDATE analytics_incidents SET closed_at=now(),resolution='disabled'
                     WHERE code=:c AND closed_at IS NULL"""),

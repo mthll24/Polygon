@@ -112,6 +112,7 @@ services:
       - "127.0.0.1:15432:15432"
     environment:
       <<: *platform-env
+      NOTIFICATION_EMAIL_DOMAINS: ${NOTIFICATION_EMAIL_DOMAINS:-}
       # Без AD_CA_FILE переменная пуста: доверие образа остаётся, OpenSSL читает
       # хеш-каталог /etc/ssl/certs. С файлом он добавляется к доверию образа.
       SSL_CERT_FILE: ${AD_CA_FILE:+/certs/ad-ca.pem}

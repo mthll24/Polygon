@@ -14,8 +14,10 @@ from sqlalchemy.pool import NullPool
 from app.analytics.api import router as analytics_router
 from app.analytics.collector import watchdog
 from app.api.admin_gate import AdminGateMiddleware
+from app.api.admin_notifications import router as admin_notifications_router
 from app.api.admin_quotas import router as admin_router
 from app.api.apps import router as apps_router
+from app.api.notifications import router as notifications_router
 from app.api.prompts import router as prompts_router
 from app.api.sessions import router as sessions_router
 from app.api.shared_folders import router as folders_router
@@ -56,14 +58,17 @@ app.add_middleware(PlatformHeaderMiddleware)
 app.add_middleware(AdminGateMiddleware)
 app.add_middleware(RequestLog)
 app.include_router(sessions_router)
+app.include_router(notifications_router)
+app.include_router(admin_notifications_router)
 app.include_router(images_admin_router)
 app.include_router(apps_router)
 app.include_router(analytics_router)
-app.include_router(admin_router)
 app.include_router(prompts_router)
 app.include_router(folders_router)
 app.include_router(images_router)
 app.include_router(tus_router)
+# Includes the fallback for unknown /api/admin/* paths. Keep it last.
+app.include_router(admin_router)
 
 
 def _database_ok(database_url: str) -> bool:

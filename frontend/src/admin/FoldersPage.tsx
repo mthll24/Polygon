@@ -6,7 +6,7 @@ import {
   type Access, type AdminFolder, type ApiResult, type UserFolder,
 } from "../api/resources";
 import { errorText } from "../api/errors";
-import { DialogCancel, Modal } from "../layout/Controls";
+import { DialogCancel, Modal, Retry } from "../layout/Controls";
 import { RackButton, RackHeading } from "../layout/Rack";
 
 async function result<T>(request: Promise<ApiResult<T>>) {
@@ -84,7 +84,14 @@ export function FoldersPage() {
     setError("");
     setNotice("");
     try { await action(); }
-    catch (e) { setError((e as Error).message); }
+    catch (e) {
+      if (key === "load") {
+        setRoot("");
+        setFolders(undefined);
+        setConfigured(undefined);
+        setError("Не удалось загрузить реестр папок. " + (e as Error).message);
+      } else setError((e as Error).message);
+    }
     finally { setBusy(""); }
   }
   useEffect(() => { void run("load", load); }, []);
@@ -113,7 +120,9 @@ export function FoldersPage() {
       <Link className="addr" to="/admin/users">Перейти к пользователям</Link>
       <RackButton code="↻" disabled={!!busy} onClick={() => void run("load", load)}>Обновить</RackButton>
     </div>
-    {!editor && !removing && alert}
+    {!editor && !removing && (error && !folders
+      ? <Retry message={error} retry={() => void run("load", load)} />
+      : alert)}
     {configured === false && <div className="sheet card-section folder-title" role="status">
       <strong>Сетевой каталог не подключён к платформе</strong>
       <p className="muted">На Linux-сервере подключите <code>{root}</code> к API и воркеру через <code>docker-compose.network-folders.yml</code>. Пока можно подготовить реестр и права.</p>
@@ -247,7 +256,10 @@ export function FolderPermissions({ userId, username = userId }: { userId: strin
     try {
       setItems((await result(getGrants(userId))).items);
       setDraft({});
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) {
+      setItems(undefined);
+      setError("Не удалось загрузить права пользователя. " + (e as Error).message);
+    }
     finally { setBusy(""); }
   }
   useEffect(() => { void load(); }, [userId]);
@@ -270,7 +282,9 @@ export function FolderPermissions({ userId, username = userId }: { userId: strin
       {items?.length === 0 && <p>Сначала добавьте папку в реестр.</p>}
       {busy === "load" && <p role="status">Загружаем права…</p>}
       {notice && <p role="status">{notice}</p>}
-      {error && <p role="alert" className="notice">{error}</p>}
+      {error && (!items
+        ? <Retry message={error} retry={() => void load()} />
+        : <p role="alert" className="notice">{error}</p>)}
     </div>
     {items?.map(folder => {
       const next = draft[folder.id] ?? folder.mode;

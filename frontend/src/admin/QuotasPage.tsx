@@ -20,6 +20,7 @@ import {
 } from "./adminApi";
 import { bytesToMegabyteInput, megabytesToBytes, positiveInt } from "./numbers";
 import { useDraftProtection } from "./DraftProtection";
+import { quotaEquivalent } from "./quotaEquivalent";
 
 const NUMBER_MESSAGE = "Число должно быть больше нуля";
 const NAME_MESSAGE = "Укажите имя профиля";
@@ -242,9 +243,9 @@ export function QuotasPage() {
   }
 
   return (
-    <section className="page" aria-label="Квоты">
+    <section className="page" aria-label="Профили квот">
       <RackHeading
-        title="Квоты"
+        title="Профили квот"
         actions={
           <RackButton
             aria-haspopup="dialog"
@@ -273,8 +274,9 @@ export function QuotasPage() {
             const draft = drafts[profile.id] ?? draftFromProfile(profile);
             const initial = draftFromProfile(profile);
             const changed = QUOTA_FIELDS.filter((field) => draft[field] !== initial[field]);
-            const affected = users?.filter(
-              (user) => user.profile_id === profile.id && changed.some((field) => user.overrides[field] === null),
+            const members = users?.filter(user => user.profile_id === profile.id);
+            const affected = members?.filter(
+              user => changed.some(field => user.overrides[field] === null),
             ).length;
             const errors = rowErrors[profile.id] ?? {};
             return (
@@ -296,8 +298,8 @@ export function QuotasPage() {
                 </p>
                 <div className="section-head">
                   <small>
-                    {users
-                      ? counted(users.filter((u) => u.profile_id === profile.id).length, [
+                    {members
+                      ? counted(members.length, [
                           "пользователь",
                           "пользователя",
                           "пользователей",
@@ -319,7 +321,7 @@ export function QuotasPage() {
                 {editor === profile.id && (
                   <Modal
                     side
-                    title={profile.name}
+                    title={"Профиль квот · " + profile.name}
                     busy={busy}
                     close={closeEditor}
                     requestDiscard={requestDiscard}
@@ -329,6 +331,7 @@ export function QuotasPage() {
                         {notice}
                       </p>
                     )}
+                    <p className="meta">{members ? "Профиль назначен · " + counted(members.length, ["пользователь", "пользователя", "пользователей"]) : "Список пользователей недоступен"}</p>
                     <div className="quota-editor">
                       {QUOTA_GROUPS.map((group) => (
                         <fieldset className="env-set" key={group.title}>
@@ -364,7 +367,7 @@ export function QuotasPage() {
                       <p role="status">
                         {affected === undefined
                           ? "Не удалось получить число затронутых пользователей"
-                          : "Изменения затронут пользователей: " + affected}
+                          : "Наследуют изменённые лимиты · " + affected + " из " + members?.length}
                       </p>
                     )}
                     <div className="row-actions dialog-actions">
@@ -465,14 +468,4 @@ export function QuotasPage() {
       )}
     </section>
   );
-}
-
-function quotaEquivalent(field: QuotaField, value: string): string {
-  if (!/^\d+$/.test(value)) return "";
-  const amount = Number(value);
-  if (field.includes("cpu")) return cpu(amount);
-  if (isQuotaByteField(field)) {
-    return (amount / 1024).toLocaleString("ru-RU", { maximumFractionDigits: 3 }) + " ГиБ";
-  }
-  return "";
 }

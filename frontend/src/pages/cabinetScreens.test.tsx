@@ -295,7 +295,7 @@ describe("cabinet screens", () => {
     expect(toggle().textContent).toBe("Свернуть");
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(toggle());
-    expect(toggle().textContent).toBe(">");
+    expect(toggle().querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: "Приложения" }));
     await screen.findByText("Приложений нет");
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
@@ -306,7 +306,7 @@ describe("cabinet screens", () => {
     cleanup();
     username = "anna";
     await open();
-    expect(toggle().textContent).toBe(">");
+    expect(toggle().getAttribute("aria-label")).toBe("Развернуть панель");
     fireEvent.click(toggle());
     cleanup();
     await open();
@@ -319,7 +319,7 @@ describe("cabinet screens", () => {
     stubFetch((url) => jsonResponse(200, url === "/api/me" ? owner(false) : []));
     renderRouter("/images");
     fireEvent.click(await screen.findByRole("button", { name: "Свернуть панель" }));
-    expect(screen.getByRole("button", { name: "Развернуть панель" }).textContent).toBe(">");
+    expect(screen.getByRole("button", { name: "Развернуть панель" }).getAttribute("aria-expanded")).toBe("false");
   });
 
   it("test_e7_06_admin_link_visibility", async () => {
@@ -882,10 +882,14 @@ describe("cabinet screens", () => {
     });
     renderRouter("/admin/prompts");
     const first = await screen.findByRole("textbox", { name: "Проверка приложения" });
-    const save = () => screen.getByRole("button", { name: "Сохранить" }) as HTMLButtonElement;
+    const save = () => screen.getByRole("button", { name: "Опубликовать для всех" }) as HTMLButtonElement;
     fireEvent.change(first, { target: { value: "  " } });
     expect(save().disabled).toBe(true);
     fireEvent.change(first, { target: { value: "Первый" } });
+    fireEvent.click(screen.getByRole("button", { name: "Показать изменения" }));
+    const changes = screen.getByRole("region", { name: "Изменённые строки" });
+    expect(changes.textContent).toContain("Исходный");
+    expect(changes.textContent).toContain("Первый");
     fireEvent.click(screen.getByRole("button", { name: "Упаковка приложения" }));
     const second = await screen.findByRole("textbox", { name: "Упаковка приложения" });
     fireEvent.change(second, { target: { value: "Второй" } });
@@ -895,6 +899,7 @@ describe("cabinet screens", () => {
     expect(dialog.textContent).toContain("Упаковка приложения");
     fireEvent.click(within(dialog).getByRole("button", { name: "Остаться" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("link", { name: "Промты" }).getAttribute("aria-current")).toBe("page");
     expect((second as HTMLTextAreaElement).value).toBe("Второй");
     fireEvent.click(save());
     await screen.findByText(/Новый текст доступен/);
@@ -1524,6 +1529,8 @@ describe("cabinet screens", () => {
     });
     renderRouter("/apps/a?tab=database");
     await screen.findByRole("button", { name: "Создать подключение" });
+    // The lazy panel renders its button before the initial status request completes.
+    await screen.findByText("127.0.0.1");
     expect(calls.some(c => c.url.includes("/database") && c.method === "POST")).toBe(false);
     expect(screen.queryByRole("region", { name: "ClickHouse" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Создать подключение" }));

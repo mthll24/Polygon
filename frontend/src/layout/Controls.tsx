@@ -4,6 +4,7 @@ import { CabinetHexArtwork } from "../brand/LoginLaunchHex";
 import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
 export { Icon, IconButton };
+export { Sections } from "./SlidingTabs";
 
 export function bytes(n: number) {
   const i = n >= 2 ** 30 ? 3 : n >= 2 ** 20 ? 2 : n >= 1024 ? 1 : 0;
@@ -245,26 +246,6 @@ export function Value({ value, label, secret = false }: { value: string; label: 
       )}
       <Copy value={value} label={label} />
     </span>
-  );
-}
-
-export function Sections({
-  items,
-  current,
-  select,
-}: {
-  items: string[];
-  current: string;
-  select: (key: string) => void;
-}) {
-  return (
-    <div className="sections" role="group" aria-label="Разделы страницы">
-      {items.map((item) => (
-        <button key={item} type="button" aria-pressed={current === item} onClick={() => select(item)}>
-          {item}
-        </button>
-      ))}
-    </div>
   );
 }
 

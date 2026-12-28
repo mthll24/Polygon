@@ -1,11 +1,13 @@
 import { bytes, cpu, Icon, Modal, Value } from "./Controls";
-import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router";
 import type { Me } from "../api/types";
 import { CabinetBot } from "../brand/CabinetBot";
 import { deleteSession } from "../api/resources";
 import { useConfirmDiscard } from "../admin/DraftProtection";
-import { Notifications } from "../admin/analytics/Notifications";
+import { AdminInbox } from "../admin/analytics/Notifications";
+import { NotificationBell } from "../notifications/Bell";
+import { ProfileNotifications } from "../notifications/Preferences";
 import { cabinetPaths } from "../paths";
 import { useCabinetSessionActions } from "../session/useCabinetSession";
 
@@ -252,7 +254,10 @@ export function QuotaRack({ me }: { me: Me }) {
 }
 
 
+// Each arm spans 8 units vertically and half of the 100° opening.
+const expandHalfWidth = 4 / Math.tan(50 * Math.PI / 180);
 const cabinetIconPaths = {
+  expand: `M${12 - expandHalfWidth} 4 L${12 + expandHalfWidth} 12 L${12 - expandHalfWidth} 20`,
   images: "M12 3 21 8v8l-9 5-9-5V8l9-5Zm0 10v8m-9-13 9 5 9-5M7.5 5.5l9 5",
   apps: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   admin:
@@ -278,6 +283,7 @@ function CabinetIcon({ name }: { name: keyof typeof cabinetIconPaths }) {
 }
 
 export function CabinetRail({ me, isAdmin }: { me: Me; isAdmin: boolean }) {
+  const { total } = useContext(AdminInbox);
   const { pathname } = useLocation();
   const [profile, setProfile] = useState(false);
   const storageKey = "polygon:rail:collapsed:" + me.username;
@@ -334,12 +340,18 @@ export function CabinetRail({ me, isAdmin }: { me: Me; isAdmin: boolean }) {
             aria-current={onAdmin ? "page" : undefined}
           >
             <CabinetIcon name="admin" />
-            <Notifications username={me.username} />
             <span className="rail-label">Админка</span>
           </Link>
         ) : null}
+        {isAdmin && total > 0 && (
+          <Link className="an-badge" to="/admin/attention"
+            aria-label={`Центр внимания, открытых инцидентов — ${total}`}>
+            {total > 99 ? "99+" : total}
+          </Link>
+        )}
       </nav>
       <div className="rail-footer">
+        <NotificationBell />
         <button
           type="button"
           className="rail-toggle"
@@ -348,7 +360,7 @@ export function CabinetRail({ me, isAdmin }: { me: Me; isAdmin: boolean }) {
           aria-label={collapsed ? "Развернуть панель" : "Свернуть панель"}
           onClick={toggleRail}
         >
-          <span key={String(collapsed)}>{collapsed ? ">" : "Свернуть"}</span>
+          <span key={String(collapsed)}>{collapsed ? <CabinetIcon name="expand" /> : "Свернуть"}</span>
         </button>
         <div className="rail-session">
           <button className="rail-item rail-account" aria-label="Профиль" onClick={() => setProfile(true)}>
@@ -365,6 +377,7 @@ export function CabinetRail({ me, isAdmin }: { me: Me; isAdmin: boolean }) {
                 <div><dt>На приложение</dt><dd>{cpu(me.quota.limits.cpu_millicores_per_app)} · {bytes(me.quota.limits.memory_bytes_per_app)}</dd></div>
                 <div><dt>Общая квота</dt><dd>{cpu(me.quota.limits.cpu_millicores_total)} · {bytes(me.quota.limits.memory_bytes_total)}</dd></div>
               </dl>
+              <ProfileNotifications admin={me.is_admin} />
               <button type="button" className="btn mobile-profile-logout" onClick={() => void onLogout()}>Выйти</button>
             </Modal>
           )}

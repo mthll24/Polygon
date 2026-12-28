@@ -63,6 +63,14 @@ CONTRACT_NAMES = (
     "NGINX_SEND_TIMEOUT_SECONDS",
     "RESTART_MAX_FAILURES",
     "RESTART_WINDOW_SECONDS",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "SMTP_SECURITY",
+    "SMTP_FROM",
+    "SMTP_USERNAME",
+    "SMTP_PASSWORD_FILE",
+    "SMTP_CA_FILE",
+    "NOTIFICATION_EMAIL_DOMAINS",
 )
 
 EXAMPLE_VALUES = {
@@ -293,6 +301,9 @@ def test_e1_07() -> None:
 
     worker = services["worker"]
     assert worker["environment"]["PROBE_TIMEOUT_SECONDS"] == "${PROBE_TIMEOUT_SECONDS:-120}"
+    smtp = (ROOT / "docker-compose.smtp.yml").read_text(encoding="utf-8")
+    assert "SMTP_PASSWORD_FILE" in smtp and "/run/secrets/smtp_password" in smtp
+    assert "SMTP_PASSWORD_FILE" not in text
     for key, default in EXAMPLE_VALUES.items():
         if key.startswith("NGINX_"):
             assert worker["environment"][key] == "${" + key + ":-" + default + "}"

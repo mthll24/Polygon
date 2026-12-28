@@ -13,6 +13,7 @@ import { useCabinetSession } from "./session/useCabinetSession";
 export { cabinetAppPath, cabinetPaths } from "./paths";
 
 const AppsPage = lazyPage(() => import("./pages/AppsPage").then(m => m.AppsPage));
+const NotificationCenter = lazyPage(() => import("./notifications/Center").then(m => m.NotificationCenter));
 const AppPage = lazyPage(() => import("./pages/AppPage").then(m => m.AppPage));
 const ImagesPage = lazyPage(() => import("./pages/ImagesPage").then(m => m.ImagesPage));
 
@@ -61,10 +62,12 @@ function PageTitle() {
   const names: Record<string, string> = {
     "/login": "Вход",
     "/apps": "Приложения",
+    "/notifications": "Уведомления",
+    "/admin/notifications": "Корпоративная почта",
     "/images": "Мои образы",
     "/admin/apps": "Все приложения",
     "/admin/users": "Пользователи",
-    "/admin/quotas": "Квоты",
+    "/admin/quotas": "Профили квот",
     "/admin/prompts": "Промты",
     "/admin/shared-folders": "Сетевые папки",
     "/admin/audit": "Журнал",
@@ -98,6 +101,7 @@ export function cabinetRouter() {
         <Route element={<SessionScreen />}>
           <Route path={cabinetPaths.images} element={<ImagesPage />} />
           <Route path={cabinetPaths.apps} element={<AppsPage />} />
+          <Route path={cabinetPaths.notifications} element={<NotificationCenter />} />
           <Route path={cabinetPaths.app} element={<AppPage />} />
           {adminRouteElements}
         </Route>

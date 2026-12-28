@@ -16,7 +16,7 @@ from ldap3.utils.conv import escape_filter_chars
 
 _TIMEOUT_SECONDS = 5
 _USERNAME_PLACEHOLDER = "{username}"
-_USER_ATTRIBUTES = ["distinguishedName", "objectGUID", "displayName"]
+_USER_ATTRIBUTES = ["distinguishedName", "objectGUID", "displayName", "mail"]
 
 
 class DirectoryUnavailable(Exception):
@@ -38,6 +38,7 @@ class DirectoryUser:
     dn: str
     object_guid: str
     display_name: str
+    mail: str | None = None
 
 
 def authenticate(username: str, password: str) -> DirectoryUser:
@@ -83,7 +84,14 @@ def authenticate(username: str, password: str) -> DirectoryUser:
         _open(user_connection)
         if not _bind(user_connection):
             raise InvalidCredentials
-        return DirectoryUser(dn=dn, object_guid=object_guid, display_name=display_name)
+        attribute = _attribute(entry, "mail")
+        mail = attribute.value if attribute is not None else None
+        if isinstance(mail, list):
+            mail = mail[0] if mail else None
+        if isinstance(mail, bytes):
+            mail = mail.decode("utf-8", errors="replace")
+        return DirectoryUser(dn=dn, object_guid=object_guid, display_name=display_name,
+                             mail=mail if isinstance(mail, str) else None)
     finally:
         _close(user_connection)
         _close(service)

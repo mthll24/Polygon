@@ -30,6 +30,8 @@
   --led-ready: #4ade80;
   --radius-sm: 4px;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --nav-slide-duration: 220ms;
+  --nav-slide-lag: 24ms;
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --line: 1px solid var(--border-hairline);
   --cutline: 1px dashed var(--border-hairline);
@@ -301,14 +303,22 @@ code {
     --rail-item-height: 44px;
   }
 
+  .cabinet-rail[data-collapsed="true"] .rail-toggle {
+    width: 100%;
+    height: 44px;
+  }
+
   .cabinet-rail > .cabinet-hex {
     --bot-width-px: calc(44 + (96 * 0.64 - 44) * var(--rail-expansion));
     --hex-scale: calc(var(--bot-width-px) / 68);
     margin-top: calc((var(--rail-width-px) - var(--bot-width-px)) * 0.5px + var(--bot-top-offset, 0px));
   }
 
-  .cabinet-rail[data-collapsed="true"] .rail-toggle {
-    font-size: 18px;
+  .rail-toggle svg {
+    display: block;
+    width: 20px;
+    height: 20px;
+    margin-inline: auto;
   }
 
   /* Резервируем место для двух подписей, чтобы переключатель не двигался. */
@@ -446,7 +456,7 @@ code {
   }
 
   .rail-nav::after {
-    transition: transform 250ms var(--ease-out) 24ms;
+    transition: transform 250ms var(--ease-out) var(--nav-slide-lag);
   }
 }
 
@@ -585,7 +595,7 @@ code {
   background: var(--bg-surface);
 }
 
-.admin-tabs a {
+.admin-tabs .admin-tab {
   display: inline-flex;
   align-items: center;
   box-sizing: border-box;
@@ -848,7 +858,7 @@ code {
 }
 
 @media (max-width: 600px) {
-  .prompt-editor .sections button {
+  .prompt-editor .sections :is(button, .tab-face) {
     flex: 1 1 120px;
   }
 

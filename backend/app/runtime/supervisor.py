@@ -82,9 +82,21 @@ def record_crash(
     app.failed_at = moment
     app.updated_at = moment
     count = int(app.restart_failures)
-    audit.record(db, actor_id=None, action="app.exited", object_type="app", object_id=app.id,
-                 details={"reason_code": reason, "exit_code": code, "restart_failures": count})
-    if app.auto_restart is False or should_fail(count, restart_max_failures()):
+    restart_planned = app.auto_restart is not False and not should_fail(count, restart_max_failures())
+    audit.record(
+        db,
+        actor_id=None,
+        action="app.exited",
+        object_type="app",
+        object_id=app.id,
+        details={
+            "reason_code": reason,
+            "exit_code": code,
+            "restart_failures": count,
+            "restart_planned": restart_planned,
+        },
+    )
+    if not restart_planned:
         app.runtime_status = "failed"
         db.flush()
         audit.record(

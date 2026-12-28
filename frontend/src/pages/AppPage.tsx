@@ -2,6 +2,7 @@ import { lazyPage } from "../lazyPage";
 import { appDatabases } from "./appDatabases";
 import { AppStatus, lifecycle } from "./statusTone";
 import { ImageChoices, LaunchSettings } from "./AppSettings";
+import { AppNotifications } from "../notifications/Preferences";
 import { ImageDetails } from "./images/ImageDetails";
 import { MonitoringPanel } from "./MonitoringPanel";
 import { SettingsEditor } from "./SettingsEditor";
@@ -476,6 +477,7 @@ export function AppPage() {
               </RackButton>
             </div>
           </section>
+          <AppNotifications key={id} id={id} />
         </div>
       )}
       {current === "База данных" && databaseStatus && (

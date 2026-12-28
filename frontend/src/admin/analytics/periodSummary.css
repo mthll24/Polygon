@@ -1,0 +1,95 @@
+.period-summary {
+  container: period / inline-size;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.period-summary header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+.period-summary dl,
+.period-summary dd {
+  margin: 0;
+}
+.period-summary .an-warn {
+  margin-top: 10px;
+}
+.period-dates,
+.period-summary dt,
+.period-highlights dd span {
+  color: var(--text-secondary);
+}
+.period-dates,
+.period-highlights {
+  font-size: 12px;
+  line-height: 1.5;
+}
+.period-dates span { display: inline-block; }
+.period-summary .period-highlights {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 16px;
+  padding-bottom: 16px;
+  border-bottom: var(--line);
+}
+.period-highlights > div {
+  padding-inline: clamp(12px, 2.5cqi, 24px) 10px;
+  border-inline-start: var(--line);
+}
+.period-highlights > div:first-child {
+  padding-inline-start: 0;
+  border: 0;
+}
+.period-highlights > div:last-child { padding-inline-end: 0; }
+.period-highlights strong {
+  display: block;
+  margin: 5px 0;
+}
+.period-warning { color: var(--status-warn); }
+.period-details {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(20px, 3.5cqi, 40px);
+  padding-top: 16px;
+}
+.analytics .period-summary h3 {
+  margin: 0 0 8px;
+  color: var(--accent-signal);
+}
+.period-details dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(58%);
+  gap: 12px;
+  align-items: baseline;
+  padding-block: 7px;
+  border-bottom: var(--line);
+}
+.period-details dd {
+  font-weight: 600;
+  text-align: right;
+}
+
+@container period (max-width: 1020px) {
+  .period-summary .period-highlights { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 20px; }
+  .period-highlights > div { display: grid; grid-template-rows: subgrid; grid-row: span 2; row-gap: 0; }
+  .period-highlights > div:nth-child(odd) { border: 0; padding-inline-start: 0; }
+  .period-highlights > div:nth-child(even) { padding-inline-end: 0; }
+  .period-details { gap: 22px; }
+}
+@container period (max-width: 780px) {
+  .period-details { grid-template-columns: minmax(0, 1fr); }
+  .period-details > div { display: grid; grid-template-columns: 30% minmax(0, 1fr); gap: 16px; }
+  .analytics .period-summary h3 { margin: 8px 0 0; }
+}
+@container period (max-width: 550px) {
+  .period-details > div { display: block; }
+  .analytics .period-summary h3 { margin: 0 0 5px; }
+}
+@container period (max-width: 268px) {
+  .period-summary .period-highlights { grid-template-columns: minmax(0, 1fr); gap: 15px; }
+  .period-highlights > div:nth-child(even) { border: 0; padding-inline-start: 0; }
+}

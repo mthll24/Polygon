@@ -1,0 +1,56 @@
+.tab-track {
+  --tab-fill: var(--accent-signal);
+  --tab-ink: #10283a;
+  position: relative;
+}
+.sections.tab-track {
+  --tab-radius: 8px;
+  --tab-fill: var(--accent-signal-bg);
+  --tab-ink: #8bdcff;
+}
+:is(.sections, .periods, .an-chips).tab-track :is(button, .tab-face) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.tab-face::before { content: attr(data-label); }
+/* Rich controls keep their live contents above the moving background. */
+.tab-track[data-fill-only] { isolation: isolate; }
+.tab-track[data-fill-only] .tab-highlight { z-index: -1; }
+/* Mirror the flex layout, including wrapped rows, inside the two moving edges. */
+.tab-track:not([data-slide]) .tab-highlight { display: none; }
+.tab-highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  gap: inherit;
+  align-items: inherit;
+  flex-wrap: inherit;
+  clip-path: inset(var(--tab-top) 0 var(--tab-bottom) var(--tab-left) round var(--tab-radius) 0 0 var(--tab-radius));
+}
+.tab-ink {
+  display: flex;
+  height: 100%;
+  padding: var(--tab-padding, 0);
+  gap: inherit;
+  align-items: inherit;
+  flex-wrap: inherit;
+  background: var(--tab-fill);
+  clip-path: inset(var(--tab-top) var(--tab-right) var(--tab-bottom) 0 round 0 var(--tab-radius) var(--tab-radius) 0);
+}
+.tab-track .tab-highlight .tab-face { color: var(--tab-ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .tab-track:not([data-slide="none"]):not(:has(:focus-visible)) :is(.tab-highlight, .tab-ink) {
+    transition: clip-path var(--nav-slide-duration) var(--ease-out);
+  }
+  .tab-track[data-slide="right"]:not(:has(:focus-visible)) .tab-highlight,
+  .tab-track[data-slide="left"]:not(:has(:focus-visible)) .tab-ink {
+    transition-delay: var(--nav-slide-lag);
+  }
+}
+@media (forced-colors: active) {
+  .tab-highlight { display: none; }
+  .tab-track :is(a[aria-current="page"], button[aria-pressed="true"]) { outline: 2px solid Highlight; }
+}

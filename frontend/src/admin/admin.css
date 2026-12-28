@@ -1,0 +1,72 @@
+.admin-menu { container: admin-menu / inline-size; min-width: 0; }
+.admin-menu .admin-tabs { height: auto; flex-wrap: nowrap; }
+.admin-tabs .tab-track { display: flex; gap: 2px; --tab-radius: 4px; }
+.prompt-editor .tab-track :is(button, .tab-face) { position: relative; }
+.admin-group { display: flex; gap: 2px; align-items: center; }
+.admin-group + .admin-group::before {
+  content: ""; height: 19px; width: 1px; background: #ffffff24; margin: 0 4px;
+}
+.admin-group .admin-tab { white-space: nowrap; gap: 7px; }
+.admin-tabs .tab-highlight .admin-tab { color: var(--tab-ink); }
+.admin-count {
+  font-size: 12px; font-weight: 650; line-height: 19px; padding: 0 6px;
+  background: #b42540; color: white; border-radius: 10px; font-variant-numeric: tabular-nums;
+}
+.admin-demo {
+  margin: 10px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.45;
+}
+.admin-demo strong { color: var(--accent-signal); margin-right: 6px; }
+@container admin-menu (max-width: 1050px) {
+  .admin-menu .tab-track { display: none; }
+  .admin-menu .admin-tabs { width: 100%; padding: 0; }
+  .admin-menu .admin-tabs select {
+    display: block; width: 100%; height: 44px; border-radius: 8px; background-color: var(--bg-input);
+    border: 1px solid #ffffff26; padding-inline: 14px 42px; color: var(--accent-signal);
+    font: 600 14px var(--font-sans);
+  }
+}
+
+.user-filters #user-filters { display: contents; }
+.user-filters .user-filter-toggle { display: none; }
+.user-filters .filter-reset:disabled { visibility: hidden; }
+.toolbar.audit-filters .audit-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.toolbar.audit-filters label select { width: 100%; max-width: 100% !important; min-width: 0; text-overflow: ellipsis; }
+@media (min-width: 769px) {
+  .toolbar.audit-filters {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(135px,1fr)) minmax(90px,1fr) minmax(232px,1.8fr) auto;
+  }
+  .toolbar.audit-filters :is(label, input,select) { min-width: 0; width: 100%; }
+}
+@media (min-width: 769px) and (max-width: 1023px) {
+  .toolbar.audit-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .toolbar.audit-filters label:last-of-type { grid-column: span 2; }
+  .toolbar.audit-filters .audit-actions { justify-content: end; }
+}
+@media (max-width: 768px) {
+  .toolbar.user-filters .user-filter-toggle { display: inline-flex; }
+  .toolbar.user-filters #user-filters { display: flex; gap: 8px; flex: 1 0 100%; flex-wrap: wrap; min-width: 0; }
+  .toolbar.user-filters #user-filters[data-expanded=false], .user-filters .filter-reset:disabled { display: none; }
+  .toolbar.user-filters input[type=search] { flex: 1; min-width: 0; min-height: 44px; }
+  .toolbar.user-filters select { min-height: 44px; }
+  .toolbar.audit-filters label:last-of-type { flex-basis: 100%; }
+}
+
+.quota-hit {
+  display: inline-flex; min-width: 44px; min-height: 44px;
+  align-items: center; justify-content: center; cursor: pointer;
+}
+.personal .quota-hit input[role=switch]:focus-visible::before { transition: none; }
+.quota-input { display: grid; gap: 4px; }
+.quota-input small { color: var(--text-secondary); }
+.quota-diff strong { display: block; margin-bottom: 3px; }
+.mail-steps { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.mail-steps li { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-top: var(--line); padding-top: 12px; }
+.mail-steps li > div { display: grid; gap: 4px; }
+.mail-steps small { color: var(--text-secondary); }
+.prompt-changes { max-height: 42dvh; overflow: auto; border: var(--line); border-radius: 8px; }
+.prompt-line { padding: 7px 12px; display: grid; grid-template-columns: 6ch 1fr; gap: 10px; font: 13px/1.55 var(--font-mono, monospace); }
+.prompt-line span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.prompt-line b { font-weight: 500; color: var(--text-secondary); }
+.prompt-line[data-op=add] { color: #9bf4cd; background: #3eb98819; }
+.prompt-line[data-op=remove] { color: #ffafb3; background: #d54d641c; }

@@ -22,6 +22,8 @@ export function UsersPage() {
   const profile = params.get("profile") ?? "";
   const search = params.get("q") ?? "";
   const order = params.get("disk");
+  const [showFilters, setShowFilters] = useState(false);
+  const filterCount = [kind, role, profile, order].filter(Boolean).length;
   const [limits, setLimits] = useState<Map<string, number>>(new Map());
   function update(key: string, value: string) {
     const next = new URLSearchParams(params);
@@ -179,30 +181,34 @@ export function UsersPage() {
           value={search}
           onChange={(e) => update("q", e.target.value)}
         />
-        <select aria-label="Тип учётной записи" value={kind} onChange={(e) => update("type", e.target.value)}>
-          <option value="">Все типы</option>
-          <option value="ad">AD</option>
-          <option value="local">Локальная</option>
-          <option value="emergency">Аварийная</option>
-        </select>
-        <select aria-label="Фильтр ролей" value={role} onChange={(e) => update("role", e.target.value)}>
-          <option value="">Все роли</option>
-          <option value="admin">Администраторы</option>
-          <option value="user">Пользователи</option>
-        </select>
-        <select aria-label="Фильтр профилей" value={profile} onChange={(e) => update("profile", e.target.value)}>
-          <option value="">Все профили</option>
-          {profiles.map((p) => (
-            <option key={p}>{p}</option>
-          ))}
-        </select>
-        <select className="mobile-disk-sort" aria-label="Сортировка по диску" value={order ?? ""}
-          onChange={e => update("disk", e.target.value)}>
-          <option value="">По умолчанию</option>
-          <option value="desc">Сначала занято больше</option>
-          <option value="asc">Сначала занято меньше</option>
-        </select>
-        {!!params.size && !!filtered.length && <button className="btn" onClick={reset}>Сбросить фильтры</button>}
+        <button className="btn user-filter-toggle" aria-controls="user-filters" aria-expanded={showFilters}
+          onClick={() => setShowFilters(!showFilters)}>Фильтры{filterCount ? " · " + filterCount : ""}</button>
+        <div id="user-filters" data-expanded={showFilters}>
+          <select aria-label="Тип учётной записи" value={kind} onChange={(e) => update("type", e.target.value)}>
+            <option value="">Все типы</option>
+            <option value="ad">AD</option>
+            <option value="local">Локальная</option>
+            <option value="emergency">Аварийная</option>
+          </select>
+          <select aria-label="Фильтр ролей" value={role} onChange={(e) => update("role", e.target.value)}>
+            <option value="">Все роли</option>
+            <option value="admin">Администраторы</option>
+            <option value="user">Пользователи</option>
+          </select>
+          <select aria-label="Фильтр профилей" value={profile} onChange={(e) => update("profile", e.target.value)}>
+            <option value="">Все профили</option>
+            {profiles.map((p) => (
+              <option key={p}>{p}</option>
+            ))}
+          </select>
+          <select className="mobile-disk-sort" aria-label="Сортировка по диску" value={order ?? ""}
+            onChange={e => update("disk", e.target.value)}>
+            <option value="">По умолчанию</option>
+            <option value="desc">Сначала занято больше</option>
+            <option value="asc">Сначала занято меньше</option>
+          </select>
+          <button className="btn filter-reset" disabled={!params.size || !filtered.length} onClick={reset}>Сбросить фильтры</button>
+        </div>
       </div>
       {items && (
         <section className="sheet">
@@ -223,7 +229,7 @@ export function UsersPage() {
                   <th>Тип</th>
                   <th>Роль</th>
                   <th>Профиль</th>
-                  <th className="exceptions">Исключения</th>
+                  <th className="exceptions">Лимиты вне профиля</th>
                   <th aria-sort={order === "desc" ? "descending" : order === "asc" ? "ascending" : "none"}>
                     <button className="sort-disk" onClick={() => update("disk", order === "desc" ? "asc" : "desc")}>
                       Занято на диске <span aria-hidden="true">{order === "desc" ? "↓" : order === "asc" ? "↑" : "↕"}</span>
@@ -265,9 +271,9 @@ export function UsersPage() {
                       </span>
                     </td>
                     <td data-label="Профиль">{u.profile_name}
-                      <small className="profile-exceptions">Исключения · {exceptionCount(u)}</small>
+                      <small className="profile-exceptions">Лимиты вне профиля · {exceptionCount(u)}</small>
                     </td>
-                    <td className="exceptions" data-label="Исключения">{exceptionCount(u)}</td>
+                    <td className="exceptions" data-label="Лимиты вне профиля">{exceptionCount(u)}</td>
                     <td data-label="Занято на диске">{disk(u)}</td>
                   </tr>
                 ))}

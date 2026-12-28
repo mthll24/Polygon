@@ -79,6 +79,16 @@ def _steps(server: LdapServer) -> tuple[BindEvent | SearchEvent, ...]:
     return tuple(event for event in server.events if not isinstance(event, UnbindEvent))
 
 
+def test_optional_mail_attribute(monkeypatch, catalog, ldap):
+    entry = catalog.add_user(ALICE_DN, ALICE_PASSWORD, sam="alice", display_name="Алиса",
+                             object_guid=uuid.uuid4().bytes_le)
+    entry.attributes["mail"] = [b"alice@example.test"]
+    _trust(monkeypatch, ldap)
+    assert authenticate("alice", ALICE_PASSWORD).mail == "alice@example.test"
+    del entry.attributes["mail"]
+    assert authenticate("alice", ALICE_PASSWORD).mail is None
+
+
 def test_e2_17(monkeypatch: pytest.MonkeyPatch, catalog: Directory, ldap: LdapServer) -> None:
     password = "wrong-password-e2-17"
     _add_user(catalog, ALICE_DN, sam="alice")

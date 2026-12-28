@@ -44,16 +44,19 @@ def get_incident(db, key, lock=False):
     return row
 
 
-def events(db, actor, closed, owner, offset):
+def events(db, actor, closed, owner, offset, priority=None):
     query = """ FROM analytics_incidents i LEFT JOIN users u ON u.id=i.owner_id
         LEFT JOIN analytics_objects o ON o.id=i.subject
         LEFT JOIN analytics_reads r ON r.incident=i.id AND r.actor=:actor
         LEFT JOIN users ass ON ass.id=i.assignee AND ass.deleted_at IS NULL
         WHERE (i.closed_at IS NOT NULL)=:closed AND (CAST(:owner AS uuid) IS NULL OR i.owner_id=:owner)"""
-    params = {"actor": actor, "closed": closed, "owner": owner, "offset": offset}
+    params = {"actor": actor, "closed": closed, "owner": owner, "offset": offset, "priority": priority}
+    selected = " AND i.priority=:priority" if priority else ""
     count = db.execute(
         text(
-            """SELECT count(*),count(*) FILTER (WHERE r.version IS DISTINCT FROM i.version),
+            """SELECT count(*),count(*) FILTER (WHERE r.version IS DISTINCT FROM i.version"""
+            + selected
+            + """),
                count(*) FILTER (WHERE i.priority='critical'),
                count(*) FILTER (WHERE i.priority='high'),
                count(*) FILTER (WHERE i.priority='info')"""
@@ -70,16 +73,18 @@ def events(db, actor, closed, owner, offset):
                  THEN 'disk_high' ELSE 'disk' END) ELSE i.code END AS rule_code,
              r.version IS DISTINCT FROM i.version AS unread"""
             + query
+            + selected
             + """
         ORDER BY CASE i.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,
         i.opened_at DESC,i.id LIMIT 50 OFFSET :offset"""
         ),
         params,
     ).mappings()
+    priorities = {"critical": count[2], "high": count[3], "info": count[4]}
     return {
-        "total": count[0],
+        "total": priorities[priority] if priority else count[0],
         "unread": count[1],
-        "priorities": {"critical": count[2], "high": count[3], "info": count[4]},
+        "priorities": priorities,
         "items": [dict(row, label=LABELS[row.code][0]) for row in rows],
     }
 

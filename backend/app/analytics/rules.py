@@ -4,6 +4,8 @@ from uuid import uuid4
 
 from sqlalchemy import text
 
+from app.notifications.incidents import observe_rule
+
 from .metrics import PLATFORM, json_data, save, state
 
 LABELS = {
@@ -42,15 +44,25 @@ def incident(db, code, subject, owner, violating, priority, facts, reset=False):
             params,
         )
     elif violating:
-        db.execute(
-            text("""INSERT INTO analytics_incidents(id,subject,owner_id,code,priority,facts)
+        row = db.execute(
+            text("""WITH previous AS (
+                SELECT priority, facts->>'demo' AS demo FROM analytics_incidents
+                WHERE subject=:s AND code=:code AND closed_at IS NULL
+            )
+            INSERT INTO analytics_incidents(id,subject,owner_id,code,priority,facts)
             VALUES(:id,:s,:o,:code,:p,CAST(:f AS jsonb))
             ON CONFLICT(subject,code) WHERE closed_at IS NULL DO UPDATE SET
-            priority=excluded.priority, updated_at=now(),facts=excluded.facts,
+            priority=excluded.priority, updated_at=now(),facts=excluded.facts ||
+                CASE WHEN analytics_incidents.facts->>'demo'='true'
+                THEN jsonb_build_object('demo',true) ELSE '{}'::jsonb END,
             version=analytics_incidents.version+(analytics_incidents.priority<>excluded.priority)::int
+            RETURNING opened_at, (SELECT priority FROM previous), (SELECT demo FROM previous)
             """),
             params,
-        )
+        ).one()
+        if row[2] != "true":
+            observe_rule(db, code, subject, owner, True, priority, facts,
+                         row.opened_at if row[1] == priority else None)
     else:
         db.execute(
             text("""UPDATE analytics_incidents SET closed_at=now(),updated_at=now(),
@@ -58,6 +70,8 @@ def incident(db, code, subject, owner, violating, priority, facts, reset=False):
             WHERE code=:code AND subject=:s AND closed_at IS NULL"""),
             {**params, "why": "disabled" if reset else "recovered"},
         )
+        if not reset:
+            observe_rule(db, code, subject, owner, False, priority, facts)
 
 
 def observe(db, r, key, owner, at, value, *, exceeded=None, required=None, max_gap=45, field=None):
@@ -211,12 +225,13 @@ def evaluate(db, rs, key, owner, d, now):
         return
     at = d.get("sample_at") or now
     run_key = f"app/run/{key}"
-    if state(db, run_key).get("since") != started:
+    prior_run = state(db, run_key)
+    if prior_run.get("since") != started or prior_run.get("version") != d.get("version"):
         db.execute(
             text("DELETE FROM analytics_state WHERE key=ANY(:keys)"),
             {"keys": [f"rule/{c}/{key}" for c in ("cpu", "memory", "health", "reserve", "idle")]},
         )
-        save(db, run_key, {"since": started})
+        save(db, run_key, {"since": started, "version": d.get("version")})
     for code, field in (("cpu", "cpu_millicores_total"), ("memory", "memory_bytes_total")):
         observe(db, rs[code], key, owner, at, d.get(code + "_pct"), field=field)
     health = rs["health"]

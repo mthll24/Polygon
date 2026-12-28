@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { createContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 import { createPortal } from "react-dom";
 import { useData } from "./data";
 import "./analytics.css";
 
-export function Notifications({ username }: { username: string }) {
+export const AdminInbox = createContext<{ total: number; demo?: boolean }>({ total: 0 });
+
+export function Notifications({ username, children }: { username: string; children: ReactNode }) {
   const inCenter = useLocation().pathname === "/admin/attention";
   const visit = "polygon:visit:" + username;
   const [since] = useState(() => {
@@ -16,6 +18,7 @@ export function Notifications({ username }: { username: string }) {
   });
   const { data } = useData<{
     total: number;
+    demo?: boolean;
     now: number;
     opened: number;
     resolved: number;
@@ -23,6 +26,7 @@ export function Notifications({ username }: { username: string }) {
   }>("attention/inbox?since=" + since, 20000);
   const [notice, show] = useState<{ id: string; label: string }>();
   const unread = data?.critical;
+  const inbox = useMemo(() => ({ total: data?.total ?? 0, demo: data?.demo }), [data?.total, data?.demo]);
   useEffect(() => {
     if (!data?.now) return;
     try {
@@ -52,15 +56,9 @@ export function Notifications({ username }: { username: string }) {
     const t = setTimeout(() => show(undefined), 9000);
     return () => clearTimeout(t);
   }, [notice]);
-  if (!data?.total && !notice) return null;
   return (
-    <>
-      {/* fixed badge does not move the navigation when counts change */}
-      {!!data?.total && (
-        <span className="an-badge" aria-hidden="true">
-          {data.total > 99 ? "99+" : data.total}
-        </span>
-      )}
+    <AdminInbox.Provider value={inbox}>
+      {children}
       {!inCenter &&
         notice &&
         createPortal(
@@ -84,6 +82,6 @@ export function Notifications({ username }: { username: string }) {
           </div>,
           document.body,
         )}
-    </>
+    </AdminInbox.Provider>
   );
 }

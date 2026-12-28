@@ -12,6 +12,7 @@ const UserCardPage = lazyPage(() => import("./UserCardPage").then(m => m.UserCar
 const UsersPage = lazyPage(() => import("./UsersPage").then(m => m.UsersPage));
 const Dashboard = lazyPage(() => import("./analytics/Dashboard").then(m => m.Dashboard));
 const Attention = lazyPage(() => import("./analytics/Attention").then(m => m.Attention));
+const NotificationsPage = lazyPage(() => import("./NotificationsPage").then(m => m.NotificationsPage));
 
 function gated(page: ReactNode): ReactElement {
   return <AdminGate>{page}</AdminGate>;
@@ -30,6 +31,7 @@ export const adminRouteElements: ReactElement[] = [
   <Route key="admin-users" path="/admin/users" element={gated(<UsersPage />)} />,
   <Route key="admin-analytics" path="/admin/analytics" element={gated(<Dashboard />)} />,
   <Route key="admin-attention" path="/admin/attention" element={gated(<Attention />)} />,
+  <Route key="admin-notifications" path="/admin/notifications" element={gated(<NotificationsPage />)} />,
   <Route key="admin-user" path="/admin/users/:id" element={gated(<UserCardPage />)} />,
   <Route key="admin-quotas" path="/admin/quotas" element={gated(<QuotasPage />)} />,
   <Route key="admin-apps" path="/admin/apps" element={gated(<AppsPage />)} />,

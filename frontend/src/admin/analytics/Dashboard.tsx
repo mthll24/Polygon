@@ -1,6 +1,7 @@
 import { useId, useState, useEffect } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Retry } from "../../layout/Controls";
+import { Sections } from "../../layout/SlidingTabs";
 import {
   date,
   gib,
@@ -22,6 +23,7 @@ import {
   type Value,
 } from "./data";
 import { SignalLink } from "./SignalLink";
+import { PeriodSummary } from "./PeriodSummary";
 import { auditActions } from "../AuditPage";
 import "./analytics.css";
 
@@ -323,13 +325,8 @@ function Plot({
             ))}
         </select>
       </div>
-      <div className="an-chips">
-        {(Object.keys(metrics) as Metric[]).slice(0, 5).map((m) => (
-          <button key={m} aria-pressed={m === metric} onClick={() => choose(m)}>
-            {metrics[m]}
-          </button>
-        ))}
-      </div>
+      <Sections variant="an-chips" label="Показатель графика"
+        items={(Object.keys(metrics) as Metric[]).slice(0, 5)} titles={metrics} current={metric} select={choose} />
       {!has || !pt ? (
         <p className="an-empty">За этот период нет измерений показателя</p>
       ) : (
@@ -459,7 +456,7 @@ function Plot({
           <input
             type="range"
             aria-label="Момент на графике"
-            aria-valuetext={date(pt.at)}
+            aria-valuetext={date(pt.at) + " · " + metrics[metric] + " · " + (v == null ? "Нет данных" : measured(metric, v))}
             value={index}
             min={0}
             max={items.length - 1}
@@ -542,48 +539,6 @@ function Plot({
           </details>
         </>
       )}
-    </section>
-  );
-}
-
-function Usage({ series }: { series: Series }) {
-  const t = series.totals;
-  if (!series.points.length) return null;
-  const rows = [
-    ["CPU · ядро-часы", number(t.cpu_seconds == null ? null : t.cpu_seconds / 3600)],
-    ["Время работы · приложение-часы", number(t.running_seconds == null ? null : t.running_seconds / 3600)],
-    ["Сеть · приём / отдача, ГиБ", gib(t.rx_bytes) + " / " + gib(t.tx_bytes)],
-    ["HTTP-запросы", number(t.requests)],
-    ["Ошибки 5xx", number(t.errors) + " · " + percent(t.errors, t.requests)],
-    ["Ответы 4xx / отмены", number(t.client_errors) + " / " + number(t.cancelled)],
-    ["Медиана / p95, мс", number(t.p50) + " / " + number(t.p95)],
-    [
-      "HTTP · вход / выход, МиБ",
-      [t.incoming, t.outgoing].map((n) => number(n == null ? null : n / 2 ** 20)).join(" / "),
-    ],
-    ["Запросы к остановленным", number(t.stopped)],
-    ["Последний запрос", date(t.last_request)],
-    ["WebSocket · открыто за период", number(t.opened)],
-    ["Пик одновременных", number(t.max?.ws, 0)],
-    ["Средняя сессия, с", t.closed && t.ws_ms != null ? number(t.ws_ms / 1000 / t.closed) : "—"],
-    ["Ошибки проверок", number(t.failed_probes) + " / " + number(t.probes)],
-    ["Автоперезапуски", number(series.events.restarts)],
-    ["Аварийные выходы / нехватка памяти", number(series.events.crashes) + " / " + number(series.events.oom)],
-    ["Входы / активные дни", number(series.events.logins) + " / " + number(series.events.active_days)],
-  ];
-  return (
-    <section className="an-panel an-lines">
-      <h2>За период</h2>
-      <small>
-        {date(series.start)} — {date(series.end)}
-      </small>
-      {!t.edge_ok && <small className="an-warn">Трафик за часть периода неизвестен</small>}
-      {rows.map(([name, num]) => (
-        <div className="an-row" key={name}>
-          <small>{name}</small>
-          <b>{num}</b>
-        </div>
-      ))}
     </section>
   );
 }
@@ -764,6 +719,7 @@ export function Dashboard({ owner = "" }: { owner?: string }) {
     0,
   );
   const selectedApp = app ? data?.items.find((i) => i.id === app) : undefined;
+  const incident = owner && params.get("incident");
   const previous = before.data?.totals[metric],
     curr = s?.totals[metric];
   const accountLinks = { ad: "AD", local: "Локальная", emergency: "Аварийная" };
@@ -780,7 +736,9 @@ export function Dashboard({ owner = "" }: { owner?: string }) {
   return (
     <section className="analytics page">
       <div className="an-row">
-        {owner ? (
+        {incident ? (
+          <Link className="an-link" to={"/admin/attention?" + new URLSearchParams(incident)}>← К инциденту</Link>
+        ) : owner ? (
           <Link
             to={
               "/admin/analytics?" +
@@ -793,13 +751,9 @@ export function Dashboard({ owner = "" }: { owner?: string }) {
         ) : (
           <h1>Аналитика платформы</h1>
         )}
-        <div className="an-chips">
-          {Object.entries(periods).map(([v, t]) => (
-            <button key={v} aria-pressed={!custom && v === period} onClick={() => update("period", v)}>
-              {t}
-            </button>
-          ))}
-        </div>
+        <Sections variant="an-chips" label="Период аналитики"
+          items={Object.keys(periods)} titles={periods} current={custom ? undefined : period}
+          select={value => update("period", value)} />
       </div>
       <details id="analytics-range" className="an-range" open={!!custom}>
         <summary>Произвольный период</summary>
@@ -849,6 +803,7 @@ export function Dashboard({ owner = "" }: { owner?: string }) {
               <small>Пользователей {number(d.users)} · Лимиты суммируются по владельцам</small>
             )}
           </div>
+          {owner && <h2>Все приложения владельца</h2>}
           <Snapshot d={d} stale={data.stale} />
           {owner && (
             <div className="an-row">
@@ -869,12 +824,14 @@ export function Dashboard({ owner = "" }: { owner?: string }) {
                 <small>
                   {selectedApp.deleted
                     ? "Удалено " + date(selectedApp.deleted)
-                    : "Последний замер " + date(selectedApp.sample_at)}{" "}
-                  · сводка сверху относится ко всему пользователю
+                    : "Последний замер " + date(selectedApp.sample_at)}
                 </small>
               )}
             </div>
           )}
+          {selectedApp && <h2 className="an-subject">
+            {selectedApp.name} · {metrics[metric]} · {custom ? "Произвольный период" : periods[period]}
+          </h2>}
           <div className="an-columns">
             <div className="stack">
               {history.error ? (
@@ -1062,12 +1019,8 @@ export function Dashboard({ owner = "" }: { owner?: string }) {
               />
             )}
           </section>
-          {s && (
-            <div className="an-columns an-bottom">
-              {owner && <Timeline key={app + period} owner={owner} series={s} app={app} />}
-              <Usage series={s} />
-            </div>
-          )}
+          {s && <PeriodSummary series={s} period={custom ? null : period} />}
+          {s && owner && <Timeline key={app + period} owner={owner} series={s} app={app} />}
         </>
       )}
     </section>

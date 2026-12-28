@@ -25,8 +25,10 @@ from alembic.config import Config
 from app import worker as worker_module
 from app.analytics.api import router as analytics_router
 from app.api.admin_gate import AdminGateMiddleware
+from app.api.admin_notifications import router as admin_notifications_router
 from app.api.admin_quotas import router as admin_router
 from app.api.apps import router as apps_router
+from app.api.notifications import router as notifications_router
 from app.api.sessions import router as sessions_router
 from app.api.shared_folders import router as folders_router
 from app.audit import AuditEvent
@@ -235,6 +237,8 @@ def _app() -> FastAPI:
     app.add_middleware(PlatformHeaderMiddleware)
     app.add_middleware(AdminGateMiddleware)
     app.include_router(sessions_router)
+    app.include_router(notifications_router)
+    app.include_router(admin_notifications_router)
     app.include_router(folders_router)
     app.include_router(apps_router)
     app.include_router(analytics_router)
@@ -325,7 +329,7 @@ def world(postgres_server: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
                 )
             )
         }
-    assert version == "0019_app_tls"
+    assert version == "0020_notifications"
     assert "object_id" in columns
     assert "app_id" not in columns
     with TestClient(_app()) as client:

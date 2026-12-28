@@ -18,9 +18,11 @@ export function SignalLink({ signal: s, current = false }: { signal: Signal; cur
   query.set("id", s.id);
   if (s.closed_at) query.set("closed", "1");
   return (
-    <Link className="an-signal" aria-current={current ? "page" : undefined} to={"/admin/attention?" + query}>
+    <Link className="an-signal" id={"signal-" + s.id} aria-current={current ? "page" : undefined} to={"/admin/attention?" + query}>
       <div className="an-row">
-        <strong className={"an-" + s.priority}>● {priority[s.priority]}</strong>
+        <strong className={"an-" + s.priority}>{priority[s.priority]}{" "}
+          {s.unread && <span className="an-new">Новое</span>}
+        </strong>
         <small>{date(s.opened_at)}</small>
       </div>
       <b>{s.label}</b>

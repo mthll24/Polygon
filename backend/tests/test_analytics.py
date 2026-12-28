@@ -170,6 +170,21 @@ def test_fold_and_cleanup(world):
     assert compact([(0, {"cpu": 0}), (1, {"cpu": None})])["n"]["cpu"] == 1
 
 
+def test_queue_filter_keeps_totals_and_filters_before_paging(world, tmp_path):
+    app_id = collect(world, tmp_path)
+    with bound_session() as db:
+        incident(db, "memory", app_id, world.member_id, True, "critical", dict(value=95))
+        incident(db, "cpu", app_id, world.member_id, True, "high", dict(value=88))
+        db.commit()
+    all_open = get(world, ATT)
+    high = get(world, ATT + "?priority=high")
+    assert high["priorities"] == all_open["priorities"]
+    assert high["total"] == high["unread"] == 1
+    assert [i["code"] for i in high["items"]] == ["cpu"]
+    assert not get(world, ATT + "?priority=high&offset=1")["items"]
+    assert not get(world, ATT + "/inbox")["demo"]
+
+
 def test_confirm_stop_and_no_replays(world, tmp_path):
     app_id = collect(world, tmp_path)
     with bound_session() as db:

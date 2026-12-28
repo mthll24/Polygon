@@ -213,6 +213,7 @@ def configure(session_id: UUID | None, app_id: str, payload: object) -> dict:
                 tls.pending = {"config": config, "values": staged, "version": app.settings_version}
             else:
                 tls.config = config
+                tls.mounted = None
             audit.record(
                 db,
                 actor_id=user.id,

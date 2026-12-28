@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useBotReaction } from "../brand/CabinetBot";
 import { cpu } from "../layout/Controls";
+import { SlidingTabs } from "../layout/SlidingTabs";
 import type { App, Me, Resources } from "../api/types";
 
 const MiB = 1024 * 1024;
@@ -60,21 +61,24 @@ export function AppResources({
     }
     return next;
   }
+  const presets = ["Минимум", "Сбалансировано", "Максимум"].map((label, i) => ({
+    label, resources: presetValues(i / 2),
+  }));
+  const selected = app && values
+    ? presets.find(({ resources }) => fields.every(({ key }) => values[key] === resources[key]))?.label
+    : undefined;
   return (
     <fieldset className="env-set resource-editor" disabled={disabled}>
       <legend>Ресурсы приложения</legend>
-      <div className="row-actions presets">
-        {["Минимум", "Сбалансировано", "Максимум"].map((label, i) => {
-          const preset = presetValues(i / 2);
-          return (
-            <button className="btn" type="button" key={label} disabled={!values}
-              aria-pressed={app ? !!values && fields.every(({ key }) => values[key] === preset[key]) : undefined}
-              onClick={() => update(preset)}>
-              {label}
-            </button>
-          );
-        })}
-      </div>
+      <SlidingTabs className="row-actions presets" label="Набор ресурсов" current={selected}>
+        {presets.map(({ label, resources }) => (
+          <button className="btn" type="button" key={label} disabled={!values}
+            aria-pressed={app ? selected === label : undefined}
+            onClick={() => update(resources)}>
+            {label}
+          </button>
+        ))}
+      </SlidingTabs>
       {fields.map(({ key, label, scale, step, minimum }) => {
         const { free, max } = resourceRange(key, quota, app);
         const value = values?.[key] ?? Math.min(app?.[key] ?? max, max);

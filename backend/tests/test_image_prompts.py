@@ -1,23 +1,24 @@
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
 from pathlib import Path
+from runpy import run_path
 from uuid import uuid4
 
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from app.api.admin_gate import AdminGateMiddleware
-from app.api.prompts import router
 from app.audit import AuditEvent
 from app.auth.cookies import COOKIE_NAME
-from app.auth.csrf import PlatformHeaderMiddleware
 from app.auth.models import Session as Login
 from app.auth.models import User
-from fastapi import FastAPI
+from app.config import settings_from_mapping
+from app.runtime.models import AppFolder, FolderGrant, SharedFolder
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
+
+from tests.test_foundation import _env
 
 HEADER = {"X-Requested-With": "platform"}
 DOCS = Path(__file__).resolve().parents[2] / "docs"
@@ -31,7 +32,14 @@ def prompts(monkeypatch):
     monkeypatch.setattr("app.db.get_engine", lambda: engine)
     migration = import_module("migrations.versions.0013_image_prompts")
     with engine.begin() as connection:
-        for table in (User.__table__, Login.__table__, AuditEvent.__table__):
+        for table in (
+            User.__table__,
+            Login.__table__,
+            AuditEvent.__table__,
+            SharedFolder.__table__,
+            FolderGrant.__table__,
+            AppFolder.__table__,
+        ):
             table.create(connection)
         with Operations.context(MigrationContext.configure(connection)):
             migration.upgrade()
@@ -63,16 +71,34 @@ def prompts(monkeypatch):
             )
             logins[role] = str(sid)
         db.commit()
-    app = FastAPI()
-    app.add_middleware(PlatformHeaderMiddleware)
-    app.add_middleware(AdminGateMiddleware)
-    app.include_router(router)
-    with TestClient(app) as client:
+    # Use the production router order, without starting the background services.
+    monkeypatch.setattr("app.config._cached", settings_from_mapping(_env()))
+    app = run_path(str(Path(__file__).parents[1] / "app" / "main.py"))["app"]
+    client = TestClient(app)
+    try:
         yield client, logins, engine
+    finally:
+        client.close()
     with engine.begin() as connection:
         with Operations.context(MigrationContext.configure(connection)):
             migration.downgrade()
     engine.dispose()
+
+
+def test_admin_folder_routes_precede_fallback(prompts):
+    client, logins, engine = prompts
+    with Session(engine) as db:
+        user_id = db.scalar(select(User.id).where(User.username == "user"))
+    for path in ("/api/admin/shared-folders", f"/api/admin/users/{user_id}/shared-folders"):
+        client.cookies.set(COOKIE_NAME, logins["user"])
+        assert client.get(path).status_code == 403
+        client.cookies.set(COOKIE_NAME, logins["admin"])
+        result = client.get(path)
+        assert result.status_code == 200
+        assert result.json()["items"] == []
+    unknown = client.get("/api/admin/missing")
+    assert unknown.status_code == 404
+    assert unknown.json()["error"]["code"] == "not_found"
 
 
 def test_only_admin_can_change_prompts(prompts):

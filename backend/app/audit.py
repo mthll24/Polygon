@@ -14,6 +14,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.auth.models import Base
 from app.db import db_now
+from app.notifications.events import on_audit
 
 _FORBIDDEN_DETAILS = frozenset({"password", "filter", "bind_password"})
 
@@ -51,6 +52,8 @@ def record(
     object_type: str,
     object_id: UUID | None,
     details: Mapping[str, object],
+    via: str | None = None,
+    operation_id: UUID | None = None,
 ) -> UUID:
     """Вставить строку журнала и вернуть её ``id``. Транзакцию не фиксирует.
 
@@ -73,4 +76,5 @@ def record(
         )
     )
     db.flush()
+    on_audit(db, operation_id or event_id, action, object_id, details, via)
     return event_id

@@ -27,6 +27,7 @@ const SHRINK_TEXT = "Занято 0 Мбайт. Запрошено 0 Мбайт.
 const FORBIDDEN_PATHS = [
   "/admin/analytics",
   "/admin/attention",
+  "/admin/notifications",
   "/admin",
   "/admin/users",
   `/admin/users/${USER_ID}`,
@@ -307,6 +308,7 @@ describe("admin screens", () => {
     const chart=await screen.findByRole("img",{name:"5xx за период"});
     expect(screen.getByText("1 активный день · UTC")).toBeTruthy();
     expect(screen.getByText(/59 ошибок/)).toBeTruthy();
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toContain("5xx · 59 ошибок");
     expect(screen.getByText("96%").parentElement?.classList.contains("an-critical")).toBe(true);
     expect(screen.getByText("88%").parentElement?.classList.contains("an-high")).toBe(true);
     expect(screen.getByText("Период предупреждения")).toBeTruthy();
@@ -315,6 +317,57 @@ describe("admin screens", () => {
     expect((screen.getByRole("slider") as HTMLInputElement).value).toBe("0");
     fireEvent.pointerLeave(chart);
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("returns from an app measurement to the same filtered incident", async () => {
+    const calls = install(url => {
+      if (url === "/api/me") return jsonResponse(200, me(true));
+      if (url === USER_URL) return jsonResponse(200, userBody());
+      if (url === "/api/admin/quota-profiles") return jsonResponse(200, { items: [profileBody()] });
+      if (url.includes("attention/inbox")) return jsonResponse(200, { total: 8, demo: true });
+      if (url.includes("attention?")) return jsonResponse(200, {
+        items: [{ id: "signal", code: "memory", label: "Высокая загрузка памяти", priority: "critical",
+          owner_id: USER_ID, username: "ivan", subject: APP_ID, name: "reports", unread: true,
+          opened_at: new Date().toISOString(), facts: { value: 96, threshold: 90, unit: "%" } }],
+        total: 1, unread: 1, priorities: { critical: 1, high: 0, info: 0 },
+      });
+      if (url.includes("analytics/users/")) return jsonResponse(200, {
+        at: 1700000000, summary: { name: "ivan" }, items: [{ id: APP_ID, name: "reports" }],
+      });
+      return jsonResponse(200, { items: [], points: [], totals: {} });
+    });
+    renderAt("/admin/attention?owner=" + USER_ID);
+    const badge = await screen.findByRole("link", { name: /открытых инцидентов — 8/ });
+    expect(badge.getAttribute("href")).toBe("/admin/attention");
+    fireEvent.click(await screen.findByRole("button", { name: /Критические/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /Высокая загрузка памяти/ }));
+    expect(screen.getByRole("button", { name: "Отметить прочитанным" })).toBeTruthy();
+    const check = screen.getByRole("link", { name: "Проверить нагрузку" });
+    expect(check.classList.contains("primary")).toBe(true);
+    fireEvent.click(check);
+    expect(await screen.findByText("reports · Память · 24 часа")).toBeTruthy();
+    const back = screen.getByRole("link", { name: /К инциденту/ });
+    expect(back.getAttribute("href")).toContain("priority=critical&id=signal");
+    fireEvent.click(back);
+    expect((await screen.findByRole("button", { name: /Критические/ })).getAttribute("aria-pressed")).toBe("true");
+    expect(calls.some(c => c.url.includes("owner=" + USER_ID + "&priority=critical"))).toBe(true);
+  });
+
+  it("offers the mail events visible in the audit log as filters", async () => {
+    const calls = install(url => {
+      if (url === "/api/me") return jsonResponse(200, me(true));
+      if (url.startsWith("/api/admin/audit?")) return jsonResponse(200, { items: [{
+        created_at: "2026-06-01T00:00:00Z", actor_username: "ivan", object_id: null, object_type: "mail",
+        action: "notifications.smtp_result", details: { kind: "check", result: "accepted" },
+      }] });
+      return jsonResponse(200, { total: 0 });
+    });
+    renderAt("/admin/audit");
+    expect((await screen.findAllByText("Проверка связи · Соединение установлено")).length).toBeGreaterThan(0);
+    const filter = screen.getByRole("combobox", { name: "Тип события" });
+    fireEvent.change(filter, { target: { value: "notifications.disable" } });
+    fireEvent.click(screen.getByRole("button", { name: "Применить" }));
+    await waitFor(() => expect(calls.some(c => c.url.includes("event=notifications.disable"))).toBe(true));
   });
 
   it("requires a preview before changing a quota and shows version conflicts", async () => {
@@ -356,6 +409,24 @@ describe("admin screens", () => {
       expect(calls.some((call) => call.url.startsWith("/api/admin"))).toBe(false);
       cleanup();
     }
+  });
+
+  it("distinguishes a failed registry request from an empty unmounted registry", async () => {
+    let tries = 0;
+    install(url => {
+      if (url === "/api/me") return jsonResponse(200, me(true));
+      if (url === "/api/admin/shared-folders") return ++tries === 1
+        ? jsonResponse(404, envelope("not_found", "Не найдено"))
+        : jsonResponse(200, { root: "/mnt/network", configured: false, items: [] });
+      return jsonResponse(200, { total: 0 });
+    });
+    renderAt("/admin/shared-folders");
+    expect(await screen.findByText(/Не удалось загрузить реестр папок/)).toBeTruthy();
+    expect(screen.queryByText("Папок пока нет")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    expect(await screen.findByText("Папок пока нет")).toBeTruthy();
+    expect(screen.getByText("Сетевой каталог не подключён к платформе")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Добавить папку" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("checks network folder status in the registry", async () => {
@@ -425,7 +496,7 @@ describe("admin screens", () => {
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "ivan" } });
     await waitFor(() => expect(screen.queryByText("Олег")).toBeNull());
     fireEvent.click(screen.getByRole("link", { name: /ivan/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Квоты" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Лимиты пользователя" }));
     expect((screen.getByText("Сохранить").closest("button") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByLabelText("Приложений — индивидуально"));
     fireEvent.change(screen.getByLabelText("Приложений"), { target: { value: "12" } });
@@ -579,7 +650,7 @@ describe("admin screens", () => {
       return jsonResponse(500, envelope("unexpected", "не ждали"));
     });
     renderAt(`/admin/users/${USER_ID}`);
-    fireEvent.click(await screen.findByRole("button",{name:"Квоты"}));
+    fireEvent.click(await screen.findByRole("button",{name:"Лимиты пользователя"}));
     fireEvent.click(screen.getByLabelText("Диск, МиБ — индивидуально"));
     const disk = (await screen.findByLabelText("Диск, МиБ")) as HTMLInputElement;
     const getsBefore = calls.filter((call) => call.method === "GET" && call.url === USER_URL).length;
@@ -632,7 +703,7 @@ describe("admin screens", () => {
 
     const pages = [
       { path: "/admin/users", heading: "Пользователи" },
-      { path: "/admin/quotas", heading: "Квоты" },
+      { path: "/admin/quotas", heading: "Профили квот" },
       { path: "/admin/apps", heading: "Приложения и образы" },
     ];
     for (const page of pages) {
@@ -719,8 +790,8 @@ describe("admin screens", () => {
     calls.length = 0;
 
     const adminNav = () => within(screen.getByRole("navigation", { name: "Админка" }));
-    fireEvent.click(adminNav().getByRole("link", { name: "Квоты" }));
-    expect(await screen.findByRole("heading", { name: "Квоты" })).toBeTruthy();
+    fireEvent.click(adminNav().getByRole("link", { name: "Профили квот" }));
+    expect(await screen.findByRole("heading", { name: "Профили квот" })).toBeTruthy();
     fireEvent.click(await screen.findByLabelText("Изменить default"));
     const profileApps = screen.getByLabelText("default: Приложений");
     fireEvent.change(profileApps, { target: { value: "6" } });
@@ -741,7 +812,7 @@ describe("admin screens", () => {
 
     fireEvent.click(adminNav().getByRole("link", { name: "Пользователи" }));
     fireEvent.click(await screen.findByRole("link", { name: /ivan/ }));
-    fireEvent.click(await screen.findByRole("button",{name:"Квоты"}));
+    fireEvent.click(await screen.findByRole("button",{name:"Лимиты пользователя"}));
     fireEvent.click(screen.getByLabelText("Приложений — индивидуально"));
     const userApps = await screen.findByLabelText("Приложений");
     fireEvent.change(userApps, { target: { value: "2" } });

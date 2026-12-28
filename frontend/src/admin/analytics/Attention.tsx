@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Modal, Retry } from "../../layout/Controls";
+import { Sections } from "../../layout/SlidingTabs";
 import { useCabinetSession } from "../../session/useCabinetSession";
 import {
   ApiFailure,
@@ -405,6 +406,10 @@ function Detail({
   const [error, fail] = useState("");
   const paused = !!s.snoozed_until && Date.parse(s.snoozed_until) > Date.now();
   const metric = signalMetric(s.code);
+  const [params] = useSearchParams();
+  const origin = new URLSearchParams(params);
+  origin.set("id", s.id);
+  const diagnose = s.code === "memory" || s.code === "cpu";
   const age = (Date.now() - Date.parse(s.opened_at)) / 86400000;
   const period = age <= 1 ? "24h" : age <= 7 ? "7d" : age <= 30 ? "30d" : age <= 90 ? "90d" : "12m";
   async function change(action: string) {
@@ -438,7 +443,7 @@ function Detail({
             {s.username} {s.name && " · " + s.name}
           </b>
           <Link
-            className="an-link"
+            className={diagnose ? "btn primary" : "an-link"}
             to={
               "/admin/users/" +
               s.owner_id +
@@ -446,10 +451,11 @@ function Detail({
               metric +
               "&period=" +
               period +
-              (s.name ? "&app=" + s.subject : "")
+              (s.name ? "&app=" + s.subject : "") +
+              "&incident=" + encodeURIComponent(origin.toString())
             }
           >
-            График и события →
+            {diagnose ? "Проверить нагрузку" : "График и события →"}
           </Link>
         </div>
       )}
@@ -475,7 +481,7 @@ function Detail({
             </Link>
             {s.unread && (
               <button className="btn" onClick={() => void change("read")}>
-                Прочитано
+                Отметить прочитанным
               </button>
             )}
             {!s.assigned ? (
@@ -493,10 +499,10 @@ function Detail({
               {paused ? "Вернуть напоминания" : "Отложить на час"}
             </button>
           </div>
-          <div className="an-options">
+          <div className="an-options an-interventions">
             {["cpu", "memory", "disk"].includes(s.code) && (
-              <button className="btn primary" disabled={s.facts.stale} onClick={() => decide("quota")}>
-                Изменить квоту
+              <button className={diagnose ? "btn" : "btn primary"} disabled={s.facts.stale} onClick={() => decide("quota")}>
+                {diagnose ? "Изменить квоту владельца" : "Изменить квоту"}
               </button>
             )}
             {s.name && (
@@ -516,20 +522,49 @@ function Detail({
   );
 }
 
+const compactQueue = window.matchMedia?.("(max-width: 1160px)");
+function watchQueueWidth(change: () => void) {
+  compactQueue?.addEventListener("change", change);
+  return () => compactQueue?.removeEventListener("change", change);
+}
+
 export function Attention() {
+  const compact = useSyncExternalStore(watchQueueWidth, () => !!compactQueue?.matches);
   const [params, setParams] = useSearchParams();
   const closed = params.get("closed") === "1",
     rule = params.get("rule"),
     owner = params.get("owner"),
     offset = Number(params.get("offset")) || 0;
+  const filter = params.get("priority");
+  const level = filter && Object.hasOwn(priority, filter) ? filter : "";
   const path =
-    "attention?closed=" + closed + "&offset=" + offset + (owner ? "&owner=" + encodeURIComponent(owner) : "");
+    "attention?closed=" + closed + "&offset=" + offset + (owner ? "&owner=" + encodeURIComponent(owner) : "") +
+    (level ? "&priority=" + encodeURIComponent(level) : "");
   const { data, error, reload } = useData<Signals>(rule ? null : path, 10000);
   const [decision, decide] = useState<{ issue: Signal; kind: string }>();
   const [op, setOp] = useState<Operation>();
-  const selected = params.has("id") ? data?.items.find((i) => i.id === params.get("id")) : data?.items[0];
-  function move(page: number, mode = closed) {
-    setParams({ offset: String(page), closed: mode ? "1" : "0", ...(owner ? { owner } : {}) });
+  const id = params.get("id");
+  const selected = id ? data?.items.find(i => i.id === id) : data?.items[0];
+  const last = useRef<string | null>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const loaded = !!data;
+  useLayoutEffect(() => {
+    if (!loaded || !compact) return;
+    if (id) {
+      last.current = id;
+      back.current?.focus({ preventScroll: true });
+      back.current?.scrollIntoView?.({ block: "start" });
+    } else if (last.current) {
+      const row = document.getElementById("signal-" + last.current);
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView?.({ block: "nearest" });
+      last.current = null;
+    }
+  }, [id, loaded, compact]);
+  function move(page: number, mode = closed, nextLevel = level) {
+    last.current = null;
+    setParams({ offset: String(page), closed: mode ? "1" : "0", ...(owner ? { owner } : {}),
+      ...(nextLevel ? { priority: nextLevel } : {}) });
   }
   if (rule)
     return (
@@ -538,7 +573,7 @@ export function Attention() {
       </section>
     );
   return (
-    <section className="analytics page">
+    <section className="analytics page an-queue" data-detail={!!id}>
       <div className="an-row">
         <h1>
           Центр внимания <small>{data?.total}</small>
@@ -548,14 +583,8 @@ export function Attention() {
         </Link>
       </div>
       <div className="an-row">
-        <div className="an-chips">
-          <button aria-pressed={!closed} onClick={() => move(0, false)}>
-            Открытые
-          </button>
-          <button aria-pressed={closed} onClick={() => move(0, true)}>
-            Закрытые
-          </button>
-        </div>
+        <Sections variant="an-chips" label="Состояние инцидентов" items={["Открытые", "Закрытые"]}
+          current={closed ? "Закрытые" : "Открытые"} select={state => move(0, state === "Закрытые")} />
         {owner && (
           <Link className="an-link" to="/admin/attention">
             Все пользователи
@@ -565,9 +594,10 @@ export function Attention() {
           <div className="an-priorities" role="group" aria-label="По приоритету">
             {Object.entries({ critical: "Критические", high: "Высокие", info: "Рекомендации" }).map(
               ([key, label]) => (
-                <span key={key} className={"an-" + key}>
+                <button key={key} className={"an-" + key} aria-pressed={level === key}
+                  onClick={() => move(0, closed, level === key ? "" : key)}>
                   {label} <b>{data.priorities?.[key] ?? 0}</b>
-                </span>
+                </button>
               ),
             )}
           </div>
@@ -576,14 +606,22 @@ export function Attention() {
       </div>
       {op && <Result key={op.id} op={op} />}
       {error && <Retry message={error} retry={reload} />}
+      {compact && id && <button type="button" className="an-link an-back" ref={back} onClick={() => {
+        const next = new URLSearchParams(params);
+        next.delete("id");
+        setParams(next, { replace: true });
+      }}>← К очереди</button>}
       {data && !data.items.length && (
-        <div className="an-panel an-empty">{closed ? "Закрытых случаев нет" : "Открытых проблем нет"}</div>
+        <div className="an-panel an-empty">
+          {level ? "Нет инцидентов с таким приоритетом" : closed ? "Закрытых случаев нет" : "Открытых проблем нет"}
+          {(level || offset > 0) && <button className="an-link" onClick={() => move(0, closed, "")}>Показать все</button>}
+        </div>
       )}
       {data && !!data.items.length && (
         <div className="an-split">
-          <div className="stack">
+          {(!compact || !id) && <div className="stack an-queue-list">
             {data.items.map((s) => (
-              <SignalLink signal={s} key={s.id} current={s.id === selected?.id} />
+              <SignalLink signal={s} key={s.id} current={!compact && s.id === selected?.id} />
             ))}
             {(offset > 0 || data.total > offset + 50) && (
               <div className="an-row">
@@ -599,8 +637,8 @@ export function Attention() {
                 </button>
               </div>
             )}
-          </div>
-          {selected ? (
+          </div>}
+          {(!compact || id) && (selected ? (
             <Detail
               issue={selected}
               key={selected.id}
@@ -609,7 +647,7 @@ export function Attention() {
             />
           ) : (
             <p className="an-note">Состояние сигнала изменилось. Выберите актуальную карточку.</p>
-          )}
+          ))}
         </div>
       )}
       {decision && (
